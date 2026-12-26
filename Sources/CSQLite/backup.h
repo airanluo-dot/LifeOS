@@ -5,6 +5,7 @@
 // PBKDF2 uses platform libraries. AES-GCM uses CryptoKit on the Mac.
 // Linux interoperability tests exercise the same record format with OpenSSL.
 #ifdef __APPLE__
+#include <CommonCrypto/CommonCryptoError.h>
 #include <CommonCrypto/CommonKeyDerivation.h>
 static inline int life_derive(const uint8_t *password, size_t count,
                               const uint8_t *salt, uint8_t *key) {

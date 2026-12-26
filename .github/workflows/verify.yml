@@ -2,8 +2,12 @@ name: LifeOS contracts and native build
 on:
   pull_request:
   push:
-    branches: [main, codex/lifeos-foundation]
+    branches: [main]
   workflow_dispatch:
+
+concurrency:
+  group: lifeos-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
