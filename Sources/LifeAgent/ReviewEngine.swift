@@ -17,6 +17,7 @@ public actor ReviewEngine {
 
     private let library: Library
     private let model: (any LocalReviewModel)?
+    private let batch: BatchContext?
     private var pending = [UUID: Pending]()
     private var active = [UUID: Active]()
     private var preparing = 0
@@ -25,11 +26,36 @@ public actor ReviewEngine {
     public init(library: Library, model: (any LocalReviewModel)? = nil) {
         self.library = library
         self.model = model
+        self.batch = nil
+    }
+
+    struct BatchContext: Sendable {
+        let parent: UUID
+        let step: UUID
+        let agent: UUID
+        let permit: ReviewPermit
+    }
+
+    init(library: Library, model: (any LocalReviewModel)?, batch: BatchContext) {
+        self.library = library
+        self.model = model
+        self.batch = batch
     }
 
     /// Does not read excerpt text or contact a model. The host displays the returned fixed
     /// inputs, provider, budget and expiration before collecting the owner's decision.
     public func prepare(inputs: [Reference], maxBytes: Int = 131_072, validFor: TimeInterval = 600) async throws -> ReviewTicket {
+        try await prepare(inputs: inputs, maxBytes: maxBytes, validFor: validFor, schedule: nil)
+    }
+
+    struct ScheduleAdvance: Sendable {
+        let base: Reference
+        let next: Content
+        let check: @Sendable () throws -> Void
+    }
+
+    func prepare(inputs: [Reference], maxBytes: Int, validFor: TimeInterval,
+                 schedule: ScheduleAdvance?) async throws -> ReviewTicket {
         guard (1...64).contains(inputs.count), Set(inputs).count == inputs.count,
               inputs.allSatisfy({ $0.library == library.id && $0.revision != nil }),
               validFor.isFinite, (0...3_600).contains(validFor), validFor > 0
@@ -42,28 +68,42 @@ public actor ReviewEngine {
         let ticket = ReviewTicket(id: UUID(), inputs: inputs,
                                   modelName: model?.name ?? "LifeOS · Source comparison",
                                   maxBytes: limit, expires: .now.addingTimeInterval(validFor))
-        let permit = ReviewPermit(expires: ticket.expires)
-        let fields = [
+        let permit = ReviewPermit(expires: ticket.expires, parent: batch?.permit)
+        var fields = [
             "task": Self.purpose, "state": RunState.awaitingApproval.rawValue, "model": ticket.modelName,
             "location": "device", "read": "pending", "draft": "pending", "send": "denied",
             "maxBytes": String(limit), "inputCount": String(inputs.count), "externalCalls": "0",
             "expiresMS": String(Int64(ticket.expires.timeIntervalSince1970 * 1000)),
             "tokens": "unknown", "cost": "unknown", "scope": "selectedTextOnly"
         ]
+        if let batch {
+            fields["parentID"] = batch.parent.uuidString
+            fields["stepID"] = batch.step.uuidString
+            fields["agentID"] = batch.agent.uuidString
+        }
+        if let schedule { fields["scheduleID"] = schedule.base.object.uuidString }
         let content = Content(title: localized("复核所选证据", "Review selected evidence"), links: inputs, fields: fields)
+        var commands = [Change.create(id: ticket.id, kind: "run", content: content)]
+        if let schedule {
+            var next = schedule.next
+            next.fields["lastRunID"] = ticket.id.uuidString
+            commands.append(.revise(base: schedule.base, content: next))
+        }
         let run: Record
         do {
             let records = try await library.commit(
-                [.create(id: ticket.id, kind: "run", content: content)],
-                reason: "review.requested"
+                commands, reason: "review.requested", validating: schedule == nil ? [] : inputs,
+                beforeCommit: schedule?.check
             )
             guard let first = records.first else { throw ReviewError.persistence }
             run = first
         } catch LibraryError.invalidLink, LibraryError.unavailable, LibraryError.invalidAnchor { throw ReviewError.inaccessible }
+          catch let error as ReviewError { throw error }
+          catch LibraryError.conflict where schedule != nil { throw ReviewError.approvalRequired }
           catch { throw ReviewError.persistence }
         pending[ticket.id] = Pending(ticket: ticket, run: run, permit: permit)
         if Task.isCancelled {
-            try await revoke(ticket.id)
+            try await Task { try await self.revoke(ticket.id) }.value
             throw ReviewError.revoked
         }
         return ticket
@@ -173,13 +213,11 @@ public actor ReviewEngine {
         try permit.check()
         let observations: [ModelFinding]
         if let model {
+            guard projected.contains(where: \.isSource) else { throw ReviewError.missingEvidence }
             guard model.name == ticket.modelName, model.maxInputBytes >= ticket.maxBytes else {
                 throw ReviewError.approvalRequired
             }
-            do { observations = try await model.assess(projected) }
-            catch is CancellationError { throw ReviewError.revoked }
-            catch ReviewError.unavailable { throw ReviewError.unavailable }
-            catch { throw ReviewError.modelFailed } // Never persist provider error strings.
+            observations = try await Self.assess(model, inputs: projected, permit: permit)
             try permit.check()
             try ReviewPrompt.validate(observations, inputs: projected)
         } else {
@@ -188,6 +226,42 @@ public actor ReviewEngine {
         let report = SourceReview(inputs: projected, observations: observations)
         try permit.check()
         return try await publish(report, ticket: ticket, run: running, bytes: bytes, permit: permit)
+    }
+
+    /// Limit the host's wait even when a third-party local model ignores cancellation.
+    /// The abandoned provider retains no authority, database or callback into the host.
+    private static func assess(_ model: any LocalReviewModel, inputs: [ReviewInput],
+                               permit: ReviewPermit) async throws -> [ModelFinding] {
+        typealias Reply = Result<[ModelFinding], ReviewError>
+        let (stream, result) = AsyncStream<Reply>.makeStream(bufferingPolicy: .bufferingOldest(1))
+        let call = Task {
+            do {
+                try permit.check()
+                let findings = try await model.assess(inputs)
+                result.yield(.success(findings))
+            } catch is CancellationError { result.yield(.failure(.revoked)) }
+              catch ReviewError.revoked { result.yield(.failure(.revoked)) }
+              catch ReviewError.expired { result.yield(.failure(.expired)) }
+              catch ReviewError.unavailable { result.yield(.failure(.unavailable)) }
+              catch ReviewError.overBudget { result.yield(.failure(.overBudget)) }
+              catch { result.yield(.failure(.modelFailed)) } // No provider error strings enter the journal.
+        }
+        let timer = Task {
+            do {
+                try await permit.waitForDeadline()
+                result.yield(.failure(.expired))
+            } catch { /* The model returned first. */ }
+        }
+        defer {
+            result.finish()
+            timer.cancel()
+            call.cancel()
+        }
+        for await reply in stream {
+            try permit.check()
+            return try reply.get()
+        }
+        throw ReviewError.revoked
     }
 
     private func publish(_ report: SourceReview, ticket: ReviewTicket, run: Record,
@@ -204,13 +278,14 @@ public actor ReviewEngine {
             "scope": "selectedTextOnly", "verification": "source", "facts": "unverified",
             "externalCalls": "0", "bytes": String(bytes)
         ]
-        let text = report.report
+        let (text, fragments, index) = report.render()
         let review = Content(
             title: localized("原文核对记录", "Source review"),
             text: text, links: ticket.inputs, fields: provenance,
             payload: try JSONEncoder().encode(report.observations)
         )
-        let artifact = Content(title: report.title, text: text, links: ticket.inputs, fields: provenance)
+        let artifact = Content(title: report.title, text: text, fragments: fragments, links: ticket.inputs,
+                               fields: provenance, payload: try JSONEncoder().encode(index))
         var finished = try transitioning(run, to: .completed, fields: provenance)
         finished.fields["action"] = "published"
         finished.links += [reviewRef, artifactRef]
@@ -230,7 +305,8 @@ public actor ReviewEngine {
     private func stop(_ id: UUID, issue: ReviewError) async throws {
         let ref = Reference(library: library.id, object: id)
         let run = try await library.read(ref)
-        guard let state = RunState(rawValue: run.content.fields["state"] ?? ""), !state.isTerminal else { return }
+        guard let state = RunState(rawValue: run.content.fields["state"] ?? ""),
+              state == .awaitingApproval || state == .running else { return }
         let target: RunState = [.revoked, .expired].contains(issue) ? .cancelled : .failed
         do {
             _ = try await update(run, to: target, fields: [

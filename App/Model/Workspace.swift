@@ -17,6 +17,8 @@ struct Prompt: Identifiable {
         case extensions
         case exportLibrary
         case restoreLibrary(URL)
+        case backup
+        case restoreBackup(URL)
     }
 
     let id = UUID()
@@ -36,6 +38,9 @@ final class Workspace {
     private(set) var activity: String?
     private(set) var started = false
     var pinnedSource: Reference?
+    var playOnOpen: Reference?
+    var findRequest = UUID()
+    var previewRequest = UUID()
     let review = ReviewSession()
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var activeTask: Task<Void, Never>?
@@ -122,8 +127,8 @@ final class Workspace {
         }
     }
 
-    func restore(from archive: URL) async throws {
-        let library = try await shelf.create(name: tr("Restored Library"), restoring: archive)
+    func restore(from archive: URL, password: String? = nil) async throws {
+        let library = try await shelf.create(name: tr("Restored Library"), restoring: archive, password: password)
         activate(library)
     }
 

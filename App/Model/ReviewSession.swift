@@ -95,6 +95,7 @@ final class ReviewSession {
             }
             self.engine = engine
             self.ticket = ticket
+            session.liveRuns.insert(ticket.id)
             self.excerpts = previews
             phase = .awaiting
         } catch {
@@ -129,6 +130,7 @@ final class ReviewSession {
     }
 
     private func reset() {
+        if let ticket { session?.liveRuns.remove(ticket.id) }
         engine = nil
         ticket = nil
         excerpts = []

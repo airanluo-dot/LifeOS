@@ -91,8 +91,24 @@ struct LocalModelIntegration {
         })
         let page = try #require(pdf.content.fragments.first)
         let inputs = [audio.ref(clip.id), pdf.ref(page.id), claim.ref]
+        let earlier = try #require(audio.content.fragments.first { $0.id != clip.id && $0.quote == clip.quote })
+        let privateNote = try #require(records.first { $0.space == .restricted })
+        let cites = try await library.neighbors(inputs[0])
+        let edge = try #require(cites.first { $0.content.edge?.from == claim.ref })
+        let trail = [claim.ref, edge.ref, inputs[0]]
+        let scope = Access.selection(inputs)
+        for hidden in [audio.ref, audio.ref(earlier.id), privateNote.ref] {
+            #expect(await library.resolve(hidden, as: scope) == .unavailable)
+        }
+        var collected = CollectionState()
+        for item in inputs { collected.add(item) }
+        let saved = try await library.commit([
+            .create(kind: "bookmark", content: Content(title: "Second occurrence", links: [inputs[0]])),
+            .create(kind: "trail", content: Content(title: "To the recording", links: trail)),
+            .create(kind: "selection", content: try collected.frozen(title: "For review"))
+        ], reason: "Freeze approved synthetic context")
         let engine = ReviewEngine(library: library, model: model)
-        let ticket = try await engine.prepare(inputs: inputs)
+        let ticket = try await engine.prepare(inputs: saved[2].content.links)
         let outcome = try await engine.approve(ticket, read: true, draft: true, send: false)
         let data = try #require(outcome.review.content.payload)
         let findings = try JSONDecoder().decode([ModelFinding].self, from: data)
@@ -108,6 +124,25 @@ struct LocalModelIntegration {
         #expect(outcome.run.content.fields["send"] == "denied")
         #expect(outcome.artifact.content.text.contains("只支持试行"))
         #expect(!outcome.artifact.content.text.contains("个人安排"))
+        let published = outcome.artifact
+        let selected = try #require(published.content.fragments.first)
+        let cited = try FindingIndex.sources(for: published.ref(selected.id), in: published)
+        #expect(cited == findings[0].citations.map { inputs[$0 - 1] })
+        let decision = try await library.commit([
+            .create(kind: "decision", content: Content(title: "New decision", text: "从下周起改为周六"))
+        ], reason: "Confirm later decision")[0]
+        var changed = audio.content
+        changed.fragments = [Fragment(id: clip.id, quote: "先试两周，再决定", anchor: clip.anchor), earlier]
+        changed.text = changed.fragments.map(\.quote).joined(separator: "\n")
+        try await library.commit([
+            .revise(base: audio.ref, content: changed),
+            .create(kind: "relation", content: Content(title: "Supersedes", edge: Edge(
+                from: decision.ref, to: claim.ref, kind: "supersedes", status: "confirmed")))
+        ], reason: "Correct and reorder the transcript")
+        let impacted = try await library.impacted(by: inputs[0])
+        #expect(impacted.contains(published.ref))
+        #expect(impacted.contains(claim.ref))
+        #expect(try await library.read(published.content.links[0]) == audio)
         let pack = dir.appendingPathComponent("export")
         try await library.export(to: pack)
         let restored = try await Library.restore(from: pack, to: dir.appendingPathComponent("recovered.sqlite"))
@@ -115,5 +150,14 @@ struct LocalModelIntegration {
         #expect(try await restored.read(outcome.artifact.ref) == outcome.artifact)
         #expect(try await restored.read(outcome.review.ref) == outcome.review)
         #expect(try await restored.read(inputs[0]) == audio)
+        for item in saved { #expect(try await restored.read(item.ref) == item) }
+        for ref in [audio.ref, pdf.ref] {
+            let before = try await library.original(ref)
+            #expect(try await restored.original(ref) == before)
+        }
+        #expect(await restored.resolve(privateNote.ref, as: .selection([privateNote.ref])) == .unavailable)
+        let copy = try await restored.read(published.ref)
+        #expect(try FindingIndex.sources(for: copy.ref(selected.id), in: copy) == cited)
+        #expect(try await restored.read(outcome.run.ref).content.fields["send"] == "denied")
     }
 }

@@ -141,7 +141,16 @@ extension Library {
                 return AnchorMatch(source: ref, status: .reliable, candidates: [latest.ref(best[0].id)],
                                    reason: "unique-quote-and-anchor")
             }
-            let matches = best.isEmpty ? sameQuote : best
+            // A corrected quote at the old time wins over a still-identical sentence elsewhere.
+            // The result remains advisory, including when an editor reused the fragment ID.
+            let stable = latest.content.fragments.filter { candidate in
+                if candidate.id == old.id { return true }
+                switch old.anchor {
+                case .text: return false
+                default: return old.anchor == candidate.anchor && source.content.original == latest.content.original
+                }
+            }
+            let matches = !best.isEmpty ? best : (stable.isEmpty ? sameQuote : stable)
             return AnchorMatch(source: ref,
                                status: matches.isEmpty ? .missing : (matches.count > 1 ? .ambiguous : .changed),
                                candidates: matches.map { latest.ref($0.id) }, reason: "manual-review-required")

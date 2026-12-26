@@ -49,10 +49,17 @@ final class ReviewPermit: Sendable {
     private let phase = Mutex<Phase>(.valid)
     private let expires: Date
     private let deadline: ContinuousClock.Instant
+    private let parent: ReviewPermit?
 
-    init(expires: Date) {
+    init(expires: Date, parent: ReviewPermit? = nil) {
+        self.parent = parent
         self.expires = expires
-        deadline = .now.advanced(by: .seconds(expires.timeIntervalSinceNow))
+        let local = ContinuousClock.now.advanced(by: .seconds(expires.timeIntervalSinceNow))
+        deadline = min(local, parent?.deadline ?? local)
+    }
+
+    func waitForDeadline() async throws {
+        try await ContinuousClock().sleep(until: deadline)
     }
 
     @discardableResult
@@ -67,6 +74,7 @@ final class ReviewPermit: Sendable {
     func check(seal: Bool = false) throws {
         try phase.withLock { state in
             guard state == .valid, !Task.isCancelled else { throw ReviewError.revoked }
+            try parent?.check()
             guard Date.now < expires, .now < deadline else { throw ReviewError.expired }
             if seal { state = .committing }
         }

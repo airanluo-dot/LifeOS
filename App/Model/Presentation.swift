@@ -145,7 +145,7 @@ enum Kind {
         case "contradicts": tr("Contradicts")
         case "context": tr("Gives context for")
         case "dependsOn": tr("Depends on")
-        case "updates": tr("Updates")
+        case "updates", "supersedes": tr("Updates")
         case "mentions": tr("Mentions")
         default: type
         }
@@ -234,6 +234,14 @@ func userMessage(_ error: Error) -> String {
         case .empty: return tr("Add at least one item first.")
         case .stale: return tr("Your window has changed. Try again with the current selection.")
         case .disallowed: return tr("This selection includes private or excluded material. Remove it before review.")
+        }
+    }
+    if let issue = error as? BackupError {
+        switch issue {
+        case .passwordLength: return tr("Use a password of 12 to 4096 UTF-8 bytes.")
+        case .invalidOrUnauthenticated: return tr("The password is incorrect or the backup is damaged.")
+        case .unsupportedFormat: return tr("This backup format is not supported.")
+        case .invalidTarget: return tr("Choose a new backup destination.")
         }
     }
     if let issue = error as? ModuleError {

@@ -50,6 +50,7 @@ final class OpenLibrary {
     let location: LibraryLocation
     let store: Library
     var generation = 0
+    var liveRuns = Set<UUID>()
     private let folder: FolderAccess
 
     var url: URL { folder.url }
@@ -179,9 +180,14 @@ final class LibraryShelf {
     }
 
     /// Restoration always uses a fresh private directory, never the current store.
-    func create(name: String, sample: Bool = false, restoring archive: URL? = nil) async throws -> OpenLibrary {
+    func create(name: String, sample: Bool = false, restoring archive: URL? = nil,
+                password: String? = nil) async throws -> OpenLibrary {
         let token = UUID()
         let url = folder(for: token)
+        var registered = false
+        defer {
+            if !registered { try? FileManager.default.removeItem(at: url) }
+        }
         let access = FolderAccess(url)
         let destination = url.appendingPathComponent(Self.storeName)
         let source = archive.map(FolderAccess.init)
@@ -190,12 +196,17 @@ final class LibraryShelf {
             try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
             if let source {
                 defer { withExtendedLifetime(source) {} }
+                if let password {
+                    return try await Library.restoreBackup(from: source.url, password: password, to: destination)
+                }
                 return try await Library.restore(from: source.url, to: destination)
             }
             return try Library(at: destination)
         }.value
         if sample { _ = try await SampleLibrary.populate(library) }
-        return try register(library, access: access, token: token, name: name, sample: sample, bookmark: nil)
+        let result = try register(library, access: access, token: token, name: name, sample: sample, bookmark: nil)
+        registered = true
+        return result
     }
 
     func reopen(_ token: UUID) async throws -> OpenLibrary {

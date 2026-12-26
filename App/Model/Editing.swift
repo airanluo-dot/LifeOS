@@ -176,6 +176,8 @@ extension Workspace {
         content.fields["transcript"] = "lifeos.cues/1"
         // The original subtitle payload, if imported, stays intact.
         try await write(.revise(base: record.ref, content: content), reason: reason)
+        context.pane = .verification
+        context.inspector = true
     }
 
     func save(_ capture: Capture, title: String, note: String) async throws {

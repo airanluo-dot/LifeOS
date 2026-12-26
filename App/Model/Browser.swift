@@ -47,6 +47,7 @@ struct WindowContext: Codable, Sendable {
     var navigation = NavigationTrail()
     var basket = CollectionState()
     var listSelection = Set<Reference>()
+    var boardDrafts: [Reference: BoardLayout] = [:]
 
     var focus: Reference? { navigation.current?.ref }
     var browsing: Destination { search.isEmpty ? destination : .library }

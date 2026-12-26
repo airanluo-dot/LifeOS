@@ -1,0 +1,148 @@
+import SwiftUI
+
+@main
+struct LifeOSApp: App {
+    @State private var shelf = LibraryShelf()
+
+    var body: some Scene {
+        WindowGroup(for: WindowSeed.self) { $seed in
+            LifeWindow(shelf: shelf, seed: seed)
+        }
+        .defaultSize(width: 1180, height: 790)
+        .commands {
+            SidebarCommands()
+            LibraryCommands()
+        }
+    }
+}
+
+private struct WorkspaceKey: FocusedValueKey {
+    typealias Value = Workspace
+}
+
+extension FocusedValues {
+    var workspace: Workspace? {
+        get { self[WorkspaceKey.self] }
+        set { self[WorkspaceKey.self] = newValue }
+    }
+}
+
+private struct LifeWindow: View {
+    @SceneStorage("lifeos.window.id") private var previousWindow = ""
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var workspace: Workspace
+    @State private var hovering = false
+    let seed: WindowSeed?
+
+    init(shelf: LibraryShelf, seed: WindowSeed?) {
+        self.seed = seed
+        _workspace = State(initialValue: Workspace(shelf: shelf))
+    }
+
+    var body: some View {
+        @Bindable var model = workspace
+        Group {
+            if !model.started {
+                ProgressView(tr("Opening library…"))
+            } else if let session = model.session {
+                LibraryWindow(workspace: workspace, session: session)
+                    .id(session.location.id)
+            } else {
+                WelcomeView(workspace: workspace)
+            }
+        }
+        .frame(minWidth: 730, minHeight: 500)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .focusedSceneValue(\.workspace, workspace)
+        .sheet(item: $model.prompt) { prompt in
+            WorkspaceSheet(workspace: workspace, prompt: prompt)
+        }
+        .alert(item: $model.notice) { notice in
+            Alert(title: Text(notice.title), message: Text(notice.detail),
+                  dismissButton: .default(Text(tr("OK"))))
+        }
+        .overlay {
+            if hovering {
+                RoundedRectangle(cornerRadius: 16)
+                    .strokeBorder(.tint, lineWidth: 3)
+                    .padding(8)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .dropDestination(for: URL.self) { urls, _ in
+            guard workspace.canSwitch, !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return false }
+            workspace.stage(urls)
+            return true
+        } isTargeted: { hovering = $0 }
+        .onOpenURL { workspace.receive($0) }
+        .task {
+            await workspace.start(seed: seed, restoredWindow: UUID(uuidString: previousWindow))
+            previousWindow = workspace.window.uuidString
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { workspace.persistSoon() }
+        }
+        .onDisappear {
+            workspace.persistSoon()
+            if workspace.review.isActive {
+                let review = workspace.review
+                Task { try? await review.revoke() }
+            }
+        }
+    }
+}
+
+private struct WelcomeView: View {
+    @Bindable var workspace: Workspace
+
+    var body: some View {
+        VStack(spacing: 22) {
+            VStack(spacing: 10) {
+                Image(systemName: "square.stack.3d.up")
+                    .font(.system(size: 52, weight: .medium))
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(.tint)
+                    .accessibilityHidden(true)
+                Text(verbatim: "LifeOS").font(.largeTitle.bold())
+                Text(tr("Keep your sources together. Follow a thought back to its origin."))
+                    .font(.title3).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            VStack(spacing: 10) {
+                Button { workspace.chooseImport() } label: {
+                    Label(tr("Import Files…"), systemImage: "square.and.arrow.down")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .accessibilityIdentifier("welcome.import")
+                Menu {
+                    Button(tr("Open Library Folder…")) { workspace.chooseLibrary() }
+                    Button(tr("Restore from Archive…")) { workspace.chooseArchive() }
+                Button(tr("Restore Encrypted Backup…")) { workspace.chooseBackup() }
+                    RecentLibraries(workspace: workspace)
+                } label: {
+                    Label(tr("Open Library"), systemImage: "folder")
+                        .frame(maxWidth: .infinity)
+                }
+                .menuStyle(.button)
+                Button { workspace.create(sample: true) } label: {
+                    Label(tr("Try a Separate Example"), systemImage: "book.pages")
+                        .frame(maxWidth: .infinity)
+                }
+                .accessibilityIdentifier("welcome.example")
+            }
+            .controlSize(.large)
+            .frame(width: 290)
+            .disabled(!workspace.canSwitch)
+            if let action = workspace.activity {
+                ProgressView(action).controlSize(.small)
+            } else {
+                Text(tr("You can also drop files here. Originals are copied, never moved."))
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+        }
+        .padding(32)
+    }
+}

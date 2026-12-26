@@ -114,6 +114,13 @@ struct ReviewTests {
         #expect(result.artifact.content.text.contains("只支持试行"))
         #expect(result.artifact.content.text.contains("长期承诺证据不足"))
         #expect(result.artifact.content.text.contains("[2] 周三晚复习"))
+        let artifact = result.artifact
+        let timing = try #require(artifact.content.fragments.first { $0.quote.contains("时间安排") })
+        let refs = try FindingIndex.sources(for: artifact.ref(timing.id), in: artifact)
+        #expect(refs == [f.inputs[1], f.inputs[2]])
+        let finding = try await f.library.excerpt(artifact.ref(timing.id), as: .selection([artifact.ref(timing.id)]))
+        #expect(finding.text == timing.quote)
+        #expect(!finding.text.contains("先试两周"))
         let audit = try await f.library.history(result.run.ref)
         #expect(audit.reversed().compactMap { $0.content.fields["state"] } == ["awaitingApproval", "running", "running", "completed"])
         await #expect(throws: ReviewError.approvalRequired) {
@@ -198,6 +205,10 @@ struct ReviewTests {
         await #expect(throws: ReviewError.inaccessible) {
             try await engine.approve(restricted, read: true, draft: true, send: false)
         }
+        let unsupported = try await engine.prepare(inputs: [f.claim.ref])
+        await #expect(throws: ReviewError.missingEvidence) {
+            try await engine.approve(unsupported, read: true, draft: true, send: false)
+        }
         let small = try await engine.prepare(inputs: f.inputs, maxBytes: 4)
         await #expect(throws: ReviewError.overBudget) {
             try await engine.approve(small, read: true, draft: true, send: false)
@@ -221,6 +232,22 @@ struct ReviewTests {
         #expect(try await f.library.list(kind: "artifact").isEmpty)
         let audit = try await f.library.read(Reference(library: f.library.id, object: ticket.id))
         #expect(audit.content.fields["state"] == "cancelled")
+    }
+
+    @Test func deadlineDropsUncooperativeProviderWithoutAnArtifact() async throws {
+        let f = try await ReviewFixture.make()
+        defer { f.close() }
+        let model = ModelSpy(.wait)
+        let engine = ReviewEngine(library: f.library, model: model)
+        let ticket = try await engine.prepare(inputs: f.inputs, validFor: 1)
+        let work = Task { try await engine.approve(ticket, read: true, draft: true, send: false) }
+        try await model.waitUntilStarted()
+        await #expect(throws: ReviewError.expired) { try await work.value }
+        await model.release()
+        let audit = try await f.library.read(Reference(library: f.library.id, object: ticket.id))
+        #expect(audit.content.fields["state"] == "cancelled")
+        #expect(audit.content.fields["error"] == "expired")
+        #expect(try await f.library.list(kind: "artifact").isEmpty)
     }
 
     @Test func cancellingCallingTaskAlsoPersistsStop() async throws {
