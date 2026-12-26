@@ -206,6 +206,7 @@ private struct LibrarySidebar: View {
             .menuStyle(.borderlessButton)
             .disabled(!workspace.canSwitch)
             .help(tr("Library actions"))
+            .accessibilityIdentifier("library.switcher")
             .padding(14)
         }
     }

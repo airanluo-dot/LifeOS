@@ -10,6 +10,9 @@
                 BuildIndependentTargetsInParallel = 1;
                 LastSwiftUpdateCheck = 2700;
                 LastUpgradeCheck = 2700;
+                TargetAttributes = {
+                    BB0000000000000000000001 = {CreatedOnToolsVersion = 27.1; TestTargetID = AA0000000000000000000004; };
+                };
             };
             buildConfigurationList = AA0000000000000000000010;
             developmentRegion = en;
@@ -21,16 +24,16 @@
             productRefGroup = AA0000000000000000000003;
             projectDirPath = "";
             projectRoot = "";
-            targets = (AA0000000000000000000004,);
+            targets = (AA0000000000000000000004, BB0000000000000000000001,);
         };
         AA0000000000000000000002 = {
             isa = PBXGroup;
-            children = (AA0000000000000000000005, AA0000000000000000000006, AA0000000000000000000003,);
+            children = (AA0000000000000000000005, BB0000000000000000000002, AA0000000000000000000006, AA0000000000000000000003,);
             sourceTree = "<group>";
         };
         AA0000000000000000000003 = {
             isa = PBXGroup;
-            children = (AA0000000000000000000007,);
+            children = (AA0000000000000000000007, BB0000000000000000000003,);
             name = Products;
             sourceTree = "<group>";
         };
@@ -122,6 +125,82 @@
         AA0000000000000000000031 = {isa = PBXBuildFile; productRef = AA0000000000000000000021; };
         AA0000000000000000000032 = {isa = PBXBuildFile; productRef = AA0000000000000000000022; };
         AA0000000000000000000033 = {isa = PBXBuildFile; productRef = AA0000000000000000000023; };
+
+        BB0000000000000000000001 = {
+            isa = PBXNativeTarget;
+            buildConfigurationList = BB0000000000000000000009;
+            buildPhases = (BB0000000000000000000004, BB0000000000000000000005, BB0000000000000000000006,);
+            buildRules = ();
+            dependencies = (BB0000000000000000000007,);
+            fileSystemSynchronizedGroups = (BB0000000000000000000002,);
+            name = LifeOSUITests;
+            productName = LifeOSUITests;
+            productReference = BB0000000000000000000003;
+            productType = "com.apple.product-type.bundle.ui-testing";
+        };
+        BB0000000000000000000002 = {
+            isa = PBXFileSystemSynchronizedRootGroup;
+            path = Tests/MacUITests;
+            sourceTree = "<group>";
+        };
+        BB0000000000000000000003 = {
+            isa = PBXFileReference;
+            explicitFileType = wrapper.cfbundle;
+            includeInIndex = 0;
+            path = LifeOSUITests.xctest;
+            sourceTree = BUILT_PRODUCTS_DIR;
+        };
+        BB0000000000000000000004 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+        BB0000000000000000000005 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+        BB0000000000000000000006 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+        BB0000000000000000000007 = {
+            isa = PBXTargetDependency;
+            target = AA0000000000000000000004;
+            targetProxy = BB0000000000000000000008;
+        };
+        BB0000000000000000000008 = {
+            isa = PBXContainerItemProxy;
+            containerPortal = AA0000000000000000000001;
+            proxyType = 1;
+            remoteGlobalIDString = AA0000000000000000000004;
+            remoteInfo = LifeOS;
+        };
+        BB0000000000000000000009 = {
+            isa = XCConfigurationList;
+            buildConfigurations = (BB000000000000000000000A, BB000000000000000000000B,);
+            defaultConfigurationIsVisible = 0;
+            defaultConfigurationName = Release;
+        };
+        BB000000000000000000000A = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                ARCHS = arm64;
+                CODE_SIGN_IDENTITY = "-";
+                CODE_SIGN_STYLE = Manual;
+                GENERATE_INFOPLIST_FILE = YES;
+                MACOSX_DEPLOYMENT_TARGET = 27.0;
+                PRODUCT_BUNDLE_IDENTIFIER = dev.airanluo.LifeOSUITests;
+                PRODUCT_NAME = "$(TARGET_NAME)";
+                SWIFT_VERSION = 6.0;
+                TEST_TARGET_NAME = LifeOS;
+            };
+            name = Debug;
+        };
+        BB000000000000000000000B = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                ARCHS = arm64;
+                CODE_SIGN_IDENTITY = "-";
+                CODE_SIGN_STYLE = Manual;
+                GENERATE_INFOPLIST_FILE = YES;
+                MACOSX_DEPLOYMENT_TARGET = 27.0;
+                PRODUCT_BUNDLE_IDENTIFIER = dev.airanluo.LifeOSUITests;
+                PRODUCT_NAME = "$(TARGET_NAME)";
+                SWIFT_VERSION = 6.0;
+                TEST_TARGET_NAME = LifeOS;
+            };
+            name = Release;
+        };
     };
     rootObject = AA0000000000000000000001;
 }

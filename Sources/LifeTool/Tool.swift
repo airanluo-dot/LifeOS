@@ -22,6 +22,8 @@ enum Tool {
     lifeos repair-index LIBRARY.sqlite NEW_RECOVERY_DIRECTORY
     lifeos export LIBRARY.sqlite NEW_ARCHIVE_DIRECTORY
     lifeos restore ARCHIVE_DIRECTORY NEW_LIBRARY.sqlite
+    lifeos compose NEW_LIBRARY.sqlite FULL_ARCHIVE [FULL_ARCHIVE ...]
+    lifeos routes LIBRARY.sqlite LIFEOS_URL
     lifeos reference LIFEOS_URL
     lifeos benchmark OBJECT_COUNT
     lifeos crash-test
@@ -50,6 +52,13 @@ enum Tool {
                 let report = try await store.check()
                 try json(report)
                 if report.issueCount > 0 { exit(1) }
+            case ("compose", 3...):
+                let store = try await Library.compose(from: args.dropFirst(2).map(url), to: url(args[1]))
+                try json(try await store.check())
+            case ("routes", 3):
+                guard let link = URL(string: args[2]) else { throw LibraryError.invalidReference }
+                let refs = try await Library(inspecting: url(args[1])).migrationCandidates(for: Reference(url: link))
+                try json(refs.map { $0.url.absoluteString })
             case ("reference", 2):
                 guard let link = URL(string: args[1]) else { throw LibraryError.invalidReference }
                 try json(Reference(url: link))

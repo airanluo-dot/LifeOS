@@ -49,6 +49,7 @@ struct PDFReader: View {
                 Button { page -= 1 } label: {
                     Label(tr("Previous page"), systemImage: "chevron.left")
                 }.disabled(page <= 1)
+                    .accessibilityIdentifier("pdf.previous")
                 Text(fmt("%lld of %lld", page, document.pageCount)).monospacedDigit()
                 Button { page += 1 } label: {
                     Label(tr("Next page"), systemImage: "chevron.right")

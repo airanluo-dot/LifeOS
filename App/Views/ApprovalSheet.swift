@@ -63,6 +63,7 @@ struct ApprovalSheet: View {
                             Text(verbatim: "[\(index + 1)] \(Kind.name(item.kind))")
                                 .font(.callout.weight(.medium)).foregroundStyle(.secondary)
                             Text(verbatim: item.text)
+                                .accessibilityIdentifier("approval.input.\(index)")
                                 .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                         }.frame(maxWidth: .infinity, alignment: .leading)
                     }

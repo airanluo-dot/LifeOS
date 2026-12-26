@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 @main
@@ -99,10 +100,9 @@ private struct WelcomeView: View {
     var body: some View {
         VStack(spacing: 22) {
             VStack(spacing: 10) {
-                Image(systemName: "square.stack.3d.up")
-                    .font(.system(size: 52, weight: .medium))
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(.tint)
+                Image(nsImage: NSApplication.shared.applicationIconImage)
+                    .resizable().scaledToFit()
+                    .frame(width: 104, height: 104)
                     .accessibilityHidden(true)
                 Text(verbatim: "LifeOS").font(.largeTitle.bold())
                 Text(tr("Keep your sources together. Follow a thought back to its origin."))
@@ -120,13 +120,20 @@ private struct WelcomeView: View {
                 Menu {
                     Button(tr("Open Library Folder…")) { workspace.chooseLibrary() }
                     Button(tr("Restore from Archive…")) { workspace.chooseArchive() }
-                Button(tr("Restore Encrypted Backup…")) { workspace.chooseBackup() }
+                    Button(tr("Restore Encrypted Backup…")) { workspace.chooseBackup() }
                     RecentLibraries(workspace: workspace)
                 } label: {
-                    Label(tr("Open Library"), systemImage: "folder")
-                        .frame(maxWidth: .infinity)
+                    HStack(spacing: 6) {
+                        Label(tr("Open Library"), systemImage: "folder")
+                        Image(systemName: "chevron.down").font(.caption.weight(.medium)).accessibilityHidden(true)
+                    }
+                    .foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity, minHeight: 30)
+                    .background(.quaternary, in: Capsule())
+                    .contentShape(Capsule())
                 }
-                .menuStyle(.button)
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
                 Button { workspace.create(sample: true) } label: {
                     Label(tr("Try a Separate Example"), systemImage: "book.pages")
                         .frame(maxWidth: .infinity)

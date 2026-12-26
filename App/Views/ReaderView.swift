@@ -101,6 +101,7 @@ struct ReaderView: View {
             }
             .font(.callout).foregroundStyle(.secondary)
             Text(verbatim: record.content.title)
+                .accessibilityIdentifier("reader.title.\(record.kind)")
                 .font(.title.bold()).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             HStack(alignment: .firstTextBaseline) {
                 Text(record.recordedMS.instant.formatted(date: .long, time: .shortened))
@@ -197,6 +198,7 @@ private struct SelectedExcerpt: View {
             VStack(alignment: .leading, spacing: 7) {
                 HStack {
                     Text(fragment.location).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("reader.location")
                     Spacer()
                     Button(tr("Open Whole Item")) { workspace.open(record.ref, reason: tr("Whole item")) }
                         .controlSize(.small)
@@ -317,6 +319,7 @@ private struct CitationText: View {
                 Label(model, systemImage: "desktopcomputer").font(.callout).foregroundStyle(.secondary)
             }
             Text(ReportLinks.body(record))
+                .accessibilityIdentifier("reader.report")
                 .lineSpacing(4).textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
                 .environment(\.openURL, OpenURLAction { url in

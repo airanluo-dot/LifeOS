@@ -85,6 +85,7 @@ struct ReferenceRow: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
         .accessibilityHint(tr("Open the referenced location"))
+        .accessibilityIdentifier("reference.open.\(label?.symbol ?? "pending")")
         .contextMenu { ReferenceActions(workspace: workspace, ref: ref) }
         .task(id: ref) {
             let loaded = await workspace.label(for: ref)
@@ -148,6 +149,7 @@ private struct CollectedChip: View {
                     .lineLimit(1).frame(maxWidth: 155)
             }
             .help(label?.subtitle ?? tr("Open"))
+            .accessibilityIdentifier("selection.entry.\(label?.symbol ?? "pending")")
             Button { workspace.context.basket.remove(ref) } label: {
                 Label(tr("Remove from Selection"), systemImage: "xmark.circle.fill")
                     .labelStyle(.iconOnly)

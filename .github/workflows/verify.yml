@@ -70,6 +70,19 @@ jobs:
           path: ${{ runner.temp }}/LifeOS-development.zip
           if-no-files-found: error
           retention-days: 7
+      - name: Review evidence through the native interface
+        timeout-minutes: 5
+        run: |
+          xcodebuild test -project LifeOS.xcodeproj -scheme LifeOS -configuration Debug \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" -destination 'platform=macOS,arch=arm64' \
+            -parallel-testing-enabled NO -only-testing:LifeOSUITests/LifeOSUITests/testEvidenceReview \
+            -resultBundlePath "$RUNNER_TEMP/LifeOS.xcresult"
+      - name: Export native UI test attachments
+        if: always()
+        run: |
+          if [[ -d "$RUNNER_TEMP/LifeOS.xcresult" ]]; then
+            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/LifeOS.xcresult" --output-path "$RUNNER_TEMP/Windows/UI"
+          fi
       - name: Capture only the application window
         if: always()
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
