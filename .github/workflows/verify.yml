@@ -40,11 +40,26 @@ jobs:
           done
           xcodebuild -version
           sdk="$(xcrun --sdk macosx --show-sdk-version)"
-          if [[ ${sdk%%.*} -ge 27 ]]; then
-            ./script/build_and_run.sh --build
-            CONFIGURATION=Release ./script/build_and_run.sh --build
-          else
+          if [[ ${sdk%%.*} -lt 27 ]]; then
             echo "::warning::SDK $sdk provides only a compatibility compile, not macOS 27 certification."
-            xcodebuild -project LifeOS.xcodeproj -scheme LifeOS -configuration Debug \
-              -destination 'generic/platform=macOS' CODE_SIGNING_ALLOWED=NO build
           fi
+          for configuration in Debug Release; do
+            xcodebuild -project LifeOS.xcodeproj -scheme LifeOS -configuration "$configuration" \
+              -derivedDataPath "$RUNNER_TEMP/DerivedData" -destination 'generic/platform=macOS' build
+            app="$RUNNER_TEMP/DerivedData/Build/Products/$configuration/LifeOS.app"
+            test "$(lipo -archs "$app/Contents/MacOS/LifeOS")" = arm64
+            test "$(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist")" = 27.0
+            codesign --verify --strict --deep "$app"
+            codesign -d --entitlements - "$app" > "$RUNNER_TEMP/entitlements.plist"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.app-sandbox'  "$RUNNER_TEMP/entitlements.plist")" = true
+            test -f "$app/Contents/Resources/zh-Hans.lproj/Localizable.strings"
+            find "$app" -name trial.m4a | grep -q .
+          done
+          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/LifeOS-development.zip"
+      - name: Keep private development build for review
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: LifeOS-arm64-development
+          path: ${{ runner.temp }}/LifeOS-development.zip
+          if-no-files-found: error
+          retention-days: 7
