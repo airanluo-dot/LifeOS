@@ -38,7 +38,8 @@ struct FolderHierarchy {
 }
 
 extension Library {
-    static func isAtlasKind(_ kind: String) -> Bool {
+    /// Identifies kinds eligible for owner diagrams. Does not grant access to any record.
+    public static func isAtlasKind(_ kind: String) -> Bool {
         !["relation", "approval", "org.lifeos.origin-map", ErasureMarker.kind].contains(kind)
     }
 

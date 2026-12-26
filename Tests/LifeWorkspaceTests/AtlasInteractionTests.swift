@@ -31,18 +31,18 @@ struct AtlasInteractionTests {
         let a = try #require(items.first { $0.kind == "audio" })
         let b = try #require(items.first { $0.kind == "pdf" })
         let folder = try #require(items.first { $0.kind == "folder" })
-        model.handle(.select(a.id, extending: false), workspace: workspace)
-        model.handle(.select(b.id, extending: true), workspace: workspace)
+        model.handle(.select(a.ref, extending: false), workspace: workspace)
+        model.handle(.select(b.ref, extending: true), workspace: workspace)
         #expect(Set(workspace.activeSelection) == [a.ref, b.ref])
-        model.handle(.select(b.id, extending: true), workspace: workspace)
+        model.handle(.select(b.ref, extending: true), workspace: workspace)
         #expect(workspace.activeSelection == [a.ref])
         #expect(model.visibleSelection(.worldTree)?.ref == a.ref)
-        model.handle(.select(a.id, extending: true), workspace: workspace)
+        model.handle(.select(a.ref, extending: true), workspace: workspace)
         #expect(workspace.activeSelection.isEmpty)
         #expect(workspace.focus == nil)
         #expect(model.selected == nil)
-        model.handle(.select(a.id, extending: false), workspace: workspace)
-        model.handle(.select(folder.id, extending: true), workspace: workspace)
+        model.handle(.select(a.ref, extending: false), workspace: workspace)
+        model.handle(.select(folder.ref, extending: true), workspace: workspace)
         workspace.collect([b.ref])
         workspace.changeDestination(.superTimeline)
         model.refreshOrder(in: workspace)
@@ -57,7 +57,7 @@ struct AtlasInteractionTests {
         defer { try? FileManager.default.removeItem(at: dir) }
         let audio = try #require(try await session.store.list(kind: "audio").first)
         let clip = audio.ref(audio.content.fragments[1].id)
-        model.handle(.select(audio.id, extending: false), workspace: workspace)
+        model.handle(.select(audio.ref, extending: false), workspace: workspace)
         model.handle(.zoom(1.98253, CGPoint(x: 154, y: 123)), workspace: workspace)
         model.handle(.pan(CGSize(width: 77.5, height: 113)), workspace: workspace)
         workspace.context.atlas = model.state
@@ -150,5 +150,141 @@ struct AtlasInteractionTests {
         #expect(content.precision == "minute")
         try EventDateEditor.apply(nil, to: &content, calendar: calendar)
         #expect(content.precision == nil && content.occurredMS == nil && content.timeZone == nil)
+    }
+
+    @Test func locatingAnExactRevisionAcrossViewsNeverSubstitutesAnotherVersion() async throws {
+        let (root, workspace, session, model) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let original = try #require(try await session.store.list(kind: "event").first)
+        let ref = original.ref
+        workspace.collect([ref])
+        await workspace.locate(ref, in: .superTimeline)
+        let command = try #require(workspace.atlasCommand)
+        workspace.atlasCommand = nil
+        model.handle(command.action, workspace: workspace)
+        #expect(model.visibleSelection(.superTimeline)?.ref == ref)
+        #expect(model.timeFrame()?.nodes.contains { $0.item.ref == ref } == true)
+
+        await workspace.locate(ref, in: .worldTree)
+        let toTree = try #require(workspace.atlasCommand)
+        workspace.atlasCommand = nil
+        model.handle(toTree.action, workspace: workspace)
+        for _ in 0..<5000 where model.layout?.node(ref.object) == nil { await Task.yield() }
+        model.refreshOrder(in: workspace)
+        #expect(model.visibleSelection(.worldTree)?.ref == ref)
+        #expect(model.layout?.node(ref.object)?.item?.ref == ref)
+
+        var content = original.content
+        content.title = "Updated after the visit"
+        let edited = try await workspace.write(.revise(base: ref, content: content),
+                                                reason: "Do not redirect a fixed link", open: false)
+        try await workspace.visit(ref, reason: "The earlier record", as: .library)
+        await workspace.locate(ref, in: .superTimeline)
+        #expect(workspace.notice != nil)
+        #expect(workspace.atlasCommand == nil)
+        #expect(workspace.focus == ref)
+        #expect(workspace.context.browsing == .library)
+        #expect(workspace.selection == [ref])
+        workspace.notice = nil
+        await workspace.locate(edited.ref, in: .worldTree)
+        #expect(workspace.atlasCommand?.action == .locate(edited.ref))
+        workspace.closeLibrary()
+        #expect(workspace.atlasCommand == nil)
+        #expect(workspace.importFolderRequest == nil)
+    }
+
+    @Test func compactLayoutKeepsTheEntireSelectedLabelWhenTheInspectorAppears() throws {
+        let library = UUID()
+        let contents = (0..<12).map { rank in
+            AtlasItem(ref: Reference(library: library, object: UUID(), revision: UUID()),
+                      title: "Entry \(rank)", kind: "event", occurredMS: 1000, recordedMS: Int64(rank))
+        }
+        let catalog = try AtlasCatalog(items: contents)
+        let model = AtlasModel()
+        model.catalog = catalog
+        for id in [contents[6].id, contents[7].id] {
+            model.size = CGSize(width: 834, height: 481)
+            model.state.timeline.fit()
+            model.selected = id
+            #expect(model.timeFrame()?.nodes.contains { $0.id == id } == true)
+            for width in [465, 394, 740, 1260] {
+                model.resize(to: CGSize(width: width, height: 481), mode: .superTimeline)
+                let frame = try #require(model.timeFrame())
+                let node = try #require(frame.nodes.first { $0.id == id })
+                #expect(frame.opacity(of: node) == 1)
+                #expect(node.rect.minX >= 7 && node.rect.maxX <= CGFloat(width) - 7)
+            }
+        }
+    }
+
+    @Test func timeOrdersUseTheCorrectSnapshotWithOrWithoutFolders() throws {
+        let library = UUID()
+        func row(_ kind: String, at time: Int64, on date: Int64? = nil) -> AtlasItem {
+            AtlasItem(ref: Reference(library: library, object: UUID(), revision: UUID()),
+                      title: "Entry", kind: kind, occurredMS: date, recordedMS: time)
+        }
+        let folder = row("folder", at: 10)
+        let a = row("file", at: 20), b = row("file", at: 30)
+        let early = row("event", at: 40, on: 0)
+        for hasEarly in [true, false] {
+            let contents = [folder, b, a] + (hasEarly ? [early] : [])
+            let catalog = try AtlasCatalog(items: contents)
+            for include in [false, true] {
+                for recorded in [false, true] {
+                    var state = AtlasState()
+                    state.showFoldersInTime = include
+                    state.recorded = recorded
+                    let axis = catalog.axis(for: state)
+                    var expected = (include ? [folder] : []) + [a, b]
+                    if hasEarly { expected.insert(early, at: recorded ? expected.count : 0) }
+                    #expect(axis.recorded == recorded)
+                    #expect(Array(axis.items) == expected)
+                    #expect(axis.times == expected.map { recorded ? $0.recordedMS : $0.occurredMS ?? $0.recordedMS })
+                    #expect(axis.items.enumerated().allSatisfy { axis.position[$0.element.id] == $0.offset })
+                }
+            }
+        }
+    }
+
+    @Test func collectionDuringRefreshKeepsOnlyTheDisplayedRevision() async throws {
+        let (root, workspace, session, model) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let old = try #require(try await session.store.list(kind: "audio").first)
+        model.handle(.select(old.ref, extending: false), workspace: workspace)
+        var updated = old.content
+        updated.title = "Changed in another window"
+        let changes = try await session.store.commit([.revise(base: old.ref, content: updated)],
+                                                     reason: "Concurrent revision")
+        let replacement = try #require(changes.first)
+        session.changed()
+        #expect(model.visibleSelection(.worldTree)?.ref == old.ref)
+        model.handle(.collect(old.ref), workspace: workspace)
+        #expect(workspace.selection == [old.ref])
+        await model.load(workspace, session: session)
+        model.refreshOrder(in: workspace)
+        #expect(workspace.selection == [old.ref])
+        #expect(!workspace.selection.contains(replacement.ref))
+        model.handle(.move(old.ref), workspace: workspace)
+        #expect(workspace.prompt == nil)
+        #expect(workspace.notice != nil)
+        let earlier = try await session.store.original(old.ref)
+        #expect(try await session.store.original(replacement.ref) == earlier)
+    }
+
+    @Test func immediateKeyboardNavigationWaitsForTheNewFoldedOrder() async throws {
+        let (root, workspace, _, model) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let world = try #require(model.catalog?.world)
+        let roots = try #require(world.children[nil])
+        guard roots.count > 1 else { Issue.record("Missing sibling folders"); return }
+        let first = roots[0], sibling = roots[1]
+        let before = model.layoutVersion
+        model.handle(.fold(first), workspace: workspace)
+        model.handle(.next(1), workspace: workspace)
+        for _ in 0..<5000 where model.layoutVersion == before { await Task.yield() }
+        model.refreshOrder(in: workspace)
+        #expect(model.layout?.node(first)?.folded == true)
+        #expect(model.state.collapsed.contains(first))
+        #expect(workspace.focus?.object == sibling)
     }
 }

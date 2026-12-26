@@ -101,7 +101,7 @@ struct AtlasView: View {
         let ids = selections.count > 1 ? Set(selections.map(\.object)) : Set([picked?.id].compactMap { $0 })
         let plot = AtlasPlot(mode: mode, layout: layout, camera: state.tree, time: time,
                              foldMarks: marks, title: session.location.name,
-                             selected: ids, collected: Set(workspace.selection), highContrast: contrast == .increased,
+                             selected: ids, primary: picked?.ref, collected: Set(workspace.selection), highContrast: contrast == .increased,
                              dark: scheme == .dark, size: size)
         AtlasSurface(plot: plot) { action in model.handle(action, workspace: workspace) }
             .frame(width: size.width, height: size.height)
@@ -154,7 +154,7 @@ private struct TimeEdges: View {
                         let after = min(axis.items.count - 1, lo)
                         let closest = abs(frame.y(for: axis.times[before]) - model.size.height / 2) <
                             abs(frame.y(for: axis.times[after]) - model.size.height / 2) ? before : after
-                        model.handle(.reveal(axis.items[closest].id), workspace: workspace)
+                        model.handle(.locate(axis.items[closest].ref), workspace: workspace)
                     }
                 }
                 .padding(14).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))

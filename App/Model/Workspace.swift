@@ -113,6 +113,8 @@ final class Workspace {
         pinnedSource = nil
         playOnOpen = nil
         localOrder = []
+        atlasCommand = nil
+        importFolderRequest = nil
         session = library
         var state = saved ?? WindowContext()
         state.copy = library.location.id
@@ -125,6 +127,8 @@ final class Workspace {
         guard canSwitch else { return }
         persistSoon()
         session = nil
+        atlasCommand = nil
+        importFolderRequest = nil
         pinnedSource = nil
         context = WindowContext()
     }
@@ -224,6 +228,30 @@ final class Workspace {
             } else {
                 context.listSelection = []
             }
+        }
+    }
+
+    /// A diagram represents current, whole records. Resolve the exact revision before navigating,
+    /// then check that pin again when the diagram publishes its own snapshot.
+    func locate(_ ref: Reference, in mode: Destination) async {
+        guard mode.isSpatial, let library = session else { return }
+        guard ref.fragment == nil else { notice = Notice(LibraryError.invalidAnchor); return }
+        let request = UUID()
+        openRequest = request
+        let result = await library.store.resolve(ref)
+        guard openRequest == request, session === library else { return }
+        switch result {
+        case .exact(let entry):
+            guard Library.isAtlasKind(entry.kind) else { notice = Notice(LibraryError.invalidCommand); return }
+            changeDestination(mode)
+            atlasCommand = AtlasCommand(.locate(entry.ref))
+        case .historical:
+            notice = Notice(tr("Previous version"), tr("The diagrams show current versions. Your earlier reference is still open."))
+        case .offline: notice = Notice(LibraryError.offline)
+        case .deleted: notice = Notice(LibraryError.deleted)
+        case .invalid: notice = Notice(LibraryError.invalidReference)
+        case .wrongLibrary: notice = Notice(LibraryError.wrongLibrary)
+        case .unavailable: notice = Notice(LibraryError.unavailable)
         }
     }
 

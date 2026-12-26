@@ -76,7 +76,7 @@ struct AtlasPainter {
 
     func text(_ value: String, in r: CGRect, size: CGFloat, weight: NSFont.Weight = .regular,
               color: NSColor, alignment: NSTextAlignment = .left, monospaced: Bool = false) {
-        guard r.width > 0 else { return }
+        guard r.width > 0, cg.boundingBoxOfClipPath.intersects(r) else { return }
         let style = NSMutableParagraphStyle()
         style.alignment = alignment
         style.lineBreakMode = .byTruncatingTail
@@ -85,10 +85,15 @@ struct AtlasPainter {
         let h = ceil(font.ascender - font.descender + font.leading + 2)
         let frame = CGRect(x: r.minX, y: r.midY - h / 2, width: r.width, height: h + 2)
         let clean = String(value.prefix(256)).replacingOccurrences(of: "\n", with: " ")
+        if needsOutlines {
+            outlined(clean, font: font, in: r, alignment: alignment, color: color)
+            return
+        }
         (clean as NSString).draw(in: frame, withAttributes: [.font: font, .foregroundColor: color, .paragraphStyle: style])
     }
 
     func symbol(_ name: String, in r: CGRect, color: NSColor) {
+        guard cg.boundingBoxOfClipPath.intersects(r) else { return }
         let config = NSImage.SymbolConfiguration(pointSize: r.height * 0.89, weight: .medium)
             .applying(NSImage.SymbolConfiguration(paletteColors: [color]))
         guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
@@ -97,7 +102,16 @@ struct AtlasPainter {
         let size = CGSize(width: image.size.width * k, height: image.size.height * k)
         let target = CGRect(x: r.midX - size.width / 2, y: r.midY - size.height / 2,
                             width: size.width, height: size.height)
-        image.draw(in: target, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        if needsOutlines {
+            vectorArtwork(in: target, flipped: true) { pdf, media in
+                NSGraphicsContext.saveGraphicsState()
+                defer { NSGraphicsContext.restoreGraphicsState() }
+                NSGraphicsContext.current = NSGraphicsContext(cgContext: pdf, flipped: false)
+                image.draw(in: media, from: .zero, operation: .sourceOver, fraction: 1)
+            }
+        } else {
+            image.draw(in: target, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        }
     }
 
     func badge(at point: CGPoint, color: NSColor) {

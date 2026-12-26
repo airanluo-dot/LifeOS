@@ -67,7 +67,9 @@ struct WorldTree: Sendable {
         let reach: CGFloat
         let spineX: CGFloat?
         let continuationY: CGFloat?
-        var width: CGFloat { item == nil ? 192 : (item?.kind == "folder" ? 162 : 154) }
+        /// A shared turn height keeps stems connected and clears adjacent staggered cards.
+        static let forkRise: CGFloat = 48
+        var width: CGFloat { item == nil ? 192 : 162 }
         var height: CGFloat { item == nil ? 54 : (item?.kind == "folder" ? 46 : 42) }
         var rect: CGRect { CGRect(x: center.x - width * 0.5, y: center.y - height * 0.5, width: width, height: height) }
     }
@@ -131,7 +133,66 @@ struct WorldTree: Sendable {
             return result
         }
 
+        /// A long stem can cross an entire viewport with both ends outside it.
+        /// Preserve those crossings and the selected path during density sampling.
+        func overviewEdges(in viewport: CGRect, visible: [Int], active: Set<Int>) -> [Int] {
+            var result = visible
+            var seen = Set(visible)
+            let bounds = viewport.insetBy(dx: -30, dy: -50)
+            for index in active where !seen.contains(index) {
+                let node = nodes[index]
+                guard let start = node.parent.map({ nodes[$0].center }) else { continue }
+                if node.center.y <= bounds.maxY && (node.continuationY ?? start.y) >= bounds.minY,
+                   min(node.center.x, start.x, node.spineX ?? start.x) <= bounds.maxX,
+                   max(node.center.x, start.x, node.spineX ?? start.x) >= bounds.minX {
+                    result.append(index)
+                    seen.insert(index)
+                }
+            }
+            for index in longEdges where !seen.contains(index) {
+                let node = nodes[index]
+                guard let x = node.spineX, let bottom = node.continuationY else { continue }
+                if x >= bounds.minX, x <= bounds.maxX, bottom >= bounds.minY, node.center.y <= bounds.maxY {
+                    result.append(index)
+                }
+            }
+            return result
+        }
+
         func node(_ id: UUID) -> Node? { lookup[id].map { nodes[$0] } }
+
+        /// In overview the visible shape is a point. Do not leave an invisible card
+        /// or its disclosure control active around it. Pick the nearest drawn dot.
+        static let pointScale: CGFloat = 0.24
+        static func pointRadius(scale: CGFloat, selected: Bool) -> CGFloat {
+            (selected ? 6 : min(2.8, max(1.0, scale * 68))) / scale
+        }
+
+        func hit(_ point: CGPoint, scale: CGFloat, selected: Set<UUID>) -> (item: AtlasItem, disclosure: Bool)? {
+            guard point.x.isFinite, point.y.isFinite, scale.isFinite, scale > 0 else { return nil }
+            let points = scale < Self.pointScale
+            let radius = points ? 11 / scale : 2
+            let r = CGRect(x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2)
+            var candidates = visible(in: r, scale: scale)
+            if scale < 0.03 {
+                candidates.append(contentsOf: selected.compactMap { lookup[$0] })
+            }
+            var closest: AtlasItem?
+            var nearest = CGFloat.infinity
+            for index in candidates.reversed() {
+                let node = nodes[index]
+                guard let item = node.item else { continue }
+                if points {
+                    let distance = hypot(node.center.x - point.x, node.center.y - point.y)
+                    let radius = Self.pointRadius(scale: scale, selected: selected.contains(item.id))
+                    if distance <= radius, distance < nearest { closest = item; nearest = distance }
+                } else if node.rect.contains(point) {
+                    let toggle = item.kind == "folder" && node.descendants > 0 && node.parent != nil
+                    return (item, toggle && point.x > node.rect.maxX - 40)
+                }
+            }
+            return closest.map { ($0, false) }
+        }
 
         func visible(in rect: CGRect, scale: CGFloat) -> [Int] {
             let r = rect.insetBy(dx: -102, dy: -48).intersection(bounds.insetBy(dx: -120, dy: -120))
@@ -191,32 +252,36 @@ struct WorldTree: Sendable {
                 spans[id] = Measure(width: breadth, height: 0, columns: 0, leaves: 1)
                 continue
             }
-            if kids.count > 6 {
-                // Pack complete subtrees. A single deep folder among thousands of files must
-                // not turn the whole library into one unmanageably wide row.
-                let cols = max(2, Int(ceil(sqrt(Double(kids.count) * 0.64))))
+            // Fan out small folders. Once the children themselves are wide subtrees,
+            // pack whole branches in two dimensions even if the parent has few children.
+            // Otherwise six children per folder form a strip growing as 6ⁿ.
+            var childWidth: CGFloat = 0, childHeight: CGFloat = 0, tallest: CGFloat = 0, count = 0
+            for child in kids {
+                guard let measure = spans[child] else { throw LibraryError.corrupt }
+                childWidth += measure.width
+                childHeight += measure.height
+                tallest = max(tallest, measure.height)
+                count += measure.leaves
+            }
+            let n = CGFloat(kids.count)
+            let wide = childWidth > max(1450, (tallest + row) * 3.1)
+            if kids.count > 6 || (kids.count > 1 && wide) {
+                let ratio = (childHeight + 88 * n) / (childWidth + 44 * n)
+                let ideal = Int((sqrt(n * 1.6 * ratio)).rounded(.up))
+                let cols = min(kids.count, max(kids.count == 2 ? 1 : 2, ideal))
                 var widths = Array(repeating: CGFloat.zero, count: cols)
                 var heights = Array(repeating: CGFloat.zero, count: cols)
-                var leaves = 0
                 for (i, child) in kids.enumerated() {
                     guard let branch = spans[child] else { throw LibraryError.corrupt }
                     let col = i % cols
                     widths[col] = max(widths[col], branch.width + 44)
                     heights[col] += branch.height + 88
-                    leaves += branch.leaves
                 }
                 spans[id] = Measure(width: widths.reduce(0, +),
-                    height: row + (heights.max() ?? 88) - 88 + 15, columns: cols, leaves: leaves)
+                    height: row + (heights.max() ?? 88) - 88 + 15, columns: cols, leaves: count)
             } else {
-                var width: CGFloat = 0, height: CGFloat = 0, leaves = 0
-                for child in kids {
-                    guard let m = spans[child] else { throw LibraryError.corrupt }
-                    width += m.width
-                    height = max(height, m.height)
-                    leaves += m.leaves
-                }
-                spans[id] = Measure(width: width + CGFloat(kids.count - 1) * gap,
-                                    height: height + row + 31, columns: 0, leaves: leaves)
+                spans[id] = Measure(width: childWidth + CGFloat(kids.count - 1) * gap,
+                                    height: tallest + row + 31, columns: 0, leaves: count)
             }
         }
 
@@ -264,7 +329,7 @@ struct WorldTree: Sendable {
                     cy = y - row - heights[col] - (col.isMultiple(of: 2) ? 0 : 15)
                     stem = base - sign * (widths[col] / 2 - 15)
                     from = previous[col]
-                    previous[col] = cy + 37
+                    previous[col] = cy + Node.forkRise
                     heights[col] += measure.height + 88
                 } else {
                     cx = cursor + measure.width / 2

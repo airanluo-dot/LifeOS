@@ -10,6 +10,7 @@ struct AtlasPlot {
     let foldMarks: [ChronologyFoldMark]
     let title: String
     let selected: Set<UUID>
+    let primary: Reference?
     let collected: Set<Reference>
     let highContrast: Bool
     let dark: Bool
@@ -19,13 +20,7 @@ struct AtlasPlot {
         if let time { return time.node(at: point).map { ($0.item, false) } }
         let p = camera.document(point, in: size, on: layout)
         let scale = camera.scale(in: size, for: layout)
-        let r = CGRect(x: p.x - 2, y: p.y - 2, width: 4, height: 4)
-        for index in layout.visible(in: r, scale: scale).reversed() {
-            let node = layout.nodes[index]
-            guard let item = node.item, node.rect.contains(p) else { continue }
-            return (item, item.kind == "folder" && node.descendants > 0 && node.parent != nil && p.x > node.rect.maxX - 40)
-        }
-        return nil
+        return layout.hit(p, scale: scale, selected: selected)
     }
 }
 
@@ -56,7 +51,7 @@ final class AtlasDocumentView: NSView {
     private var dragging = false
     private var source: AtlasItem?
     private var hovered: UUID?
-    private var drop: UUID?
+    private var drop: Reference?
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
@@ -79,7 +74,7 @@ final class AtlasDocumentView: NSView {
             dirtyRect.fill()
             return
         }
-        let painter = AtlasPainter(plot: plot, cg: cg, hover: hovered, drop: drop)
+        let painter = AtlasPainter(plot: plot, cg: cg, hover: hovered, drop: drop?.object)
         painter.paint()
         if let source, dragging {
             painter.dragPreview(item: source, at: previous)
@@ -106,7 +101,7 @@ final class AtlasDocumentView: NSView {
     override func smartMagnify(with event: NSEvent) {
         let point = position(event)
         if let hit = plot?.hit(point) {
-            perform?(.reveal(hit.item.id))
+            perform?(.locate(hit.item.ref))
         } else { perform?(.fit) }
     }
 
@@ -145,7 +140,7 @@ final class AtlasDocumentView: NSView {
         dragging = true
         if let source {
             let candidate = plot?.hit(point)?.item
-            drop = candidate?.kind == "folder" && candidate?.id != source.id ? candidate?.id : nil
+            drop = candidate?.kind == "folder" && candidate?.id != source.id ? candidate?.ref : nil
             if drop != nil { NSCursor.closedHand.set() } else { NSCursor.openHand.set() }
         } else {
             NSCursor.closedHand.set()
@@ -165,7 +160,7 @@ final class AtlasDocumentView: NSView {
             needsDisplay = true
         }
         if dragging {
-            if let source, let drop { perform?(.moveTo(source.id, drop)) }
+            if let source, let drop { perform?(.moveTo(source.ref, drop)) }
             return
         }
         guard let hit = plot?.hit(position(event)) else {
@@ -174,10 +169,10 @@ final class AtlasDocumentView: NSView {
         }
         if hit.disclosure {
             if event.clickCount == 1 { perform?(.fold(hit.item.id)) }
-        } else if event.clickCount > 1 { perform?(.open(hit.item.id)) }
+        } else if event.clickCount > 1 { perform?(.open(hit.item.ref)) }
         else {
             let extend = event.modifierFlags.contains(.command) || event.modifierFlags.contains(.shift)
-            perform?(.select(hit.item.id, extending: extend))
+            perform?(.select(hit.item.ref, extending: extend))
         }
     }
 
@@ -204,9 +199,9 @@ final class AtlasDocumentView: NSView {
         case 123, 126: perform?(.next(-1))
         case 124, 125: perform?(.next(1))
         case 36, 76:
-            if plot?.selected.count == 1, let id = plot?.selected.first { perform?(.open(id)) }
+            if plot?.selected.count == 1, let ref = plot?.primary { perform?(.open(ref)) }
         case 49:
-            if plot?.selected.count == 1, let id = plot?.selected.first { perform?(.collect(id)) }
+            if plot?.selected.count == 1, let ref = plot?.primary { perform?(.collect(ref)) }
         case 53:
             if dragging { source = nil; down = nil; drop = nil; needsDisplay = true }
             else { perform?(.clear) }
@@ -230,15 +225,16 @@ final class AtlasDocumentView: NSView {
                 if let node = plot.layout.node(id), node.descendants > 0, node.parent != nil {
                     add(node.folded ? tr("Expand Branch") : tr("Collapse Branch"), .fold(id))
                 }
-                add(tr("New Folder…"), .newFolder(id))
-                add(tr("Import Here…"), .importInto(id))
-                add(tr("Rename Folder…"), .rename(id))
-            } else { add(tr("Open"), .open(id)) }
-            add(tr("Add to Selection"), .collect(id))
-            add(tr("Move to Folder…"), .move(id))
+                add(tr("New Folder…"), .newFolder(hit.item.ref))
+                add(tr("Import Here…"), .importInto(hit.item.ref))
+                add(tr("Rename Folder…"), .rename(hit.item.ref))
+            } else { add(tr("Open"), .open(hit.item.ref)) }
+            add(plot.mode == .worldTree ? tr("Locate in Super Timeline") : tr("Locate in World Tree"), .crossReference(hit.item.ref))
+            add(tr("Add to Selection"), .collect(hit.item.ref))
+            add(tr("Move to Folder…"), .move(hit.item.ref))
             menu.addItem(.separator())
         } else if plot.mode == .worldTree {
-            add(tr("New Folder…"), .newFolder(plot.layout.scope))
+            add(tr("New Folder…"), .newFolder(plot.layout.nodes.first?.item?.ref))
         }
         add(tr("Fit to Window"), .fit)
         add(tr("Show as List"), .toggleList)

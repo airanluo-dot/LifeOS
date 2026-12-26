@@ -21,11 +21,14 @@ final class AtlasModel {
     private var computingLayout = false
     @ObservationIgnored private var layoutWork: Task<WorldTree.Layout, Error>?
     private var pending: AtlasAction?
+    private var queuedSteps = [Int]()
+    @ObservationIgnored private weak var sourceSession: OpenLibrary?
 
     func load(_ workspace: Workspace, session: OpenLibrary) async {
         let request = UUID()
         let sourceGeneration = session.generation
         generation = request
+        sourceSession = session
         if !started {
             state = workspace.context.atlas ?? AtlasState()
             selected = workspace.focus?.object
@@ -50,6 +53,7 @@ final class AtlasModel {
             try await rebuild(token)
             guard generation == request, sourceGeneration == session.generation, !Task.isCancelled else { return }
             loadedGeneration = sourceGeneration
+            queuedSteps.removeAll()
             let current = workspace.context.listSelection.filter { newCatalog.world.item($0.object)?.ref == $0 }
             if current != workspace.context.listSelection { workspace.context.listSelection = current }
             selected = workspace.focus?.object
@@ -86,14 +90,19 @@ final class AtlasModel {
         layoutVersion &+= 1
     }
 
-    private func relayout(reveal id: UUID? = nil) {
+    private func relayout(in workspace: Workspace, reveal id: UUID? = nil) {
         let token = beginLayout()
+        queuedSteps.removeAll()
         Task {
             do {
                 try await rebuild(token)
                 if let id, let layout, let node = layout.node(id) {
                     state.tree.reveal(node, in: size, on: layout)
                 }
+                let steps = queuedSteps
+                queuedSteps.removeAll()
+                guard workspace.context.browsing == .worldTree, workspace.session === sourceSession else { return }
+                for step in steps { handle(.next(step), workspace: workspace) }
             } catch is CancellationError { }
             catch { issue = userMessage(error) }
         }
@@ -111,17 +120,25 @@ final class AtlasModel {
         guard next != size, let catalog, size.width > 0, size.height > 0 else { return }
         let axis = catalog.axis(for: state)
         let old = axis.layout(in: size, viewport: state.timeline, card: axisCard(), foldEdges: true)
-        let pin = old.nodes.first(where: { $0.id == selected }) ?? old.nodes.min { a, b in
+        let focus = mode == .superTimeline ? old.nodes.first { $0.id == selected } : nil
+        if focus == nil && state.timeline.offsetX == 0 && state.timeline.zoom == 0 { return }
+        let pin = focus ?? old.nodes.min { a, b in
             abs(a.rect.midX - size.width / 2) < abs(b.rect.midX - size.width / 2)
         }
         guard let pin, let moved = axis.node(for: pin.id, in: next, viewport: state.timeline, card: axisCard(in: next))
         else { return }
-        let nextBounds = CGRect(origin: .zero, size: next)
-        if state.timeline.offsetX == 0, state.timeline.zoom == 0, nextBounds.intersects(moved.rect) { return }
-        let targetX = next.width * pin.rect.midX / size.width
-        let targetY = next.height * pin.rect.midY / size.height
-        let dx = state.timeline.offsetX != 0 || !nextBounds.intersects(moved.rect) ? targetX - moved.rect.midX : 0
-        let dy = state.timeline.zoom > 0 ? targetY - moved.rect.midY : 0
+        let readable = CGRect(origin: .zero, size: next).insetBy(dx: 8, dy: 8)
+        if state.timeline.offsetX == 0, state.timeline.zoom == 0, readable.contains(moved.rect) { return }
+        func constrained(_ value: CGFloat, length: CGFloat, extent: CGFloat) -> CGFloat {
+            let inset = min(length / 2, extent / 2 + 8)
+            return min(length - inset, max(inset, value))
+        }
+        let targetX = constrained(next.width * pin.rect.midX / size.width, length: next.width, extent: moved.rect.width)
+        let targetY = constrained(next.height * pin.rect.midY / size.height, length: next.height, extent: moved.rect.height)
+        let shiftColumn = moved.rect.minX < 8 || moved.rect.maxX > next.width - 8
+        let dx = state.timeline.offsetX != 0 || shiftColumn ? targetX - moved.rect.midX : 0
+        let dy = state.timeline.zoom > 0 || (focus != nil && !readable.contains(moved.rect) && !shiftColumn)
+            ? targetY - moved.rect.midY : 0
         // The new geometry may already have clamped a very distant horizontal offset.
         // Rebase before applying the delta measured in that geometry.
         state.timeline.offsetX = Double(moved.anchor.x - next.width / 2)
@@ -157,13 +174,6 @@ final class AtlasModel {
 
     func timeFrame() -> ChronologyFrame? {
         catalog?.axis(for: state).layout(in: size, viewport: state.timeline, card: axisCard(), foldEdges: true)
-    }
-
-    func items(for mode: Destination) -> [AtlasItem] {
-        guard let catalog else { return [] }
-        if mode == .worldTree { return catalog.world.items }
-        let ordered = catalog.axis(for: state).items
-        return state.timeline.reversed ? Array(ordered.reversed()) : ordered
     }
 
     func isList(_ mode: Destination) -> Bool {
@@ -233,9 +243,26 @@ final class AtlasModel {
 
     func handle(_ action: AtlasAction, workspace: Workspace) {
         let mode = workspace.context.browsing
-        guard mode.isSpatial else { return }
-        guard let catalog, let layout, loadedGeneration == workspace.session?.generation else {
-            pending = action
+        guard mode.isSpatial, let session = workspace.session else { return }
+        if let sourceSession, session !== sourceSession { return }
+        // Collect the displayed pin even while another window is publishing a revision.
+        // Never re-resolve a delayed input against a newer head of the same object.
+        if case .collect(let displayed) = action,
+           catalog?.world.item(displayed.object)?.ref == displayed {
+            workspace.collect([displayed])
+            return
+        }
+        guard let catalog, let layout, loadedGeneration == session.generation else {
+            switch action {
+            case .locate, .reveal, .focus, .root, .fit, .reverse, .toggleList, .zoomIn, .zoomOut:
+                pending = action
+            case .pan, .zoom, .next: break
+            default: workspace.notice = Notice(WorkspaceError.stale)
+            }
+            return
+        }
+        guard action.pins.allSatisfy({ catalog.world.item($0.object)?.ref == $0 }) else {
+            workspace.notice = Notice(WorkspaceError.stale)
             return
         }
         let isTree = mode == .worldTree
@@ -251,11 +278,16 @@ final class AtlasModel {
             else { state.timeline.pan(by: delta, in: size, on: axis, card: axisCard()) }
         case .root:
             state.focus(nil, in: world)
-            relayout()
+            relayout(in: workspace)
         case .reverse:
             state.timeline.reverse(in: size, on: axis)
         case .toggleList:
             if isTree { state.treeList.toggle() } else { state.timeList.toggle() }
+        case .crossReference(let ref):
+            workspace.context.atlas = state
+            Task { await workspace.locate(ref, in: isTree ? .superTimeline : .worldTree) }
+        case .locate(let ref):
+            handle(.reveal(ref.object), workspace: workspace)
         case .reveal(let id):
             guard let item = world.item(id) else { return }
             showIndex = false
@@ -264,7 +296,7 @@ final class AtlasModel {
                 state.treeList = false
                 state.reveal(id, in: world)
                 if let node = layout.node(id) { state.tree.reveal(node, in: size, on: layout) }
-                else { relayout(reveal: id) }
+                else { relayout(in: workspace, reveal: id) }
             } else {
                 state.timeList = false
                 if item.kind == "folder" { state.showFoldersInTime = true }
@@ -276,40 +308,38 @@ final class AtlasModel {
             state.treeList = false
             state.focus(id, in: world)
             if let item = world.item(id) { selected = workspace.selectAtlasItem(item.ref, extending: false) }
-            relayout()
+            relayout(in: workspace)
         case .fold(let id):
             if let item = world.item(id) {
                 selected = workspace.selectAtlasItem(item.ref, extending: false)
             }
             state.toggle(id, in: world)
             state.tree.fit()
-            relayout()
-        case let .select(id, extending):
-            guard let item = world.item(id) else { return }
-            selected = workspace.selectAtlasItem(item.ref, extending: extending)
-        case let .open(id):
-            guard let item = world.item(id) else { return }
-            if item.kind == "folder" && isTree {
-                handle(.focus(id), workspace: workspace)
+            relayout(in: workspace)
+        case let .select(ref, extending):
+            selected = workspace.selectAtlasItem(ref, extending: extending)
+        case let .open(ref):
+            if world.item(ref.object)?.kind == "folder" && isTree {
+                handle(.focus(ref.object), workspace: workspace)
             } else {
                 workspace.context.atlas = state
-                workspace.openAtlasItem(item.ref)
+                workspace.openAtlasItem(ref)
             }
-        case .collect(let id):
-            if let item = world.item(id) { workspace.collect([item.ref]) }
-        case .newFolder(let id):
-            workspace.requestFolder(under: world.item(id)?.ref)
-        case .rename(let id):
-            if let ref = world.item(id)?.ref { workspace.prompt = Prompt(.organize(.rename(ref))) }
-        case .move(let id):
-            if let ref = world.item(id)?.ref { workspace.prompt = Prompt(.organize(.move([ref]))) }
-        case let .moveTo(id, parent):
-            guard let ref = world.item(id)?.ref, let target = world.item(parent)?.ref else { return }
+        case .collect(let ref):
+            workspace.collect([ref])
+        case .newFolder(let ref):
+            workspace.requestFolder(under: ref)
+        case .rename(let ref):
+            workspace.prompt = Prompt(.organize(.rename(ref)))
+        case .move(let ref):
+            workspace.prompt = Prompt(.organize(.move([ref])))
+        case let .moveTo(ref, target):
             workspace.prompt = Prompt(.organize(.reparent(ref, target)))
-        case .importInto(let id):
-            if let ref = world.item(id)?.ref { workspace.importFolderRequest = ref }
+        case .importInto(let ref):
+            workspace.importFolderRequest = ref
         case let .next(step):
             if isTree {
+                if computingLayout { queuedSteps.append(step); return }
                 let count = layout.nodes.count
                 let lower = layout.scope == nil ? 1 : 0
                 guard count > lower else { return }

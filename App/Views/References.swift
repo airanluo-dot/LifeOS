@@ -23,8 +23,10 @@ struct ReferenceActions: View {
         Button(tr("Copy Link to Latest Item")) { workspace.copy(ref.latest) }
         if ref.fragment == nil {
             Button(tr("Locate in World Tree")) {
-                workspace.changeDestination(.worldTree)
-                workspace.atlasCommand = AtlasCommand(.reveal(ref.object))
+                Task { await workspace.locate(ref, in: .worldTree) }
+            }
+            Button(tr("Locate in Super Timeline")) {
+                Task { await workspace.locate(ref, in: .superTimeline) }
             }
             Button(tr("Move to Folder…")) { workspace.prompt = Prompt(.organize(.move([ref]))) }
         }

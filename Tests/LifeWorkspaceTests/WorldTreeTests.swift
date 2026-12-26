@@ -152,4 +152,68 @@ struct WorldTreeTests {
         #expect(restored.destination == .superTimeline)
         #expect(legacy.atlas == nil)
     }
+
+    @Test func tinyDotsDoNotHavePhantomFolderControls() throws {
+        let folder = item("folder")
+        let rows = [folder, item(parent: folder.id)] + (0..<20).map { _ in item() }
+        let layout = try WorldTree(rows).layout()
+        let node = try #require(layout.node(folder.id))
+        let toggle = CGPoint(x: node.rect.maxX - 12, y: node.rect.midY)
+        #expect(layout.hit(toggle, scale: 1, selected: [])?.disclosure == true)
+        #expect(layout.hit(toggle, scale: 0.2, selected: []) == nil)
+        let hit = try #require(layout.hit(node.center, scale: 0.2, selected: []))
+        #expect(hit.item.ref == folder.ref && !hit.disclosure)
+        let nearby = CGPoint(x: node.center.x + 20, y: node.center.y)
+        #expect(layout.hit(nearby, scale: 0.2, selected: []) == nil)
+        #expect(layout.hit(nearby, scale: 0.2, selected: [folder.id])?.item.ref == folder.ref)
+        #expect(layout.hit(.zero, scale: .nan, selected: []) == nil)
+    }
+
+    @Test func moderateFanoutAtManyDepthsGrowsInBothDimensions() throws {
+        var objects = [AtlasItem]()
+        var parents: [UUID?] = [nil]
+        for depth in 0..<4 {
+            var next: [UUID?] = []
+            for parent in parents {
+                for _ in 0..<6 {
+                    let record = item(depth == 3 ? "file" : "folder", parent: parent)
+                    objects.append(record)
+                    next.append(record.id)
+                }
+            }
+            parents = next
+        }
+        let layout = try WorldTree(objects).layout()
+        let ratio = layout.bounds.width / layout.bounds.height
+        #expect(layout.nodes.count == 1555)
+        #expect(ratio > 0.45 && ratio < 4)
+        let byRow = layout.nodes.sorted { $0.rect.minY < $1.rect.minY }
+        for i in byRow.indices {
+            let rect = byRow[i].rect.insetBy(dx: -4, dy: -4)
+            for j in (i + 1)..<byRow.count {
+                if byRow[j].rect.minY >= rect.maxY { break }
+                if byRow[j].rect.intersects(rect) { Issue.record("Subtree overlap"); return }
+            }
+        }
+    }
+
+    @Test func aConnectorCrossingTheViewportRetainsItsRouteAtOverviewScale() throws {
+        let parent = item("folder")
+        var rows = [parent] + (0..<127).map { _ in item() }
+        var ancestor = parent.id
+        for _ in 0..<900 {
+            let next = item("folder", parent: ancestor)
+            rows.append(next)
+            ancestor = next.id
+        }
+        let layout = try WorldTree(rows).layout()
+        let key = try #require(layout.longEdges.first)
+        let node = layout.nodes[key]
+        let x = try #require(node.spineX)
+        let y = (node.center.y + (try #require(node.continuationY))) / 2
+        let slice = CGRect(x: x - 80, y: y - 500, width: 160, height: 1000)
+        let visible = layout.visible(in: slice, scale: 0.02)
+        #expect(!visible.contains(key))
+        #expect(layout.overviewEdges(in: slice, visible: visible, active: []).contains(key))
+    }
 }

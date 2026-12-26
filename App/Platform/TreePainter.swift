@@ -19,18 +19,23 @@ extension AtlasPainter {
         if viewport.intersects(CGRect(x: -170, y: 0, width: 340, height: 100)) {
             roots(color: rootColor)
         }
+        let overview = scale < 0.03
+        let selectionBounds = viewport.insetBy(dx: -max(105, 6 / scale), dy: -max(55, 6 / scale))
         var active = Set<Int>()
         for id in plot.selected {
             var i = layout.lookup[id]
             while let key = i {
+                let node = layout.nodes[key]
+                // Ancestors are strictly below this row. Never send an entire
+                // ten-thousand-deep path to Quartz when only a few rows are in view.
+                if node.center.y > selectionBounds.maxY { break }
                 if !active.insert(key).inserted { break }
-                i = layout.nodes[key].parent
+                i = node.parent
             }
         }
-        let overview = scale < 0.03
         let links: [Int]
         if overview {
-            links = visible
+            links = layout.overviewEdges(in: viewport, visible: visible, active: active)
         } else {
             links = layout.edges(through: viewport)
         }
@@ -44,14 +49,19 @@ extension AtlasPainter {
         // The table of all items and the hit map retain every ID when the drawing reaches subpixel size.
         var indices = visible
         if overview {
-            for index in active where !visible.contains(index) { indices.append(index) }
+            var drawn = Set(visible)
+            for id in plot.selected {
+                if let index = layout.lookup[id], selectionBounds.contains(layout.nodes[index].center),
+                   drawn.insert(index).inserted { indices.append(index) }
+            }
         }
         for index in indices {
             let node = layout.nodes[index]
             let accent = node.parent == nil ? rootColor : tint(node.color)
             let selected = node.item.map { plot.selected.contains($0.id) } ?? false
-            if scale < 0.24 {
-                circle(node.center, min(68, (selected ? 6 : 2.8) / scale), selected ? .controlAccentColor : accent)
+            if scale < WorldTree.Layout.pointScale {
+                let radius = WorldTree.Layout.pointRadius(scale: scale, selected: selected)
+                circle(node.center, radius, selected ? .controlAccentColor : accent)
             } else {
                 drawTreeNode(node, accent: accent, scale: scale, selected: selected)
             }
@@ -65,11 +75,12 @@ extension AtlasPainter {
         let stroke = color.withAlphaComponent(emphasized || stronger ? 1 : 0.79)
         let width: CGFloat = min(20, 3.0 + node.reach * 3.0 + (parent.parent == nil ? 3 : 0))
         let tip: CGFloat = node.item?.kind == "folder" ? min(8, 2.5 + node.reach) : 2.2
+        let asPoint = scale < WorldTree.Layout.pointScale
         if let spine = node.spineX {
             let sign: CGFloat = node.center.x < spine ? -1 : 1
-            let y = next.y + 37
+            let y = next.y + WorldTree.Node.forkRise
             let start = CGPoint(x: spine, y: y)
-            let end = CGPoint(x: next.x - sign * node.width / 2, y: next.y)
+            let end = asPoint ? next : CGPoint(x: next.x - sign * node.width / 2, y: next.y)
             if node.continuationY == nil {
                 let junction = CGPoint(x: spine, y: y)
                 let h = (origin.y - y) * 0.44
@@ -87,17 +98,17 @@ extension AtlasPainter {
             cg.strokePath()
             return
         }
-        let end = CGPoint(x: next.x, y: node.rect.maxY + 1)
+        let end = asPoint ? next : CGPoint(x: next.x, y: node.rect.maxY + 1)
         let height = origin.y - end.y
         let delta = end.x - origin.x
         let bounds = CGRect(x: min(origin.x, end.x) - 24, y: end.y - 8, width: abs(delta) + 48, height: height + 22)
         guard bounds.intersects(rect) else { return }
-        let source = CGPoint(x: origin.x, y: origin.y - 11)
+        let source = asPoint ? origin : CGPoint(x: origin.x, y: origin.y - 11)
         let first = CGPoint(x: source.x + delta * 0.035, y: source.y - height * 0.6)
         let second = CGPoint(x: end.x - delta * 0.065, y: end.y + height * 0.53)
         taper(from: source, via: first, through: second, to: end,
               width: max(width, 0.85 / scale), tip: max(tip, 0.65 / scale), color: stroke)
-        if scale >= 0.19 {
+        if !asPoint {
             // A split leaf is the visual endpoint of a real link, not a selectable synthetic child.
             let sx: CGFloat = delta > 0 ? 1 : -1
             let base = CGPoint(x: end.x - max(-4, min(4, delta * 0.012)), y: end.y + 22)

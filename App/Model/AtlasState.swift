@@ -35,10 +35,22 @@ enum AtlasAction: Equatable, Sendable {
     case zoomIn, zoomOut, fit, root, reverse, toggleList
     case zoom(Double, CGPoint)
     case pan(CGSize)
-    case reveal(UUID), focus(UUID), fold(UUID)
-    case select(UUID, extending: Bool), open(UUID), collect(UUID)
-    case newFolder(UUID?), rename(UUID), move(UUID), importInto(UUID)
-    case moveTo(UUID, UUID), next(Int), clear
+    case reveal(UUID), locate(Reference), crossReference(Reference), focus(UUID), fold(UUID)
+    case select(Reference, extending: Bool), open(Reference), collect(Reference)
+    case newFolder(Reference?), rename(Reference), move(Reference), importInto(Reference)
+    case moveTo(Reference, Reference), next(Int), clear
+
+    /// UUID-only commands navigate the hierarchy. Any action on material carries
+    /// the immutable reference the user saw, including both ends of a drag.
+    var pins: [Reference] {
+        switch self {
+        case .locate(let ref), .crossReference(let ref), .select(let ref, _), .open(let ref),
+             .collect(let ref), .rename(let ref), .move(let ref), .importInto(let ref): [ref]
+        case .moveTo(let source, let target): [source, target]
+        case .newFolder(let parent): parent.map { [$0] } ?? []
+        default: []
+        }
+    }
 }
 
 struct AtlasCommand: Equatable, Identifiable {
@@ -47,7 +59,7 @@ struct AtlasCommand: Equatable, Identifiable {
     init(_ action: AtlasAction) { self.action = action }
 }
 
-/// Three immutable orders derived from one read snapshot. These are constructed off the main actor.
+/// A single immutable owner snapshot and its orderings, prepared off the main actor.
 struct AtlasCatalog: Sendable {
     let world: WorldTree
     let events: Chronology
@@ -58,16 +70,15 @@ struct AtlasCatalog: Sendable {
 
     init(items: [AtlasItem]) throws {
         world = try WorldTree(items)
-        let contents = items.filter { $0.kind != "folder" }
-        folders = items.count - contents.count
         try Task.checkCancellation()
-        events = Chronology(items: contents)
+        events = Chronology(items: items, includeFolders: false)
+        folders = items.count - events.items.count
         try Task.checkCancellation()
-        recorded = Chronology(items: contents, recorded: true)
+        recorded = events.byRecordingTime()
         try Task.checkCancellation()
         allDates = folders == 0 ? events : Chronology(items: items)
         try Task.checkCancellation()
-        allRecorded = folders == 0 ? recorded : Chronology(items: items, recorded: true)
+        allRecorded = folders == 0 ? recorded : allDates.byRecordingTime()
     }
 
     func axis(for state: AtlasState) -> Chronology {
@@ -174,7 +185,7 @@ extension Workspace {
         guard session === current else { return }
         if let revealed {
             try await visit(revealed, reason: tr("World Tree"), as: .worldTree)
-            atlasCommand = AtlasCommand(.reveal(revealed.object))
+            atlasCommand = AtlasCommand(.locate(revealed))
         }
     }
 }

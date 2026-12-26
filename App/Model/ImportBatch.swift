@@ -350,7 +350,7 @@ extension Workspace {
         if let first = records.first {
             let mode = context.browsing
             try await visit(first.ref, reason: tr("Import"), as: mode.isSpatial ? mode : .library)
-            if mode.isSpatial { atlasCommand = AtlasCommand(.reveal(first.id)) }
+            if mode.isSpatial { atlasCommand = AtlasCommand(.locate(first.ref)) }
         }
     }
 }

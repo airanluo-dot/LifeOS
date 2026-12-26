@@ -51,6 +51,7 @@ struct AtlasHeader: View {
                     }
                 } label: { Label(tr("Branches"), systemImage: "point.3.connected.trianglepath.dotted") }
                     .labelStyle(.iconOnly).fixedSize().help(tr("Branches"))
+                    .accessibilityIdentifier("atlas.branches")
             } else {
                 if let time, let catalog = model.catalog, !time.folds.isEmpty {
                     let axis = catalog.axis(for: model.state)
@@ -198,7 +199,7 @@ struct AtlasFooter: View {
         }
         Button {
             if many { workspace.collect(workspace.activeSelection) }
-            else { model.handle(.collect(item.id), workspace: workspace) }
+            else { model.handle(.collect(item.ref), workspace: workspace) }
         } label: {
             if many { Text(fmt("Collect %lld items", workspace.context.listSelection.count)) }
             else { Label(tr("Add to Selection"), systemImage: "rectangle.stack.badge.plus").labelStyle(.iconOnly) }
@@ -207,9 +208,9 @@ struct AtlasFooter: View {
         .help(tr("Add to Selection")).accessibilityIdentifier("atlas.selected.collect")
         Menu {
             if !many && item.kind == "folder" {
-                Button(tr("New Folder…")) { model.handle(.newFolder(item.id), workspace: workspace) }
-                Button(tr("Import Here…")) { model.handle(.importInto(item.id), workspace: workspace) }
-                Button(tr("Rename Folder…")) { model.handle(.rename(item.id), workspace: workspace) }
+                Button(tr("New Folder…")) { model.handle(.newFolder(item.ref), workspace: workspace) }
+                Button(tr("Import Here…")) { model.handle(.importInto(item.ref), workspace: workspace) }
+                Button(tr("Rename Folder…")) { model.handle(.rename(item.ref), workspace: workspace) }
                 Divider()
             }
             Button(tr("Move to Folder…")) {
@@ -220,7 +221,10 @@ struct AtlasFooter: View {
             }
             if !many {
                 Divider()
-                Button(tr("Center on Item")) { model.handle(.reveal(item.id), workspace: workspace) }
+                Button(tr("Center on Item")) { model.handle(.locate(item.ref), workspace: workspace) }
+                Button(isTree ? tr("Locate in Super Timeline") : tr("Locate in World Tree")) {
+                    model.handle(.crossReference(item.ref), workspace: workspace)
+                }
                 Button(tr("Copy Fixed Link")) { workspace.copy(item.ref) }
                 Button(tr("Bookmark…")) {
                     workspace.prompt = Prompt(.save(Capture(.bookmark, from: workspace.context, at: item.ref)))
@@ -289,25 +293,25 @@ struct AtlasIndex: View {
         guard let catalog = model.catalog else { return }
         searching = true
         defer { if filter == input { searching = false } }
-        let settings = model.state, popover = compact
+        let settings = model.state
         let job = Task.detached(priority: .userInitiated) { () throws -> [AtlasItem] in
-            let material: [AtlasItem]
-            if input.mode == .worldTree || popover { material = catalog.world.items }
-            else { material = catalog.axis(for: settings).items }
-            let folderFilter = input.mode == .superTimeline && !input.folders
-            var output = [AtlasItem]()
-            if input.query.isEmpty && !folderFilter { output = material }
-            else {
-                for (i, item) in material.enumerated() {
+            func matched<C: Collection>(_ collection: C) throws -> [AtlasItem] where C.Element == AtlasItem {
+                var output = [AtlasItem]()
+                if input.query.isEmpty { output.reserveCapacity(collection.count) }
+                for (i, item) in collection.enumerated() {
                     if i.isMultiple(of: 128) { try Task.checkCancellation() }
-                    if folderFilter && item.kind == "folder" { continue }
                     if input.query.isEmpty || item.title.localizedCaseInsensitiveContains(input.query) {
                         output.append(item)
                     }
                 }
+                return output
             }
-            if !popover && input.mode == .superTimeline && input.reversed { output.reverse() }
-            return output
+            if input.mode == .worldTree {
+                if input.query.isEmpty { return catalog.world.items }
+                return try matched(catalog.world.items)
+            }
+            let order = catalog.axis(for: settings).items
+            return input.reversed ? try matched(order.reversed()) : try matched(order)
         }
         let matches = try? await withTaskCancellationHandler(operation: { try await job.value },
                                                              onCancel: { job.cancel() })
@@ -338,7 +342,7 @@ struct AtlasIndex: View {
     private func row(_ item: AtlasItem) -> some View {
         HStack(spacing: 10) {
             Button {
-                model.handle(.reveal(item.id), workspace: workspace)
+                model.handle(.locate(item.ref), workspace: workspace)
             } label: {
                 HStack(spacing: 10) {
                     Image(systemName: Kind.symbol(item.kind))

@@ -32,6 +32,72 @@ final class SpatialUITests: XCTestCase {
         }
     }
 
+
+    @MainActor
+    func testCompactSpatialViews() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
+                               "-LifeOSAppearance", "dark"]
+        app.launch()
+        app.activate()
+        let window = app.windows.firstMatch
+        guard window.waitForExistence(timeout: 25) else { throw Failure.noWindow }
+        try newExample(in: app)
+        do {
+            let startingWidth = window.frame.width
+            if startingWidth > 836 {
+                let edge = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+                    .withOffset(CGVector(dx: -1, dy: 0))
+                edge.click(forDuration: 0.25, thenDragTo: edge.withOffset(CGVector(dx: 830 - startingWidth, dy: 0)))
+            }
+            app.typeKey("1", modifierFlags: [.option, .command])
+            _ = try find("atlas.canvas", in: app)
+            try measureCanvas(in: app, view: "Compact world tree")
+            try click("atlas.branches", in: app)
+            let expand = app.menuItems.matching(NSPredicate(
+                format: "title IN %@", ["全部展开", "Expand All"] as NSArray
+            )).firstMatch
+            guard expand.waitForExistence(timeout: 6) else { throw Failure.unavailable("Expand all") }
+            expand.click()
+            try capture(app, as: "27-world-tree-expanded-dark")
+            try jump("audio", in: app)
+            try testZoomExtremes(app, title: "World tree")
+            app.typeKey("2", modifierFlags: [.option, .command])
+            _ = try find("atlas.reverse", in: app)
+            try measureCanvas(in: app, view: "Compact super timeline")
+            try click("atlas.fit", in: app)
+            let right = try value("atlas.right", in: app)
+            try capture(app, as: "28-super-timeline-folded-dark")
+            try click("atlas.left", in: app)
+            _ = try changed("atlas.right", from: right, in: app)
+            try capture(app, as: "29-super-timeline-revealed-dark")
+            try click("atlas.right", in: app)
+            try click("atlas.fit", in: app)
+            try jump("audio", in: app)
+            try testZoomExtremes(app, title: "Super timeline")
+        } catch {
+            diagnose(app, step: String(describing: error))
+            throw error
+        }
+    }
+
+    @MainActor
+    private func testZoomExtremes(_ app: XCUIApplication, title: String) throws {
+        let slider = try find("atlas.zoomSlider", in: app)
+        let initial = try value("atlas.zoomValue", in: app)
+        slider.adjust(toNormalizedSliderPosition: 0.78)
+        let zoomed = try changed("atlas.zoomValue", from: initial, in: app)
+        slider.adjust(toNormalizedSliderPosition: 0.98)
+        let extreme = try changed("atlas.zoomValue", from: zoomed, in: app)
+        guard slider.normalizedSliderPosition > 0.85, !app.windows.firstMatch.screenshot().pngRepresentation.isEmpty
+        else { throw Failure.unexpectedState("Unavailable at extreme zoom") }
+        app.typeKey("0", modifierFlags: .command)
+        let returned = try changed("atlas.zoomValue", from: extreme, in: app)
+        guard returned.contains("100%") else { throw Failure.unexpectedState("Fit shortcut at extreme zoom") }
+        note([initial, zoomed, extreme, returned].joined(separator: " → "), as: title + " extreme zoom")
+    }
+
     @MainActor
     private func newExample(in app: XCUIApplication) throws {
         let welcome = element("welcome.example", in: app)
@@ -226,6 +292,13 @@ final class SpatialUITests: XCTestCase {
     @MainActor
     private func jump(_ kind: String, in app: XCUIApplication) throws {
         try click("atlas.index", in: app)
+        if kind == "audio" || kind == "pdf" {
+            // The newest-first timeline also reverses the index. Filter by extension
+            // so this test does not depend on how many rows fit in the popover.
+            let field = try find("atlas.filter", in: app)
+            field.click()
+            field.typeText(kind == "audio" ? "m4a" : "pdf")
+        }
         let id = "atlas.jump." + kind
         try click(id, in: app)
         guard element(id, in: app).waitForNonExistence(timeout: 6) else {
