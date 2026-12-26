@@ -107,6 +107,37 @@ struct AtlasRenderTests {
         }
     }
 
+
+    @Test func accessibilityButtonsKeepIdentityFollowTheCameraAndReleaseOldActions() throws {
+        let _ = try context()
+        let item = row(0)
+        let layout = try WorldTree([item]).layout()
+        var camera = TreeViewport()
+        let view = AtlasDocumentView(frame: CGRect(origin: .zero, size: size))
+        var received: AtlasAction?
+        view.perform = { received = $0 }
+        view.plot = tree(layout, camera)
+        let first = try #require(view.accessibilityChildren()?.first as? NSAccessibilityElement)
+        #expect(first.accessibilityLabel() == item.title)
+        #expect(first.accessibilityPerformPress())
+        #expect(received == .open(item.ref))
+        let a = first.accessibilityFrameInParentSpace()
+        camera.pan(by: CGSize(width: 13, height: 4), in: size, on: layout)
+        view.plot = tree(layout, camera)
+        let moved = try #require(view.accessibilityChildren()?.first as? NSAccessibilityElement)
+        #expect(first === moved)
+        let b = moved.accessibilityFrameInParentSpace()
+        #expect(abs(b.minX - a.minX - 13) < 0.01)
+        #expect(abs(b.minY - a.minY - 4) < 0.01)
+        camera.pan(by: CGSize(width: 1800, height: 0), in: size, on: layout)
+        view.plot = tree(layout, camera)
+        #expect(view.accessibilityChildren()?.isEmpty == true)
+        received = nil
+        #expect(!first.accessibilityPerformPress())
+        #expect(received == nil)
+    }
+
+
     @Test func nativeOverviewSample() throws {
         let requested = Int(ProcessInfo.processInfo.environment["LIFEOS_RENDER_SCALE"] ?? "") ?? 256
         let count = min(1_000_000, max(100, requested))

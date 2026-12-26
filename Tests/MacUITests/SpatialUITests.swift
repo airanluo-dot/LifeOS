@@ -26,6 +26,7 @@ final class SpatialUITests: XCTestCase {
             try exerciseTree(in: app)
             try exerciseTimeline(in: app)
             try createAndFindFolder(in: app)
+            try dragFileIntoNewBranch(in: app)
         } catch {
             diagnose(app, step: String(describing: error))
             throw error
@@ -264,6 +265,47 @@ final class SpatialUITests: XCTestCase {
         _ = try find("selection.entry.waveform", in: app)
         _ = try find("selection.entry.doc.richtext", in: app)
         try capture(app, as: "26-world-tree-new-folder")
+    }
+
+
+    @MainActor
+    private func card(_ kind: String, title: String, in app: XCUIApplication) throws -> XCUIElement {
+        let predicate = NSPredicate(format: "identifier BEGINSWITH %@ AND (label == %@ OR title == %@)",
+                                    "atlas.card." + kind + ".", title, title)
+        let result = app.descendants(matching: .any).matching(predicate).firstMatch
+        guard result.waitForExistence(timeout: 8), !result.frame.isEmpty else {
+            throw Failure.unavailable("No accessible node for " + title)
+        }
+        return result
+    }
+
+    @MainActor
+    private func dragFileIntoNewBranch(in app: XCUIApplication) throws {
+        // The button bounds come from the real vector geometry. This uses a drag,
+        // confirms the move, then verifies membership by focusing the new branch.
+        try click("atlas.fit", in: app)
+        let from = try card("audio", title: "课程讨论.m4a", in: app)
+        let to = try card("folder", title: "Cedar", in: app)
+        let center = CGVector(dx: 0.5, dy: 0.5)
+        let originalIdentity = from.identifier
+        from.coordinate(withNormalizedOffset: center)
+            .click(forDuration: 0.35, thenDragTo: to.coordinate(withNormalizedOffset: center))
+        let button = try find("sheet.confirm", in: app)
+        try click("sheet.confirm", in: app)
+        guard button.waitForNonExistence(timeout: 10) else { throw Failure.unexpectedState("Move not confirmed") }
+        try click("atlas.fit", in: app)
+        let branch = try card("folder", title: "Cedar", in: app)
+        branch.coordinate(withNormalizedOffset: center).doubleClick()
+        _ = try find("atlas.root", in: app)
+        let moved = try card("audio", title: "课程讨论.m4a", in: app)
+        guard moved.identifier == originalIdentity, element("selection.entry.waveform", in: app).exists,
+              element("selection.entry.doc.richtext", in: app).exists
+        else { throw Failure.unexpectedState("Moving the file changed its identity or collection") }
+        let pdf = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", "atlas.card.pdf.")
+        ).firstMatch
+        guard pdf.waitForNonExistence(timeout: 4) else { throw Failure.unexpectedState("Unrelated PDF moved") }
+        try capture(app, as: "30-world-tree-after-move")
     }
 
     @MainActor

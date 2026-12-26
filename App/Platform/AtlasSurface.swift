@@ -31,6 +31,12 @@ struct AtlasSurface: NSViewRepresentable {
     let perform: (AtlasAction) -> Void
 
     func makeNSView(context: Context) -> AtlasDocumentView { AtlasDocumentView() }
+    static func dismantleNSView(_ view: AtlasDocumentView, coordinator: ()) {
+        view.plot = nil
+        view.perform = nil
+        view.semantics.removeChildren()
+    }
+
     func updateNSView(_ view: AtlasDocumentView, context: Context) {
         view.plot = plot
         view.perform = perform
@@ -43,7 +49,7 @@ struct AtlasSurface: NSViewRepresentable {
 
 @MainActor
 final class AtlasDocumentView: NSView {
-    var plot: AtlasPlot?
+    var plot: AtlasPlot? { didSet { semantics.invalidate() } }
     var perform: ((AtlasAction) -> Void)?
     private var tracking: NSTrackingArea?
     private var down: CGPoint?
@@ -52,6 +58,13 @@ final class AtlasDocumentView: NSView {
     private var source: AtlasItem?
     private var hovered: UUID?
     private var drop: Reference?
+
+    let semantics = AtlasAccessibility()
+
+    override func accessibilityChildren() -> [Any]? {
+        guard let plot else { return [] }
+        return semantics.children(in: self, plot: plot)
+    }
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
@@ -179,7 +192,7 @@ final class AtlasDocumentView: NSView {
         }
     }
 
-    private func hint(for item: AtlasItem) -> String {
+    func hint(for item: AtlasItem) -> String {
         guard let plot else { return item.title }
         if let node = plot.time?.nodes.first(where: { $0.id == item.id }) {
             let date = AtlasDates.label(node.timestamp, template: "!yyyy-MM-dd HH:mm:ss.SSS zzz")
