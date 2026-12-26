@@ -46,9 +46,9 @@ struct WorldTree: Sendable {
         return items[index]
     }
 
-    func ancestors(of id: UUID) -> [AtlasItem] {
+    func ancestors(of id: UUID, limit: Int = .max) -> [AtlasItem] {
         var result = [AtlasItem](), parent = item(id)?.parent
-        while let next = item(parent) {
+        while result.count < limit, let next = item(parent) {
             result.append(next)
             parent = next.parent
         }
@@ -260,8 +260,13 @@ struct WorldTree: Sendable {
         }
 
         func visible(in rect: CGRect, scale: CGFloat) -> [Int] {
-            let r = rect.insetBy(dx: -102, dy: -48).intersection(bounds.insetBy(dx: -120, dy: -120))
-            guard !r.isNull, scale.isFinite, scale > 0 else { return [] }
+            guard scale.isFinite, scale > 0 else { return [] }
+            // Dot radii are specified in screen points. A center just outside the
+            // document crop can still paint (and be hit) inside the window.
+            let halo = scale < Self.pointScale ? Self.pointRadius(scale: scale, selected: true) : 0
+            let r = rect.insetBy(dx: -max(102, halo), dy: -max(48, halo))
+                .intersection(bounds.insetBy(dx: -120, dy: -120))
+            guard !r.isNull else { return [] }
             if scale < 0.03, let level = overviews.last(where: { $0.spacing * scale <= 7 }) {
                 return level.visible(in: r)
             }

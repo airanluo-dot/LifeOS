@@ -265,4 +265,40 @@ struct WorldTreeTests {
         let last = camera.screen(original.center, in: size, on: open)
         #expect(hypot(last.x - first.x, last.y - first.y) < 1e-8)
     }
+
+    @Test func theTopPixelOfAMediumTreeUsesTheGlobalRepresentative() throws {
+        var data: [AtlasItem] = []
+        for _ in 0..<600 { data.append(item("folder", parent: data.last?.id)) }
+        let layout = try WorldTree(data).layout()
+        let size = CGSize(width: 940, height: 590)
+        for (scale, y) in [(0.006, -5012.666666666664), (0.012, -17844.333333333336)] {
+            var camera = TreeViewport()
+            camera.center = CGPoint(x: 0, y: y)
+            camera.exponent = log2(scale / camera.fitScale(in: size, for: layout))
+            let visible = layout.visible(in: camera.rect(in: size, on: layout), scale: scale)
+            let global = layout.visible(in: layout.bounds, scale: scale)
+            #expect(Set(visible).isSubset(of: Set(global)))
+            for index in visible where index != 0 {
+                let node = layout.nodes[index]
+                let hit = layout.hit(node.center, scale: scale, selected: [])
+                try #require(hit?.item.ref == node.item?.ref)
+            }
+        }
+    }
+
+    @Test func aVisibleSliceOfALargeDotIsBothDrawnAndHittable() throws {
+        let file = item()
+        let layout = try WorldTree([file]).layout()
+        let node = try #require(layout.node(file.id))
+        let index = try #require(layout.lookup[file.id])
+        let size = CGSize(width: 940, height: 590)
+        let scale = 0.031
+        var camera = TreeViewport()
+        camera.exponent = log2(scale / camera.fitScale(in: size, for: layout))
+        camera.center = CGPoint(x: node.center.x + 474 / scale, y: node.center.y)
+        #expect(layout.visible(in: camera.rect(in: size, on: layout), scale: scale).contains(index))
+        let hit = camera.document(CGPoint(x: 1, y: 295), in: size, on: layout)
+        #expect(layout.hit(hit, scale: scale, selected: [file.id])?.item.ref == file.ref)
+        #expect(layout.hit(hit, scale: scale, selected: []) == nil)
+    }
 }

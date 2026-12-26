@@ -286,9 +286,7 @@ struct AtlasIndex: View {
         let folders: Bool
     }
 
-    @State private var items: [AtlasItem] = []
-    @State private var searching = true
-    @State private var limit = 100
+    @State private var matches = AtlasMatches()
     private var filter: Filter {
         Filter(query: query, mode: mode, generation: model.layoutVersion,
                recorded: model.state.recorded, reversed: model.state.timeline.reversed,
@@ -297,31 +295,9 @@ struct AtlasIndex: View {
 
     private func find(_ input: Filter) async {
         guard let catalog = model.catalog else { return }
-        searching = true
-        defer { if filter == input { searching = false } }
-        let settings = model.state
-        let job = Task.detached(priority: .userInitiated) { () throws -> [AtlasItem] in
-            func matched<C: Collection>(_ collection: C) throws -> [AtlasItem] where C.Element == AtlasItem {
-                var output = [AtlasItem]()
-                if input.query.isEmpty { output.reserveCapacity(collection.count) }
-                for (i, item) in collection.enumerated() {
-                    if i.isMultiple(of: 128) { try Task.checkCancellation() }
-                    if input.query.isEmpty || item.title.localizedCaseInsensitiveContains(input.query) {
-                        output.append(item)
-                    }
-                }
-                return output
-            }
-            if input.mode == .worldTree {
-                if input.query.isEmpty { return catalog.world.items }
-                return try matched(catalog.world.items)
-            }
-            let order = catalog.axis(for: settings).items
-            return input.reversed ? try matched(order.reversed()) : try matched(order)
-        }
-        let matches = try? await withTaskCancellationHandler(operation: { try await job.value },
-                                                             onCancel: { job.cancel() })
-        if let matches, input == filter, !Task.isCancelled { items = matches; limit = 100 }
+        let source: AtlasMatchSource = input.mode == .worldTree ? .hierarchy(catalog.world.items)
+            : .timeline(catalog.axis(for: model.state), reversed: input.reversed)
+        await matches.restart(in: source, matching: input.query)
     }
 
     var body: some View {
@@ -331,18 +307,20 @@ struct AtlasIndex: View {
                 .textFieldStyle(.roundedBorder).padding(10)
             Divider()
             List {
-                ForEach(items.prefix(limit)) { item in
-                    row(item)
+                ForEach(matches.rows) { item in row(item) }
+                if matches.canContinue {
+                    Button(tr("Load more")) { Task { await matches.advance() } }
                 }
-                if items.count > limit { Button(tr("Load more")) { limit += 100 } }
             }
             .listStyle(.inset)
-            .disabled(searching)
+            .disabled(matches.searching)
             .overlay {
-                if searching { ProgressView().controlSize(.small) }
-                else if items.isEmpty { ContentUnavailableView.search(text: query) }
+                if matches.searching { ProgressView().controlSize(.small) }
+                else if matches.rows.isEmpty { ContentUnavailableView.search(text: query) }
             }
-        }.task(id: filter) { await find(filter) }
+        }
+        .task(id: filter) { await find(filter) }
+        .onDisappear { matches.cancel() }
     }
 
     private func row(_ item: AtlasItem) -> some View {
@@ -376,7 +354,7 @@ struct AtlasIndex: View {
     private func subtitle(_ item: AtlasItem) -> Text {
         guard let catalog = model.catalog else { return Text("") }
         if mode == .worldTree {
-            let trail = catalog.world.ancestors(of: item.id).suffix(3).map(\.title)
+            let trail = catalog.world.ancestors(of: item.id, limit: 3).map(\.title)
             return Text(verbatim: trail.isEmpty ? Kind.name(item.kind) : trail.joined(separator: " › "))
         }
         let axis = catalog.axis(for: model.state)

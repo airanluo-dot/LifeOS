@@ -10,6 +10,7 @@ struct FolderSheet: View {
     @State private var title = ""
     @State private var space = Space.personal
     @State private var query = ""
+    @State private var matches = AtlasMatches()
     @State private var issue: String?
     @State private var original: UUID?
 
@@ -55,11 +56,22 @@ struct FolderSheet: View {
                         if query.isEmpty {
                             location(nil, title: workspace.session?.location.name ?? tr("Library"), path: nil)
                         }
-                        ForEach(options.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }) { item in
-                            let lineage = tree.ancestors(of: item.id).suffix(3).map(\.title)
+                        ForEach(matches.rows) { item in
+                            let lineage = tree.ancestors(of: item.id, limit: 3).map(\.title)
                             location(item.ref, title: item.title, path: lineage.joined(separator: " › "))
                         }
-                    }.frame(height: 216)
+                        if matches.canContinue {
+                            Button(tr("Load more")) { Task { await matches.advance() } }
+                        }
+                    }
+                    .frame(height: 216)
+                    .disabled(matches.searching)
+                    .overlay {
+                        if matches.searching { ProgressView().controlSize(.small) }
+                        else if matches.rows.isEmpty && !query.isEmpty { ContentUnavailableView.search(text: query) }
+                    }
+                    .task(id: query) { await matches.restart(in: .hierarchy(options), matching: query) }
+                    .onDisappear { matches.cancel() }
                     Text(tr("Folder placement does not change an item’s access restrictions."))
                         .font(.callout).foregroundStyle(.secondary)
                 }

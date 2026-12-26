@@ -387,4 +387,46 @@ struct AtlasInteractionTests {
         #expect(workspace.atlasOrder == nil)
     }
 
+
+    @Test func refreshingThePrimaryRestoresAVisibleMemberAndAnOldFoldCannotOverwriteTheCache() async throws {
+        let (dir, workspace, session, active) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let second = Workspace(shelf: workspace.shelf)
+        second.activate(session)
+        second.changeDestination(.worldTree)
+        let slow = AtlasModel()
+        slow.size = active.size
+        await slow.load(second, session: session)
+
+        let audio = try #require(try await session.store.list(kind: "audio").first)
+        let pdf = try #require(try await session.store.list(kind: "pdf").first)
+        let parent = try #require(slow.catalog?.world.item(pdf.id)?.parent)
+        active.handle(.select(audio.ref, extending: false), workspace: workspace)
+        active.handle(.select(pdf.ref, extending: true), workspace: workspace)
+        workspace.collect([pdf.ref])
+        #expect(workspace.focus == pdf.ref)
+
+        let external = try Library(at: session.url.appendingPathComponent("Library.sqlite"))
+        var change = pdf.content
+        change.title = "Revision in another connection"
+        let updated = try await external.commit([.revise(base: pdf.ref, content: change)], reason: "Rename")[0]
+        await active.load(workspace, session: session)
+        let latest = try #require(session.atlasMemo.value)
+        #expect(workspace.focus == audio.ref)
+        #expect(workspace.activeSelection == [audio.ref])
+        #expect(active.visibleSelection(.worldTree)?.ref == audio.ref)
+        #expect(workspace.selection == [pdf.ref])
+
+        let foreign = Reference(library: UUID(), object: audio.id, revision: audio.revision)
+        let mixed = Set([audio.ref, foreign, pdf.ref, updated.ref, pdf.ref(UUID())])
+        #expect(Set(workspace.atlasOrder?.sorted(mixed) ?? []) == [audio.ref, updated.ref])
+        let token = slow.layoutVersion
+        slow.handle(.fold(parent), workspace: second)
+        for _ in 0..<5000 where slow.layoutVersion == token { await Task.yield() }
+        #expect(slow.layoutVersion > token)
+        #expect(session.atlasMemo.value?.stamp == latest.stamp)
+        await slow.load(second, session: session)
+        #expect(slow.catalog?.world.item(updated.id)?.ref == updated.ref)
+        #expect(workspace.selection == [pdf.ref])
+    }
 }
