@@ -25,14 +25,22 @@ struct ChronologyBranch: Sendable, Equatable {
     let end: CGPoint
 }
 
-/// A range of off-screen leaves, indexed in one side's alternating stream. A range can
-/// describe millions of items without copying titles, references or per-item frames.
+/// Identical visibility over a run of three-leaf bundles. At a vertical edge only some
+/// rows of a million simultaneous leaves may intersect the window. A three-bit mask
+/// preserves those exact positions without allocating a range per visible row.
 struct ChronologyFold: Equatable, Sendable {
-    let indices: Range<Int>
+    fileprivate let groups: Range<Int>
+    fileprivate let rows: Int
     let parity: Int
     let onLeft: Bool
-    var count: Int { indices.count }
-    func index(_ offset: Int) -> Int { (indices.lowerBound + offset) * 2 + parity }
+    var count: Int { groups.count * rows.nonzeroBitCount }
+
+    func index(_ offset: Int) -> Int {
+        let (group, slot) = offset.quotientAndRemainder(dividingBy: rows.nonzeroBitCount)
+        var mask = rows
+        for _ in 0..<slot { mask &= mask - 1 }
+        return (groups.lowerBound + group) * 6 + mask.trailingZeroBitCount * 2 + parity
+    }
 }
 
 struct ChronologyFoldMark: Equatable, Sendable {
@@ -46,6 +54,8 @@ struct ChronologyFrame: Sendable {
     fileprivate(set) var nodes = [ChronologyNode]()
     fileprivate(set) var branches = [ChronologyBranch]()
     fileprivate(set) var folds = [ChronologyFold]()
+    private var nearestLeft = Double.infinity
+    private var nearestRight = Double.infinity
     fileprivate(set) var hiddenLeft = 0
     fileprivate(set) var hiddenRight = 0
     fileprivate(set) var hiddenAbove = 0
@@ -63,68 +73,79 @@ struct ChronologyFrame: Sendable {
     /// As a card leaves the horizontal window it folds into a route marker. Keep
     /// vertical scrolling conventional, including partially visible top/bottom rows.
     func opacity(of node: ChronologyNode) -> Double {
-        if geometry.width < geometry.cardWidth + 16 { return 1 }
         let margin = min(node.rect.minX, geometry.width - node.rect.maxX)
-        let fade = max(0, min(1, (margin + 12) / 18))
+        let target = min(6, (geometry.width - geometry.cardWidth) / 2)
+        let fade = max(0, min(1, (margin - target + 18) / 18))
         return fade * fade * (3 - 2 * fade)
     }
 
-    fileprivate mutating func conceal(_ range: Range<Int>, parity: Int, onLeft: Bool) {
-        guard !range.isEmpty else { return }
-        if onLeft { hiddenLeft += range.count }
-        else { hiddenRight += range.count }
-        if let prior = folds.last, prior.parity == parity, prior.onLeft == onLeft,
-           prior.indices.upperBound == range.lowerBound {
-            folds[folds.count - 1] = ChronologyFold(indices: prior.indices.lowerBound..<range.upperBound,
-                                                   parity: parity, onLeft: onLeft)
+    fileprivate mutating func conceal(_ groups: Range<Int>, rows: Int, parity: Int, onLeft: Bool,
+                                      firstLane: Double, axis: Chronology) {
+        guard !groups.isEmpty, rows != 0 else { return }
+        // Only the inner/outer endpoint of a *saturated* run can be nearest. Adjacent
+        // runs can bend back towards the spine, so measure before merging their masks.
+        let outward = onLeft == (parity == 0)
+        let closest = outward ? groups.lowerBound : groups.upperBound - 1
+        let lane = firstLane + Double(closest - groups.lowerBound)
+        var distance = Double.infinity
+        for slot in 0..<3 where rows & (1 << slot) != 0 {
+            let k = closest * 6 + slot * 2 + parity
+            let leaf = axis.placement(at: k, geometry: geometry, lane: lane)
+            let center = geometry.axisX + Double(leaf.side) * (leaf.distance + geometry.cardWidth / 2)
+            distance = min(distance, geometry.cardWidth / 2 + (onLeft ? -center : center - geometry.width))
+        }
+        if onLeft {
+            hiddenLeft += groups.count * rows.nonzeroBitCount
+            nearestLeft = min(nearestLeft, distance)
         } else {
-            folds.append(ChronologyFold(indices: range, parity: parity, onLeft: onLeft))
+            hiddenRight += groups.count * rows.nonzeroBitCount
+            nearestRight = min(nearestRight, distance)
+        }
+        if let prior = folds.last, prior.parity == parity, prior.onLeft == onLeft,
+           prior.groups.upperBound == groups.lowerBound, prior.rows == rows {
+            folds[folds.count - 1] = ChronologyFold(groups: prior.groups.lowerBound..<groups.upperBound,
+                                                   rows: rows, parity: parity, onLeft: onLeft)
+        } else {
+            folds.append(ChronologyFold(groups: groups, rows: rows, parity: parity, onLeft: onLeft))
         }
     }
 
-    /// Draw a visible mark even when every card at that instant has folded. Skip
-    /// indistinguishable projections by binary search, preserving the exact ranges above.
+    /// Only *visible* marks suppress nearby projections. Binary search skips both
+    /// offscreen anchors and coincident time points without scanning every leaf.
     func foldMarks(on axis: Chronology) -> [ChronologyFoldMark] {
         var marks: [ChronologyFoldMark] = []
-        var last = [Double.nan, Double.nan]
+        let low = geometry.direction > 0 ? 0 : -geometry.height
+        let high = geometry.direction > 0 ? geometry.height : 0
+        var next = [low, low]
         for fold in folds {
-            let side = fold.parity == 0 ? -1 : 1
             var k = 0
-            while k < fold.count {
+            while k < fold.count && next[fold.parity] <= high {
+                var upper = fold.count
+                while k < upper {
+                    let mid = k + (upper - k) / 2
+                    let t = axis.times[fold.index(mid)]
+                    if geometry.y(t) * geometry.direction < next[fold.parity] { k = mid + 1 }
+                    else { upper = mid }
+                }
+                guard k < fold.count else { break }
                 let y = geometry.y(axis.times[fold.index(k)])
-                let previous = last[fold.parity]
-                if previous.isNaN || abs(previous - y) >= 6 {
-                    last[fold.parity] = y
-                    if y >= 0 && y <= geometry.height {
-                        marks.append(ChronologyFoldMark(y: y, side: side))
-                    }
-                }
-                let reference = last[fold.parity]
-                var low = k + 1, high = fold.count
-                while low < high {
-                    let mid = (low + high) / 2
-                    if abs(geometry.y(axis.times[fold.index(mid)]) - reference) < 6 { low = mid + 1 }
-                    else { high = mid }
-                }
-                k = low
+                if y * geometry.direction > high { break }
+                marks.append(ChronologyFoldMark(y: y, side: fold.parity == 0 ? -1 : 1))
+                next[fold.parity] = y * geometry.direction + 6
+                k += 1
             }
         }
         return marks
     }
 
-    /// Target the boundary of a folded branch. A far-away pan can return in one step.
+    /// Advance at least to the nearest hidden card. Restrict travel to keep that
+    /// same card visible even if the window is narrower than two columns.
     func step(onLeft: Bool, axis: Chronology) -> CGSize? {
-        var best = Double.infinity
-        for fold in folds where fold.onLeft == onLeft {
-            for index in [fold.index(0), fold.index(fold.count - 1)] {
-                let placement = axis.placement(at: index, geometry: geometry)
-                let x = axisX + CGFloat(placement.side) * (placement.distance + geometry.cardWidth / 2)
-                let distance = geometry.cardWidth / 2 + (onLeft ? -x : x - geometry.width)
-                best = min(best, distance + 16)
-            }
-        }
-        guard best.isFinite else { return nil }
-        let advance = max(geometry.stride, best)
+        let distance = onLeft ? nearestLeft : nearestRight
+        guard distance.isFinite else { return nil }
+        let room = geometry.width - geometry.cardWidth
+        let pad = min(16, room / 2)
+        let advance = min(distance + room - pad, max(geometry.stride, distance + pad))
         return CGSize(width: onLeft ? advance : -advance, height: 0)
     }
 
@@ -166,61 +187,85 @@ extension Chronology {
         let geometry = viewport.geometry(in: size, axis: self, card: card)
         var result = ChronologyFrame(geometry: geometry, totalCount: items.count)
         guard !items.isEmpty else { return result }
-        let margin = geometry.pitch + geometry.cardHeight * 0.5
         let threshold = geometry.pitch / geometry.unit
+        let half = geometry.cardHeight * 0.5
 
-        // Binary search on integer timestamps projected relative to the floating origin, rather
-        // than on an imprecisely converted absolute date range.
-        func boundary(_ limit: Double) -> Int {
-            var lo = 0, hi = times.count
-            while lo < hi {
-                let mid = lo + (hi - lo) / 2
-                let projected = geometry.y(times[mid])
-                let sortedY = viewport.reversed ? geometry.height - projected : projected
-                if sortedY < limit { lo = mid + 1 } else { hi = mid }
+        // At a fixed row within a bundle, both the forward and backward spacing bounds
+        // advance monotonically. In the final partial bundle removing future constraints
+        // can only increase a remaining row's position. Find exact visible ranges per row,
+        // not just a time band, so horizontal counts stay invariant during vertical clipping.
+        func rowRange(start: Int, count: Int) -> Range<Int> {
+            func boundary(ending: Bool) -> Int {
+                var lo = 0, hi = count
+                while lo < hi {
+                    let middle = lo + (hi - lo) / 2
+                    let index = middle * 6 + start
+                    let shift = displacement(at: index, unit: geometry.unit, pitch: geometry.pitch)
+                    let y = geometry.y(times[index]) + geometry.direction * shift
+                    let above = y - half + geometry.cardHeight <= 0
+                    let below = y - half >= geometry.height
+                    let preceding = viewport.reversed ? below : above
+                    let following = viewport.reversed ? above : below
+                    if ending ? !following : preceding { lo = middle + 1 }
+                    else { hi = middle }
+                }
+                return lo
             }
-            return lo
+            return boundary(ending: false)..<boundary(ending: true)
         }
-        let lower = boundary(-margin)
-        let upper = boundary(geometry.height + margin)
-        result.hiddenAbove = viewport.reversed ? items.count - upper : lower
-        result.hiddenBelow = viewport.reversed ? lower : items.count - upper
 
         for parity in 0...1 {
-            let first = max(0, (lower + 1 - parity) / 2)
-            let last = max(0, (upper + 1 - parity) / 2)
-            guard first < last else { continue }
+            var spans = [Range<Int>]()
+            var cuts = [Int]()
+            for slot in 0..<3 {
+                let start = slot * 2 + parity
+                let count = max(0, (times.count - start + 5) / 6)
+                let span = rowRange(start: start, count: count)
+                spans.append(span)
+                if !span.isEmpty {
+                    cuts.append(span.lowerBound)
+                    cuts.append(span.upperBound)
+                }
+                result.hiddenAbove += viewport.reversed ? count - span.upperBound : span.lowerBound
+                result.hiddenBelow += viewport.reversed ? span.lowerBound : count - span.upperBound
+            }
+            guard !cuts.isEmpty else { continue }
+            cuts.sort()
             let left = parity == 0
             let inner = left ? geometry.axisX - geometry.width : -geometry.axisX
             let outer = left ? geometry.axisX : geometry.width - geometry.axisX
             let earliest = (inner - geometry.gap - geometry.cardWidth - geometry.bow) / geometry.stride
             let latest = (outer - geometry.gap) / geometry.stride
             let index = sides[parity]
-            let end = (last + 2) / 3
-            var group = first / 3
+            var group = cuts[0]
             var lane = index.lane(at: group, threshold: threshold)
+            let end = cuts[cuts.count - 1]
             while group < end {
-                let next = min(end, index.nextBreak(after: group, threshold: threshold))
+                let cut = cuts.first { $0 > group } ?? end
+                let next = min(cut, index.nextBreak(after: group, threshold: threshold))
                 let length = Double(next - group)
-                // Only positions intersecting the horizontal viewport can produce GPU geometry.
-                let startOffset = Int(min(length, max(0, (earliest - lane).rounded(.up))))
-                let endOffset = Int(min(length, max(0, (latest - lane).rounded(.down) + 1)))
-                let a = max(group * 3, first)
-                let b = min(next * 3, last)
-                let drawFirst = min(b, max(a, (group + startOffset) * 3))
-                let drawLast = max(drawFirst, min(b, (group + endOffset) * 3))
-                result.conceal(a..<drawFirst, parity: parity, onLeft: !left)
-                for j in drawFirst..<drawLast {
-                    let nodeIndex = j * 2 + parity
-                    let node = place(index: nodeIndex, lane: lane + Double(j / 3 - group), geometry: geometry)
-                    if node.rect.maxY <= 0 { result.hiddenAbove += 1 }
-                    else if node.rect.minY >= geometry.height { result.hiddenBelow += 1 }
-                    else if node.rect.maxX <= 0 || node.rect.minX >= geometry.width ||
-                        (foldEdges && result.opacity(of: node) <= 0) {
-                        result.conceal(j..<(j + 1), parity: parity, onLeft: node.rect.midX < geometry.width / 2)
-                    } else { result.add(node) }
+                let rows = spans.indices.reduce(0) { mask, slot in
+                    spans[slot].contains(group) ? mask | (1 << slot) : mask
                 }
-                result.conceal(drawLast..<b, parity: parity, onLeft: left)
+                let a = group + Int(min(length, max(0, (earliest - lane).rounded(.up))))
+                let b = group + Int(min(length, max(0, (latest - lane).rounded(.down) + 1)))
+                result.conceal(group..<a, rows: rows, parity: parity, onLeft: !left, firstLane: lane, axis: self)
+                for g in a..<b {
+                    let x = lane + Double(g - group)
+                    var hiddenLeft = 0, hiddenRight = 0
+                    for slot in 0..<3 where rows & (1 << slot) != 0 {
+                        let node = place(index: g * 6 + slot * 2 + parity, lane: x, geometry: geometry)
+                        if node.rect.maxX <= 0 || node.rect.minX >= geometry.width ||
+                            (foldEdges && result.opacity(of: node) <= 0) {
+                            if node.rect.midX < geometry.width / 2 { hiddenLeft |= 1 << slot }
+                            else { hiddenRight |= 1 << slot }
+                        } else { result.add(node) }
+                    }
+                    result.conceal(g..<(g + 1), rows: hiddenLeft, parity: parity, onLeft: true, firstLane: x, axis: self)
+                    result.conceal(g..<(g + 1), rows: hiddenRight, parity: parity, onLeft: false, firstLane: x, axis: self)
+                }
+                result.conceal(b..<next, rows: rows, parity: parity, onLeft: left,
+                               firstLane: lane + Double(b - group), axis: self)
                 if next < end { lane = (lane + length) * index.multiplier(next, threshold: threshold) }
                 group = next
             }

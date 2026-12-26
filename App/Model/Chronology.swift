@@ -6,31 +6,59 @@ import LifeCore
 struct Chronology: Sendable {
     static let defaultCard = CGSize(width: 184, height: 54)
 
-    let items: [AtlasItem]
-    let recorded: Bool
+    /// All temporal orders share the tree's immutable source buffer. Only indices,
+    /// time scalars and navigation aids vary between projections.
+    struct Items: RandomAccessCollection, Sendable {
+        let source: [AtlasItem]
+        let order: [Int]
+
+        var startIndex: Int { order.startIndex }
+        var endIndex: Int { order.endIndex }
+        subscript(index: Int) -> AtlasItem { source[order[index]] }
+    }
+
+    let items: Items
+    private(set) var recorded: Bool
     let times: [Int64]
     let position: [UUID: Int]
     let sides: [ChronologyRuns]
 
-    init(items: [AtlasItem], recorded: Bool = false) {
+    init(items: [AtlasItem], recorded: Bool = false, includeFolders: Bool = true) {
         self.recorded = recorded
         func date(_ item: AtlasItem) -> Int64 {
             recorded ? item.recordedMS : item.occurredMS ?? item.recordedMS
         }
         // UUID is the final tie-break, so SQLite page order never decides the visual order.
-        let sorted = items.sorted { a, b in
+        var order = includeFolders ? Array(items.indices) : items.indices.filter { items[$0].kind != "folder" }
+        order.sort { i, j in
+            let a = items[i], b = items[j]
             let lhs = date(a), rhs = date(b)
             if lhs != rhs { return lhs < rhs }
             if a.recordedMS != b.recordedMS { return a.recordedMS < b.recordedMS }
             return a.id < b.id
         }
-        self.items = sorted
-        let stamps = sorted.map(date)
+        self.items = Items(source: items, order: order)
+        var stamps = [Int64]()
+        stamps.reserveCapacity(order.count)
+        var lookup = [UUID: Int](minimumCapacity: order.count)
+        for (rank, index) in order.enumerated() {
+            stamps.append(date(items[index]))
+            lookup[items[index].id] = rank
+        }
         times = stamps
-        var lookup = [UUID: Int](minimumCapacity: sorted.count)
-        for index in sorted.indices { lookup[sorted[index].id] = index }
         position = lookup
         sides = [ChronologyRuns(times: stamps, parity: 0), ChronologyRuns(times: stamps, parity: 1)]
+    }
+
+    /// Undated imports often use recorded time for every leaf. Share the complete
+    /// ordering and spacing index while still reporting the actual basis in the UI.
+    func byRecordingTime() -> Self {
+        if items.allSatisfy({ ($0.occurredMS ?? $0.recordedMS) == $0.recordedMS }) {
+            var shared = self
+            shared.recorded = true
+            return shared
+        }
+        return Self(items: items.source, recorded: true, includeFolders: items.count == items.source.count)
     }
 
     func item(id: UUID) -> AtlasItem? {

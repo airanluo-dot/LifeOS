@@ -260,33 +260,60 @@ struct ChronologyTests {
 
     @Test func denseSeriesGeometryProfile() {
         let count = min(1_000_000, max(600, Int(ProcessInfo.processInfo.environment["LIFEOS_CHRONOLOGY_SCALE"] ?? "") ?? 2_048))
-        // About a third simultaneous, another third regular, the rest a dense and irregular tail.
-        let rows = (0..<count).map { i in
-            let date: Int64
-            if i < count / 3 { date = 0 }
-            else if i < count * 2 / 3 { date = Int64(i * 100) }
-            else { date = Int64(i * 100 + i % 13) }
-            return entry(i, time: date)
+        let card = ChronologyGeometry.card(in: room)
+        for scenario in ["mixed", "nearThreshold", "coincident", "foldedMarks"] {
+            let rows = (0..<count).map { i in
+                let date: Int64
+                switch scenario {
+                case "nearThreshold": date = Int64(i * 1_000_000 + i % 13)
+                case "coincident": date = 0
+                case "foldedMarks": date = Int64(i)
+                default:
+                    if i < count / 3 { date = 0 }
+                    else if i < count * 2 / 3 { date = Int64(i * 100) }
+                    else { date = Int64(i * 100 + i % 13) }
+                }
+                return entry(i, time: date, recorded: Int64(i))
+            }
+            let start = DispatchTime.now().uptimeNanoseconds
+            let axis = Chronology(items: rows)
+            let preparation = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
+            var timings: [Double] = [], seen = 0, mostMarks = 0, mostFolds = 0
+            var view = ChronologyViewport()
+            let scales = view.geometry(in: room, axis: axis, card: card)
+            let critical = log2(scales.pitch / 2_000_000 / scales.unit)
+            for i in 0...100 {
+                let item = rows[scenario == "nearThreshold" ? count - 1 - i : (i * 7919) % count]
+                let clock = DispatchTime.now().uptimeNanoseconds
+                switch scenario {
+                case "nearThreshold": view.zoom = max(0, critical + 0.00015)
+                case "mixed": view.zoom = i.isMultiple(of: 3) ? 0 : max(0, log2(Double(count)) - 4 + Double(i % 11) / 10)
+                default: view.zoom = 0
+                }
+                view.center(on: item.id, in: room, axis: axis, card: card)
+                let frame = axis.layout(in: room, viewport: view, card: card, foldEdges: true)
+                let marks = frame.foldMarks(on: axis)
+                let left = frame.step(onLeft: true, axis: axis)
+                let right = frame.step(onLeft: false, axis: axis)
+                let elapsed = Double(DispatchTime.now().uptimeNanoseconds - clock) / 1_000_000
+                if i > 0 { timings.append(elapsed) }
+                if frame.nodes.contains(where: { $0.id == item.id }) { seen += 1 }
+                mostMarks = max(mostMarks, marks.count)
+                mostFolds = max(mostFolds, frame.folds.count)
+                #expect((left != nil) == (frame.hiddenLeft > 0))
+                #expect((right != nil) == (frame.hiddenRight > 0))
+                #expect(frame.nodes.count <= 72)
+                #expect(marks.count <= 2 * (1 + Int(room.height / 6)))
+                #expect(frame.visibleCandidates == frame.nodes.count + frame.hiddenLeft + frame.hiddenRight)
+                if scenario == "coincident" {
+                    #expect(frame.folds.count <= 6)
+                    #expect(marks.count <= 2)
+                }
+            }
+            timings.sort()
+            #expect(seen == 101)
+            print("Chronology Swift geometry: \(scenario), N=\(count), setup-ms=\(preparation), projection-ms P50=\(timings[49]), P95=\(timings[94]), marks=\(mostMarks), folds=\(mostFolds)")
         }
-        let start = DispatchTime.now().uptimeNanoseconds
-        let axis = Chronology(items: rows)
-        let preparation = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
-        var timings: [Double] = [], seen = 0
-        var view = ChronologyViewport()
-        for i in 0...100 {
-            let item = rows[(i * 7919) % count]
-            let clock = DispatchTime.now().uptimeNanoseconds
-            view.zoom = i.isMultiple(of: 3) ? 0 : max(0, log2(Double(count)) - 4 + Double(i % 11) / 10)
-            view.center(on: item.id, in: room, axis: axis)
-            let frame = axis.layout(in: room, viewport: view)
-            let elapsed = Double(DispatchTime.now().uptimeNanoseconds - clock) / 1_000_000
-            if i > 0 { timings.append(elapsed) }
-            if frame.nodes.contains(where: { $0.id == item.id }) { seen += 1 }
-            #expect(frame.nodes.count <= 72)
-        }
-        timings.sort()
-        #expect(seen == 101)
-        print("Chronology Swift geometry: N=\(count), setup-ms=\(preparation), projection-ms P50=\(timings[49]), P95=\(timings[94])")
     }
 
     @Test func repeatedPinchPreservesDisplacedLeafAtTheActualHitPoint() throws {
@@ -469,6 +496,106 @@ struct ChronologyTests {
                 for side in [-1, 1] {
                     #expect(marks.contains { $0.side == side && $0.y == y })
                 }
+            }
+        }
+    }
+
+    @Test func edgeNavigationNeverOmitsTheNearestFoldingColumn() {
+        // A later group can turn back towards the spine inside a compressed off-screen run.
+        // Searching only the endpoints of the whole run used to jump past indices 43,45,47.
+        var state: UInt64 = 42
+        var t: Int64 = 0
+        let intervals = [0, 0, 0, 1, 1, 33, 78, 200, 400, 2_000]
+        let irregular: [Int64] = (0..<96).map { _ in
+            state = state &* 1_234_567_8765 &+ 12_345
+            t += Int64(intervals[Int((state >> 16) % 10)])
+            return t
+        }
+        let samples: [([Int64], CGSize, Double)] = [
+            (irregular, CGSize(width: 410, height: 760), 1.3),
+            (irregular, CGSize(width: 320, height: 250), 1.8),
+            ((0..<96).map { Int64($0 * 1_000) }, CGSize(width: 320, height: 360), 1.8),
+            (Array(repeating: 10, count: 96), CGSize(width: 250, height: 420), 0)
+        ]
+        for (stamps, size, zoom) in samples {
+            let axis = Chronology(items: stamps.enumerated().map { entry($0, time: $1, recorded: Int64($0)) })
+            let card = ChronologyGeometry.card(in: size)
+            for reverse in [false, true] {
+                var original = ChronologyViewport()
+                original.reversed = reverse
+                original.zoom = zoom
+                let expected = Set(axis.items.compactMap { item -> UUID? in
+                    guard let node = axis.node(for: item.id, in: size, viewport: original, card: card),
+                          node.rect.maxY > 0, node.rect.minY < size.height else { return nil }
+                    return item.id
+                })
+                var visited = Set<UUID>()
+                for left in [true, false] {
+                    var view = original
+                    var previous = Set<UUID>()
+                    for page in 0...stamps.count {
+                        let frame = axis.layout(in: size, viewport: view, card: card, foldEdges: true)
+                        let visible = Set(frame.nodes.map(\.id))
+                        if page > 0, visible.isSubset(of: previous) {
+                            Issue.record("Step did not reveal another event")
+                            return
+                        }
+                        previous.formUnion(visible)
+                        let marks = frame.foldMarks(on: axis)
+                        var all = visible
+                        for fold in frame.folds {
+                            for k in 0..<fold.count {
+                                let idx = fold.index(k)
+                                let item = axis.items[idx]
+                                if !all.insert(item.id).inserted {
+                                    Issue.record("Repeated folded index")
+                                    return
+                                }
+                                let y = frame.y(for: axis.times[idx])
+                                if (0...size.height).contains(y) && !marks.contains(where: {
+                                    $0.side == (fold.parity == 0 ? -1 : 1) && abs($0.y - y) < 6
+                                }) {
+                                    Issue.record("A viewport edge suppressed a visible time")
+                                    return
+                                }
+                            }
+                        }
+                        #expect(all == expected)
+                        #expect(frame.visibleCandidates == expected.count)
+                        #expect(frame.hiddenLeft + frame.hiddenRight == expected.count - visible.count)
+                        visited.formUnion(visible)
+                        guard let movement = frame.step(onLeft: left, axis: axis) else { break }
+                        view.pan(by: movement, in: size, on: axis, card: card)
+                    }
+                }
+                #expect(visited == expected)
+            }
+        }
+    }
+
+    @Test func directRevealKeepsTheChosenLeafInArbitraryColumns() throws {
+        let sequence = (0..<2_047).map { entry($0, time: Int64($0 / 801), recorded: Int64($0)) }
+        let axis = Chronology(items: sequence)
+        for width in [320, 425, 760, 1024, 1420] {
+            let size = CGSize(width: width, height: 483)
+            let card = ChronologyGeometry.card(in: size)
+            let room = CGRect(origin: .zero, size: size)
+            var viewport = ChronologyViewport()
+            for i in [0, 3, 5, 100, 309, 701, 1502, 2046] {
+                viewport.reversed.toggle()
+                viewport.zoom = Double(i % 16) / 4
+                viewport.center(on: sequence[i].id, in: size, axis: axis, card: card)
+                let frame = axis.layout(in: size, viewport: viewport, card: card, foldEdges: true)
+                let pinned = try #require(frame.nodes.first { $0.id == sequence[i].id })
+                #expect(frame.opacity(of: pinned) == 1)
+                #expect(room.contains(pinned.rect))
+                let point = CGPoint(x: pinned.rect.midX, y: pinned.rect.midY)
+                viewport.magnify(by: 1.0025, at: point, in: size, on: axis, card: card)
+                let after = axis.layout(in: size, viewport: viewport, card: card, foldEdges: true)
+                let moved = try #require(after.node(at: point))
+                #expect(moved.id == pinned.id)
+                #expect(abs(moved.rect.midX - point.x) < 0.0001)
+                #expect(abs(moved.rect.midY - point.y) < 0.0001)
             }
         }
     }
