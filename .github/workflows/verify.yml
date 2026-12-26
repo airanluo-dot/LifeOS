@@ -78,6 +78,7 @@ jobs:
             -parallel-testing-enabled NO -only-testing:LifeOSUITests \
             -resultBundlePath "$RUNNER_TEMP/LifeOS.xcresult"
       - name: Run the Swift contract suite with Apple frameworks
+        id: apple_contracts
         if: always()
         run: |
           xcrun swift -e 'import FoundationModels; print("On-device model:", SystemLanguageModel.default.availability)'
@@ -88,6 +89,7 @@ jobs:
           fi
           swift test
       - name: Measure native Quartz rendering with synthetic files
+        if: always() && steps.apple_contracts.outcome == 'success'
         run: LIFEOS_RENDER_SCALE=100000 swift test -c release --filter AtlasRenderTests
       - name: Export native UI test attachments
         if: always()

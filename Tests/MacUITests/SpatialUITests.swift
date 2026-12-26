@@ -129,6 +129,7 @@ final class SpatialUITests: XCTestCase {
             }
             command.click()
         }
+        note("Restored window count " + String(app.windows.count), as: "Example window isolation")
         guard element("reader.title.claim", in: app).waitForExistence(timeout: 15),
               element("selection.list", in: app).waitForNonExistence(timeout: 6),
               element("reference.open.waveform", in: app).waitForExistence(timeout: 10)
@@ -284,7 +285,7 @@ final class SpatialUITests: XCTestCase {
     private func card(_ kind: String, title: String, in app: XCUIApplication) throws -> XCUIElement {
         let predicate = NSPredicate(format: "identifier BEGINSWITH %@ AND (label == %@ OR title == %@)",
                                     "atlas.card." + kind + ".", title, title)
-        let result = app.descendants(matching: .any).matching(predicate).firstMatch
+        let result = app.windows.firstMatch.descendants(matching: .any).matching(predicate).firstMatch
         guard result.waitForExistence(timeout: 8), !result.frame.isEmpty else {
             throw Failure.unavailable("No accessible node for " + title)
         }
@@ -313,7 +314,7 @@ final class SpatialUITests: XCTestCase {
         guard moved.identifier == originalIdentity, element("selection.entry.waveform", in: app).exists,
               element("selection.entry.doc.richtext", in: app).exists
         else { throw Failure.unexpectedState("Moving the file changed its identity or collection") }
-        let pdf = app.descendants(matching: .any).matching(
+        let pdf = app.windows.firstMatch.descendants(matching: .any).matching(
             NSPredicate(format: "identifier BEGINSWITH %@", "atlas.card.pdf.")
         ).firstMatch
         guard pdf.waitForNonExistence(timeout: 4) else { throw Failure.unexpectedState("Unrelated PDF moved") }
@@ -411,8 +412,19 @@ final class SpatialUITests: XCTestCase {
     }
 
     @MainActor
+    private func objects(_ id: String, in app: XCUIApplication) -> XCUIElementQuery {
+        // The OS can restore a second window containing an unrelated selection.
+        // Inspect only the main window for diagram, reader and collection state.
+        // Transient popovers and sheets can also live in AppKit-owned panels.
+        let transient = id == "atlas.filter" || id.hasPrefix("atlas.jump.") ||
+            id.hasPrefix("sheet.") || id.hasPrefix("editor.") || id.hasPrefix("folder.")
+        let root: XCUIElement = transient ? app : app.windows.firstMatch
+        return root.descendants(matching: .any).matching(identifier: id)
+    }
+
+    @MainActor
     private func element(_ id: String, in app: XCUIApplication) -> XCUIElement {
-        app.descendants(matching: .any).matching(identifier: id).firstMatch
+        objects(id, in: app).firstMatch
     }
 
     @MainActor
@@ -428,7 +440,7 @@ final class SpatialUITests: XCTestCase {
     private func click(_ id: String, in app: XCUIApplication) throws {
         var target = try find(id, in: app)
         if !target.isHittable {
-            target = app.descendants(matching: .any).matching(identifier: id)
+            target = objects(id, in: app)
                 .allElementsBoundByIndex.first(where: { $0.isHittable }) ?? target
         }
         guard target.isEnabled || target.wait(for: \.isEnabled, toEqual: true, timeout: 6),
@@ -468,7 +480,7 @@ final class SpatialUITests: XCTestCase {
     private func diagnose(_ app: XCUIApplication, step: String) {
         note(step + " · " + String(app.state.rawValue), as: "Spatial test failure")
         guard app.state == .runningForeground, app.windows.firstMatch.exists else { return }
-        note(app.debugDescription, as: "Spatial views accessibility hierarchy")
+        note(app.windows.firstMatch.debugDescription, as: "Spatial views accessibility hierarchy")
         try? capture(app, as: "Spatial test failure window")
     }
 
