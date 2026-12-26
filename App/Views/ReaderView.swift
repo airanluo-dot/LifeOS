@@ -362,7 +362,7 @@ private struct RelatedItems: View {
 
 struct EdgeView: View {
     let workspace: Workspace
-    let edge: Edge
+    let edge: LifeCore.Edge
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {

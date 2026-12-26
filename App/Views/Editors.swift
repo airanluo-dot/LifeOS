@@ -271,7 +271,7 @@ struct RegionEditor: View {
     @State private var height: Double
     @State private var quote: String
 
-    init(workspace: Workspace, record: Record, anchor: Anchor, quote: String) {
+    init(workspace: Workspace, record: Record, anchor: LifeCore.Anchor, quote: String) {
         self.workspace = workspace
         self.record = record
         let values: (Int, Double, Double, Double, Double, Int)
@@ -294,7 +294,7 @@ struct RegionEditor: View {
 
     var body: some View {
         ActionSheetBody(fmt("Mark Region on Page %lld", page), enabled: valid) {
-            let anchor = Anchor.pdf(page: page, x: x / 100, y: y / 100, width: width / 100,
+            let anchor = LifeCore.Anchor.pdf(page: page, x: x / 100, y: y / 100, width: width / 100,
                                     height: height / 100, rotation: rotation)
             try await workspace.add(Fragment(quote: quote, anchor: anchor), to: record)
         } content: {

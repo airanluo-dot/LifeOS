@@ -15,7 +15,7 @@ struct PDFReader: View {
     @State private var issue: String?
     @State private var zoom = 1.0
 
-    private var anchor: Anchor? { record.fragment(reference)?.anchor }
+    private var anchor: LifeCore.Anchor? { record.fragment(reference)?.anchor }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -70,7 +70,7 @@ struct PDFReader: View {
                     Button(selecting ? tr("Cancel Region") : tr("Select Region")) { selecting.toggle() }
                     Button(tr("Enter Region…")) {
                         guard let current = document.page(at: page - 1) else { return }
-                        let initial = Anchor.pdf(page: page, x: 0, y: 0, width: 1, height: 1, rotation: current.rotation)
+                        let initial = LifeCore.Anchor.pdf(page: page, x: 0, y: 0, width: 1, height: 1, rotation: current.rotation)
                         workspace.prompt = Prompt(.addRegion(record, initial, ""))
                     }
                 }.controlSize(.small)
@@ -105,9 +105,9 @@ private struct PDFPane: NSViewRepresentable {
     let document: PDFDocument
     let number: Int
     let zoom: Double
-    let selected: Anchor?
+    let selected: LifeCore.Anchor?
     let selecting: Bool
-    let capture: @MainActor (Anchor, String) -> Void
+    let capture: @MainActor (LifeCore.Anchor, String) -> Void
 
     func makeNSView(context: Context) -> PDFContainer {
         PDFContainer(frame: .zero)
@@ -149,7 +149,7 @@ private final class PDFContainer: NSView {
 
     required init?(coder: NSCoder) { return nil }
 
-    func display(_ document: PDFDocument, number: Int, zoom: Double, selected: Anchor?) {
+    func display(_ document: PDFDocument, number: Int, zoom: Double, selected: LifeCore.Anchor?) {
         guard let page = document.page(at: number - 1) else { return }
         let newDocument = pdf.document !== document
         if newDocument {
@@ -195,7 +195,7 @@ private final class PDFContainer: NSView {
 
 private final class RegionOverlay: NSView {
     weak var view: PDFView?
-    var capture: (@MainActor (Anchor, String) -> Void)?
+    var capture: (@MainActor (LifeCore.Anchor, String) -> Void)?
     private var origin: CGPoint?
     private var selection = CGRect.zero
 
