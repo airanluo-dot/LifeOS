@@ -25,24 +25,24 @@ jobs:
 
   mac-build:
     if: github.event_name != 'push' || github.ref_name == 'main'
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           persist-credentials: false
-      - name: Inspect toolchain and compile Apple-only code
+      - name: Build, sign and run LifeOS on macOS 27
         shell: bash
         run: |
           set -euo pipefail
-          for app in /Applications/Xcode_27*.app; do
-            if [ -d "$app" ]; then export DEVELOPER_DIR="$app/Contents/Developer"; fi
-          done
+          sw_vers
+          uname -m
           xcodebuild -version
           sdk="$(xcrun --sdk macosx --show-sdk-version)"
-          if [[ ${sdk%%.*} -lt 27 ]]; then
-            echo "::warning::SDK $sdk provides only a compatibility compile, not macOS 27 certification."
-          fi
+          echo "Building with macOS SDK $sdk"
+          test "${sdk%%.*}" -ge 27
+          test "$(sw_vers -productVersion | cut -d. -f1)" -eq 27
+          mkdir -p "$RUNNER_TEMP/Windows"
           for configuration in Debug Release; do
             xcodebuild -project LifeOS.xcodeproj -scheme LifeOS -configuration "$configuration" \
               -derivedDataPath "$RUNNER_TEMP/DerivedData" -destination 'generic/platform=macOS' build
@@ -54,6 +54,13 @@ jobs:
             test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.app-sandbox' "$RUNNER_TEMP/entitlements.plist")" = true
             test -f "$app/Contents/Resources/zh-Hans.lproj/Localizable.strings"
             find "$app" -name trial.m4a | grep -q .
+            /usr/bin/open -n "$app" --args -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+            sleep 5
+            pid="$(pgrep -x LifeOS | head -n 1)"
+            echo "$configuration running on macOS 27, pid=$pid"
+            xcrun swift script/window.swift "$pid" "$RUNNER_TEMP/Windows/$configuration.png"
+            kill -TERM "$pid"
+            sleep 2
           done
           ditto -c -k --keepParent "$app" "$RUNNER_TEMP/LifeOS-development.zip"
       - name: Keep private development build for review
@@ -62,4 +69,12 @@ jobs:
           name: LifeOS-arm64-development
           path: ${{ runner.temp }}/LifeOS-development.zip
           if-no-files-found: error
+          retention-days: 7
+      - name: Capture only the application window
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: LifeOS-Mac-windows
+          path: ${{ runner.temp }}/Windows
+          if-no-files-found: warn
           retention-days: 7

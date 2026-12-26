@@ -81,17 +81,17 @@ extension Library {
     /// Both historical restrictions and later exclusions apply. Derived content inherits source restrictions.
     private func eligible(_ record: Record) throws -> Bool {
         var pending = [record.ref], scheduled: Set<UUID> = [record.revision]
-        func schedule(_ ref: Reference) throws {
-            guard let revision = ref.revision else { throw LibraryError.corrupt }
-            if scheduled.insert(revision).inserted { pending.append(ref) }
-        }
         while let ref = pending.popLast() {
             let next = ref == record.ref ? record : try fetch(ref)
             if next.space == .restricted || next.content.excluded { return false }
             let live = try fetch(next.ref.latest)
             if live.content.excluded || live.space == .restricted { return false }
-            for target in next.content.targets { try schedule(target) }
-            try derivationSources(of: next.id) { _, target in try schedule(target) }
+            var targets = next.content.targets
+            try derivationSources(of: next.id) { _, target in targets.append(target) }
+            for target in targets {
+                guard let revision = target.revision else { throw LibraryError.corrupt }
+                if scheduled.insert(revision).inserted { pending.append(target) }
+            }
         }
         return true
     }
