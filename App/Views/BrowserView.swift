@@ -85,6 +85,13 @@ struct BrowserView: View {
             HStack {
                 Text(query.search.isEmpty ? query.section.title : tr("Search Results")).font(.headline)
                 Spacer()
+                if let search = try? SavedSearch(query: query.search, kind: query.kind) {
+                    Button { workspace.prompt = Prompt(.saveQuery(search)) } label: {
+                        Label(tr("Save Search"), systemImage: "bookmark.badge.plus")
+                    }
+                    .labelStyle(.iconOnly).buttonStyle(.borderless).help(tr("Save Search"))
+                    .disabled(!workspace.canSwitch)
+                }
                 if query.section.kind == nil {
                     Menu {
                         Picker(tr("Type"), selection: $workspace.context.kind) {

@@ -17,7 +17,7 @@ final class LifeOSWindowUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = [
             "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
-            "-AppleInterfaceStyle", "Dark"
+            "-LifeOSAppearance", "dark"
         ]
         app.launch()
         app.activate()

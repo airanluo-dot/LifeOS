@@ -66,7 +66,10 @@ struct Capture: Sendable {
 enum TextAnchors {
     static func make(_ text: String, range nsRange: NSRange) throws -> Fragment {
         guard nsRange.location >= 0, nsRange.location <= text.utf16.count, nsRange.length > 0,
-              nsRange.length <= text.utf16.count - nsRange.location, let range = Range(nsRange, in: text)
+              nsRange.length <= text.utf16.count - nsRange.location, let range = Range(nsRange, in: text),
+              !range.isEmpty, NSRange(range, in: text) == nsRange,
+              text[range].utf16.count == nsRange.length,
+              text[range].utf16.elementsEqual(text.utf16.dropFirst(nsRange.location).prefix(nsRange.length))
         else { throw LibraryError.invalidAnchor }
         return Fragment(quote: String(text[range]), anchor: .text(
             block: UUID(), utf16: nsRange.location, length: nsRange.length,

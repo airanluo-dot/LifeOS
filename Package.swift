@@ -12,9 +12,9 @@ let package = Package(
     ],
     targets: [
         .systemLibrary(name: "CSQLite", pkgConfig: "sqlite3", providers: [.apt(["libsqlite3-dev"])]),
-        .target(name: "LifeCore", dependencies: ["CSQLite"], resources: [.copy("Fixtures")], linkerSettings: [.linkedLibrary("crypto", .when(platforms: [.linux]))]),
-        .target(name: "LifeAgent", dependencies: ["LifeCore"]),
-        .target(name: "LifeExtensions", dependencies: ["LifeCore"]),
+        .target(name: "LifeCore", dependencies: ["CSQLite"], exclude: ["AGENTS.md"], resources: [.copy("Fixtures")], linkerSettings: [.linkedLibrary("crypto", .when(platforms: [.linux]))]),
+        .target(name: "LifeAgent", dependencies: ["LifeCore"], exclude: ["AGENTS.md"]),
+        .target(name: "LifeExtensions", dependencies: ["LifeCore"], exclude: ["AGENTS.md"]),
         .executableTarget(name: "LifeTool", dependencies: ["LifeCore", "LifeAgent", "LifeExtensions"]),
         .target(name: "LifeWorkspace", dependencies: ["LifeCore", "LifeAgent", "LifeExtensions"], path: "App/Model"),
         .testTarget(name: "LifeWorkspaceTests", dependencies: ["LifeWorkspace", "LifeCore", "LifeAgent", "LifeExtensions"]),

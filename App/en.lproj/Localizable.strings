@@ -612,3 +612,17 @@
 "View Group Record" = "View Group Record";
 "View Run" = "View Run";
 "Wait for the previous task to finish" = "Wait for the previous task to finish";
+"Bookmark title" = "Bookmark title";
+"Collect %lld fixed results" = "Collect %lld fixed results";
+"Excluded items stay excluded. Review the collection before handoff." = "Excluded items stay excluded. Review the collection before handoff.";
+"Only the first 64 matches are shown. Reopen the search to narrow it or choose items." = "Only the first 64 matches are shown. Reopen the search to narrow it or choose items.";
+"Reopen Search" = "Reopen Search";
+"Save Search" = "Save Search";
+"This bookmark saves only the query. Collect a snapshot to preserve exact versions. Access requires separate approval." = "This bookmark saves only the query. Collect a snapshot to preserve exact versions. Access requires separate approval.";
+"Appearance" = "Appearance";
+"Dark" = "Dark";
+"Light" = "Light";
+"Reading text size" = "Reading text size";
+"Return to a saved passage and compare its sources." = "Return to a saved passage and compare its sources.";
+"Use Default Settings" = "Use Default Settings";
+"Use System Appearance" = "Use System Appearance";

@@ -23,6 +23,10 @@ extension Library {
     public func check() throws -> LibraryCheck {
         try db.transaction {
             var report = LibraryCheck(library: id)
+            let hasGlyphs = try db.scalar("PRAGMA user_version")?.int == 3
+            let documentQuery = hasGlyphs
+                ? "SELECT d.fragment,d.body,t.body,g.tokens FROM docs d LEFT JOIN terms t ON t.rowid=d.id LEFT JOIN glyphs g ON g.rowid=d.id WHERE d.object=? ORDER BY d.id"
+                : "SELECT d.fragment,d.body,t.body FROM docs d LEFT JOIN terms t ON t.rowid=d.id WHERE d.object=? ORDER BY d.id"
             try db.each("PRAGMA quick_check") { row in
                 if row[0].text != "ok" { report.flag("sqlite.integrity") }
             }
@@ -81,17 +85,21 @@ extension Library {
                         .map { ($0[0].text ?? "") + ":" + ($0[1].text ?? "") })
                     let expectedLinks = Set(r.content.links.map { $0.object.uuidString + ":" + ($0.fragment?.uuidString ?? "") })
                     if links != (r.content.deleted ? [] : expectedLinks) { report.flag("index.dependency", r.revision) }
-                    let docs = try db.run("""
-                        SELECT d.fragment,d.body,t.body FROM docs d LEFT JOIN terms t ON t.rowid=d.id
-                        WHERE d.object=? ORDER BY d.id
-                        """, [object])
+                    let docs = try db.run(documentQuery, [object])
                     var expectedDocs = [[Value]]()
+                    func rowFor(_ id: UUID?, _ body: String) -> [Value] {
+                        let text = Self.normalized(body)
+                        var row: [Value] = [.id(id), .text(text), .text(text)]
+                        if hasGlyphs {
+                            let tokens = Self.glyphs(text)
+                            row.append(tokens.isEmpty ? .null : .text(tokens))
+                        }
+                        return row
+                    }
                     if !r.content.deleted {
-                        let value = Value.text(Self.normalized(r.content.title + "\n" + r.content.text))
-                        expectedDocs.append([.null, value, value])
+                        expectedDocs.append(rowFor(nil, r.content.title + "\n" + r.content.text))
                         for fragment in r.content.fragments {
-                            let quote = Value.text(Self.normalized(fragment.quote))
-                            expectedDocs.append([.id(fragment.id), quote, quote])
+                            expectedDocs.append(rowFor(fragment.id, fragment.quote))
                         }
                     }
                     if docs != expectedDocs { report.flag("index.search", r.revision) }
@@ -105,6 +113,11 @@ extension Library {
                 ("dependencies", "SELECT 1 FROM dependencies d LEFT JOIN heads h ON h.object=d.source WHERE h.object IS NULL")
             ] {
                 try db.each(statement) { _ in report.flag("index.orphan." + name) }
+            }
+            if hasGlyphs {
+                try db.each("SELECT 1 FROM glyphs g LEFT JOIN docs d ON d.id=g.rowid WHERE d.id IS NULL") { _ in
+                    report.flag("index.orphan.glyphs")
+                }
             }
             var receipted = Set<UUID>()
             try db.each("SELECT fingerprint,versions FROM receipts") { row in

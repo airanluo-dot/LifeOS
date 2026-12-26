@@ -18,6 +18,7 @@ struct Prompt: Identifiable {
         case scheduled(ReviewTicket)
         case compose([URL])
         case migrated([Reference])
+        case saveQuery(SavedSearch)
         case pasteLink
         case chooseCopy(Reference, [UUID])
         case extensions

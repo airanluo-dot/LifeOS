@@ -612,3 +612,17 @@
 "View Group Record" = "查看分组记录";
 "View Run" = "查看运行";
 "Wait for the previous task to finish" = "等待上一项任务完成";
+"Bookmark title" = "书签标题";
+"Collect %lld fixed results" = "收集 %lld 项固定版本的结果";
+"Excluded items stay excluded. Review the collection before handoff." = "已排除的资料不会重新加入。交接前请核对选择集。";
+"Only the first 64 matches are shown. Reopen the search to narrow it or choose items." = "仅显示前 64 项匹配。请重新打开搜索以缩小范围或逐项选择。";
+"Reopen Search" = "重新打开搜索";
+"Save Search" = "保存搜索";
+"This bookmark saves only the query. Collect a snapshot to preserve exact versions. Access requires separate approval." = "书签只保存查询条件。收集快照可固定当前结果的版本，不会授予访问权。";
+"Appearance" = "外观";
+"Dark" = "深色";
+"Light" = "浅色";
+"Reading text size" = "阅读字号";
+"Return to a saved passage and compare its sources." = "回到保存的段落，对照它的来源。";
+"Use Default Settings" = "恢复默认设置";
+"Use System Appearance" = "跟随系统外观";

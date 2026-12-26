@@ -21,6 +21,13 @@ struct LibraryWindow: View {
     private var key: LoadKey { LoadKey(ref: workspace.focus, version: session.generation) }
 
     var body: some View {
+        VStack(spacing: 0) {
+            columnsView
+            if !workspace.selection.isEmpty { SelectionBar(workspace: workspace) }
+        }
+    }
+
+    private var columnsView: some View {
         NavigationSplitView(columnVisibility: $columns) {
             LibrarySidebar(workspace: workspace, session: session)
                 .navigationSplitViewColumnWidth(min: 165, ideal: 190, max: 250)
@@ -66,11 +73,6 @@ struct LibraryWindow: View {
         .onChange(of: workspace.findRequest) { searchFocused = true }
         .toolbar { windowToolbar }
         .onChange(of: workspace.context.inspector) { workspace.context.rememberPosition() }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if !workspace.selection.isEmpty {
-                SelectionBar(workspace: workspace)
-            }
-        }
         .task(id: key) { await load(key) }
         .task(id: session.reminder.active?.id) {
             guard session.reminder.active != nil else { return }

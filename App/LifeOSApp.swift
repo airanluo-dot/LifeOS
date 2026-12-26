@@ -32,6 +32,7 @@ struct LifeOSApp: App {
             SidebarCommands()
             LibraryCommands()
         }
+        Settings { AppearanceSettings() }
     }
 }
 
@@ -47,6 +48,7 @@ extension FocusedValues {
 }
 
 private struct LifeWindow: View {
+    @AppStorage("LifeOSAppearance") private var appearance = LibraryAppearance.system
     @SceneStorage("lifeos.window.id") private var previousWindow = ""
     @Environment(\.scenePhase) private var scenePhase
     @State private var workspace: Workspace
@@ -72,6 +74,7 @@ private struct LifeWindow: View {
         }
         .frame(minWidth: 730, minHeight: 500)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .preferredColorScheme(appearance.scheme)
         .focusedSceneValue(\.workspace, workspace)
         .sheet(item: $model.prompt) { prompt in
             WorkspaceSheet(workspace: workspace, prompt: prompt)

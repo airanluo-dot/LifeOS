@@ -5,6 +5,7 @@ import SwiftUI
 /// NSTextView owns the transient responder selection. Only validated UTF-16 ranges leave the bridge.
 private struct SelectableDocument: NSViewRepresentable {
     let text: String
+    let size: Double
     let highlight: NSRange?
     @Binding var range: NSRange
 
@@ -22,7 +23,7 @@ private struct SelectableDocument: NSViewRepresentable {
         scroll.autohidesScrollers = true
         view.textContainerInset = NSSize(width: 0, height: 6)
         view.textContainer?.lineFragmentPadding = 0
-        view.font = NSFont.preferredFont(forTextStyle: .body)
+        view.font = NSFont.systemFont(ofSize: size)
         view.textColor = .labelColor
         view.usesFindBar = true
         view.isAutomaticLinkDetectionEnabled = false
@@ -34,6 +35,7 @@ private struct SelectableDocument: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let view = scroll.documentView as? NSTextView else { return }
+        if view.font?.pointSize != size { view.font = NSFont.systemFont(ofSize: size) }
         if view.string != text { view.string = text }
         if let range = highlight, context.coordinator.applied != range,
            Range(range, in: text) != nil {
@@ -65,6 +67,7 @@ struct TextReader: View {
     let workspace: Workspace
     let record: Record
     let reference: Reference
+    @AppStorage("LifeOSReadingSize") private var readingSize = 13.0
     @State private var range = NSRange(location: 0, length: 0)
 
     private var highlight: NSRange? {
@@ -76,12 +79,12 @@ struct TextReader: View {
     private var proposedHeight: CGFloat {
         let lines = min(17, max(2, record.content.text.utf16.count / 45 + 2,
                                 record.content.text.prefix(2_048).filter(\.isNewline).count + 1))
-        return CGFloat(lines * 21 + 12)
+        return CGFloat(lines) * (min(22, max(12, readingSize)) + 8) + 12
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            SelectableDocument(text: record.content.text, highlight: highlight, range: $range)
+            SelectableDocument(text: record.content.text, size: min(22, max(12, readingSize)), highlight: highlight, range: $range)
                 .frame(height: proposedHeight)
             if range.length > 0, range != highlight, record.content.fields["locked"] != "true" {
                 Button {

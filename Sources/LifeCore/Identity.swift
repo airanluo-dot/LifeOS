@@ -119,6 +119,8 @@ public struct Fragment: Codable, Equatable, Identifiable, Sendable {
             let units = content.text.utf16.count
             guard start >= 0, start <= units, length > 0, length <= units - start,
                 let range = Range(NSRange(location: start, length: length), in: content.text),
+                quote.utf16.count == length,
+                content.text.utf16.dropFirst(start).prefix(length).elementsEqual(quote.utf16),
                 content.text[range].utf8.elementsEqual(quote.utf8),
                 content.text[..<range.lowerBound].hasSuffix(prefix),
                 content.text[range.upperBound...].hasPrefix(suffix)

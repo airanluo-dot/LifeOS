@@ -24,6 +24,7 @@ struct WorkspaceSheet: View {
         case let .handoff(inputs): ApprovalSheet(workspace: workspace, inputs: inputs)
         case let .compose(sources): CompositionSheet(workspace: workspace, sources: sources)
         case let .migrated(candidates): MigrationChoices(workspace: workspace, candidates: candidates)
+        case let .saveQuery(query): SaveQuerySheet(workspace: workspace, search: query)
         case .pasteLink: PasteLinkSheet(workspace: workspace)
         case let .chooseCopy(ref, copies): CopyPicker(workspace: workspace, ref: ref, copies: copies)
         case .extensions: ExtensionsSheet(workspace: workspace)

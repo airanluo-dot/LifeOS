@@ -52,6 +52,7 @@
         };
         AA0000000000000000000005 = {
             isa = PBXFileSystemSynchronizedRootGroup;
+            exceptions = (AA0000000000000000000034,);
             path = App;
             sourceTree = "<group>";
         };
@@ -126,6 +127,11 @@
         AA0000000000000000000032 = {isa = PBXBuildFile; productRef = AA0000000000000000000022; };
         AA0000000000000000000033 = {isa = PBXBuildFile; productRef = AA0000000000000000000023; };
 
+        AA0000000000000000000034 = {
+            isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+            membershipExceptions = (AGENTS.md,);
+            target = AA0000000000000000000004;
+        };
         BB0000000000000000000001 = {
             isa = PBXNativeTarget;
             buildConfigurationList = BB0000000000000000000009;

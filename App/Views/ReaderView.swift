@@ -124,7 +124,9 @@ struct ReaderView: View {
             Label(fmt("%@ excerpts remain on an older version.", unresolved), systemImage: "exclamationmark.triangle")
                 .foregroundStyle(.secondary)
         }
-        if record.content.fields["module.id"] != nil {
+        if record.kind == "bookmark", record.content.fields["savedSearch"] == "1" {
+            SavedSearchView(workspace: workspace, session: session, record: record)
+        } else if record.content.fields["module.id"] != nil {
             ExtensionCard(workspace: workspace, record: record, reference: reference)
         } else if ["audio", "video"].contains(record.kind) {
             MediaReader(workspace: workspace, session: session, record: record,

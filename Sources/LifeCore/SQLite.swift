@@ -1,5 +1,10 @@
 import Foundation
 import CSQLite
+#if canImport(Darwin)
+import Darwin
+#else
+import Glibc
+#endif
 
 public struct StoreFailure: Error, Sendable, CustomStringConvertible {
     public let code: Int32
@@ -26,8 +31,14 @@ final class Database {
         let flags = (readOnly ? SQLITE_OPEN_READONLY : (SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)) | SQLITE_OPEN_FULLMUTEX | SQLITE_OPEN_NOFOLLOW
         // macOS exposes temporary and container parents through /var and /tmp aliases.
         // Resolve only the directory selected by the trusted host, never the database file itself.
-        let parent = url.deletingLastPathComponent().resolvingSymlinksInPath()
-        let result = sqlite3_open_v2(parent.appendingPathComponent(url.lastPathComponent).path, &db, flags, nil)
+        // Foundation on Darwin can contract /private/var back to /var. Feed SQLite a physical
+        // POSIX parent and never resolve the final component (SQLITE_OPEN_NOFOLLOW).
+        guard let parent = realpath(url.deletingLastPathComponent().path, nil) else {
+            throw StoreFailure(code: SQLITE_CANTOPEN)
+        }
+        defer { free(parent) }
+        let path = String(cString: parent) + "/" + url.lastPathComponent
+        let result = sqlite3_open_v2(path, &db, flags, nil)
         guard result == SQLITE_OK, let db else {
             sqlite3_close_v2(db)
             throw StoreFailure(code: result)
