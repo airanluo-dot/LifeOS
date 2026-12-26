@@ -7,6 +7,7 @@ struct WorkspaceSheet: View {
 
     @ViewBuilder var body: some View {
         switch prompt.content {
+        case let .organize(intent): FolderSheet(workspace: workspace, intent: intent)
         case let .importFiles(batch): ImportSheet(workspace: workspace, batch: batch)
         case let .edit(record, kind): RecordEditor(workspace: workspace, record: record, kind: kind)
         case let .transcript(record): TranscriptEditor(workspace: workspace, record: record)

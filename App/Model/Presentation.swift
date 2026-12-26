@@ -12,14 +12,16 @@ func fmt(_ key: String, _ arguments: CVarArg...) -> String {
 }
 
 enum Destination: String, Codable, CaseIterable, Identifiable, Sendable {
-    case overview, library, timeline, projects, boards, connections
+    case overview, library, timeline, worldTree, superTimeline, projects, boards, connections
     case claims, bookmarks, selections, trails, agents, reviews, reports
 
     var id: String { rawValue }
 
+    var isSpatial: Bool { self == .worldTree || self == .superTimeline }
+
     var kind: String? {
         switch self {
-        case .overview, .library, .timeline, .connections: nil
+        case .overview, .library, .timeline, .connections, .worldTree, .superTimeline: nil
         case .projects: "project"
         case .boards: "canvas"
         case .claims: "claim"
@@ -37,6 +39,8 @@ enum Destination: String, Codable, CaseIterable, Identifiable, Sendable {
         case .overview: tr("Overview")
         case .library: tr("All Items")
         case .timeline: tr("Timeline")
+        case .worldTree: tr("World Tree")
+        case .superTimeline: tr("Super Timeline")
         case .projects: tr("Projects")
         case .boards: tr("Boards")
         case .connections: tr("Connections")
@@ -55,6 +59,8 @@ enum Destination: String, Codable, CaseIterable, Identifiable, Sendable {
         case .overview: "house"
         case .library: "tray.full"
         case .timeline: "calendar"
+        case .worldTree: "tree"
+        case .superTimeline: "timeline.selection"
         case .projects: "folder"
         case .boards: "rectangle.on.rectangle.angled"
         case .connections: "point.3.connected.trianglepath.dotted"
@@ -83,6 +89,7 @@ extension Space {
 enum Kind {
     static let writable = ["note", "plan", "claim", "decision", "project", "event", "canvas"]
     static let filters = writable + [
+        "folder",
         "audio", "video", "image", "pdf", "text", "file", "bookmark", "selection", "trail",
         "relation", "run", "review", "artifact"
     ]
@@ -95,6 +102,7 @@ enum Kind {
         case "pdf": "PDF"
         case "note": tr("Note")
         case "file": tr("File")
+        case "folder": tr("Folder")
         case "text": tr("Text")
         case "event": tr("Event")
         case "plan": tr("Plan")
@@ -124,6 +132,7 @@ enum Kind {
         case "text": "doc.text"
         case "note": "note.text"
         case "event": "calendar"
+        case "folder": "folder.fill"
         case "plan": "checklist"
         case "claim": Destination.claims.symbol
         case "decision": "checkmark.seal"

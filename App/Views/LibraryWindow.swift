@@ -28,44 +28,7 @@ struct LibraryWindow: View {
     }
 
     private var columnsView: some View {
-        NavigationSplitView(columnVisibility: $columns) {
-            LibrarySidebar(workspace: workspace, session: session)
-                .navigationSplitViewColumnWidth(min: 165, ideal: 190, max: 250)
-        } content: {
-            GeometryReader { size in
-                BrowserView(workspace: workspace, session: session)
-                    .frame(width: size.size.width, height: size.size.height)
-            }
-            .navigationSplitViewColumnWidth(min: 205, ideal: 270, max: 410)
-        } detail: {
-            // Keep the split controller's sizing contract independent of async reader content.
-            // On smaller screens the inspector takes the reading pane until the owner closes it.
-            GeometryReader { space in
-                let show = workspace.context.inspector
-                let compact = space.size.width < 640
-                let width = compact ? space.size.width : min(320, max(265, space.size.width * 0.34))
-                HStack(spacing: 0) {
-                    detail
-                        .frame(width: max(0, space.size.width - (show && !compact ? width + 1 : 0)),
-                               height: space.size.height)
-                        .clipped()
-                        .opacity(show && compact ? 0 : 1)
-                        .allowsHitTesting(!show || !compact)
-                        .accessibilityHidden(show && compact)
-                    if show && !compact {
-                        Divider().frame(width: 1)
-                    }
-                }
-                .overlay(alignment: .trailing) {
-                    if show {
-                        InspectorView(workspace: workspace, session: session, record: record, latest: latest)
-                            .frame(width: width, height: space.size.height)
-                            .background(.background)
-                    }
-                }
-            }
-            .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
-        }
+        split
         .navigationSplitViewStyle(.balanced)
         .navigationTitle(session.location.name)
         .searchable(text: $workspace.context.search, placement: .toolbar, prompt: Text(tr("Search library")))
@@ -86,8 +49,64 @@ struct LibraryWindow: View {
         .onChange(of: previewURL) { if previewURL == nil { quickLook = nil } }
     }
 
+    @ViewBuilder private var split: some View {
+        if workspace.context.browsing.isSpatial {
+            NavigationSplitView(columnVisibility: $columns) {
+                LibrarySidebar(workspace: workspace, session: session)
+                    .navigationSplitViewColumnWidth(min: 165, ideal: 190, max: 250)
+            } detail: {
+                readingPane
+            }
+        } else {
+            NavigationSplitView(columnVisibility: $columns) {
+                LibrarySidebar(workspace: workspace, session: session)
+                    .navigationSplitViewColumnWidth(min: 165, ideal: 190, max: 250)
+            } content: {
+                GeometryReader { size in
+                    BrowserView(workspace: workspace, session: session)
+                        .frame(width: size.size.width, height: size.size.height)
+                }
+                .navigationSplitViewColumnWidth(min: 205, ideal: 270, max: 410)
+            } detail: {
+                readingPane
+            }
+        }
+    }
+
+    private var readingPane: some View {
+        // Keep the split controller's sizing contract independent of async reader content.
+        // On smaller screens the inspector takes the reading pane until the owner closes it.
+        GeometryReader { space in
+            let show = workspace.context.inspector
+            let compact = space.size.width < 640
+            let width = compact ? space.size.width : min(320, max(265, space.size.width * 0.34))
+            HStack(spacing: 0) {
+                detail
+                    .frame(width: max(0, space.size.width - (show && !compact ? width + 1 : 0)),
+                           height: space.size.height)
+                    .clipped()
+                    .opacity(show && compact ? 0 : 1)
+                    .allowsHitTesting(!show || !compact)
+                    .accessibilityHidden(show && compact)
+                if show && !compact {
+                    Divider().frame(width: 1)
+                }
+            }
+            .overlay(alignment: .trailing) {
+                if show {
+                    InspectorView(workspace: workspace, session: session, record: record, latest: latest)
+                        .frame(width: width, height: space.size.height)
+                        .background(.background)
+                }
+            }
+        }
+        .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
+    }
+
     @ViewBuilder private var detail: some View {
-        if let message = readError {
+        if workspace.context.browsing.isSpatial {
+            AtlasView(workspace: workspace, session: session)
+        } else if let message = readError {
             ContentUnavailableView(tr("Item unavailable"), systemImage: "exclamationmark.triangle",
                                    description: Text(message))
         } else if let ref = workspace.focus {
@@ -212,7 +231,7 @@ private struct LibrarySidebar: View {
 
     var body: some View {
         List(selection: selection) {
-            group(tr("Library"), [.overview, .library, .timeline, .projects, .boards, .connections])
+            group(tr("Library"), [.overview, .library, .timeline, .worldTree, .superTimeline, .projects, .boards, .connections])
             group(tr("Research"), [.claims, .bookmarks, .selections, .trails])
             group(tr("Agent"), [.agents, .reviews, .reports])
         }

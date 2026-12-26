@@ -39,7 +39,7 @@ struct ReaderView: View {
                 if !focusedFinding && !record.content.fragments.isEmpty && record.content.fields["module.id"] == nil {
                     FragmentList(workspace: workspace, record: record, reference: reference)
                 }
-                if !focusedFinding && !record.content.links.isEmpty {
+                if !focusedFinding && record.kind != "folder" && !record.content.links.isEmpty {
                     ActionsAndSources(workspace: workspace, record: record)
                 }
                 if let edge = record.content.edge {
@@ -124,7 +124,9 @@ struct ReaderView: View {
             Label(fmt("%@ excerpts remain on an older version.", unresolved), systemImage: "exclamationmark.triangle")
                 .foregroundStyle(.secondary)
         }
-        if record.kind == "bookmark", record.content.fields["savedSearch"] == "1" {
+        if record.kind == "folder" {
+            FolderContents(workspace: workspace, session: session, record: record, historical: historical)
+        } else if record.kind == "bookmark", record.content.fields["savedSearch"] == "1" {
             SavedSearchView(workspace: workspace, session: session, record: record)
         } else if record.content.fields["module.id"] != nil {
             ExtensionCard(workspace: workspace, record: record, reference: reference)

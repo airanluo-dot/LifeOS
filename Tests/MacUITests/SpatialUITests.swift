@@ -1,0 +1,262 @@
+import Foundation
+import XCTest
+
+/// Runs in a disposable account. The test navigates the native UI and never reads the store.
+/// Screenshots and accessibility diagnostics are collected only after creating a fresh example.
+final class SpatialUITests: XCTestCase {
+    private enum Failure: Error {
+        case noWindow
+        case cannotStartExample
+        case unavailable(String)
+        case unexpectedState(String)
+    }
+
+    @MainActor
+    func testSpatialViews() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
+                               "-LifeOSAppearance", "light"]
+        app.launch()
+        app.activate()
+        guard app.windows.firstMatch.waitForExistence(timeout: 25) else { throw Failure.noWindow }
+        try newExample(in: app)
+
+        do {
+            try exerciseTree(in: app)
+            try exerciseTimeline(in: app)
+        } catch {
+            diagnose(app, step: String(describing: error))
+            throw error
+        }
+    }
+
+    @MainActor
+    private func newExample(in app: XCUIApplication) throws {
+        let welcome = element("welcome.example", in: app)
+        if welcome.waitForExistence(timeout: 3) {
+            guard welcome.isEnabled else { throw Failure.cannotStartExample }
+            welcome.click()
+        } else {
+            // An existing workspace belongs to its user. Start a new isolated library first.
+            let file = app.menuBars.menuBarItems.matching(
+                NSPredicate(format: "title IN %@", ["文件", "File"] as NSArray)
+            ).firstMatch
+            guard file.waitForExistence(timeout: 10) else { throw Failure.cannotStartExample }
+            file.click()
+            let command = app.menuItems.matching(NSPredicate(
+                format: "identifier == %@ OR title IN %@", "library.example",
+                ["体验独立示例", "Try a Separate Example"] as NSArray
+            )).firstMatch
+            guard command.waitForExistence(timeout: 5), command.isEnabled else {
+                throw Failure.cannotStartExample
+            }
+            command.click()
+        }
+        guard element("reader.title.claim", in: app).waitForExistence(timeout: 15),
+              element("selection.list", in: app).waitForNonExistence(timeout: 6),
+              element("reference.open.waveform", in: app).waitForExistence(timeout: 10)
+        else { throw Failure.cannotStartExample }
+    }
+
+    @MainActor
+    private func exerciseTree(in app: XCUIApplication) throws {
+        try click("sidebar.worldTree", in: app)
+        try measureCanvas(in: app, view: "World tree")
+        _ = try find("atlas.newFolder", in: app)
+        _ = try find("atlas.zoomValue", in: app)
+        try capture(app, as: "17-world-tree")
+
+        try jump("folder", in: app)
+        let expanded = try value("atlas.fold", in: app)
+        try click("atlas.fold", in: app)
+        let collapsed = try changed("atlas.fold", from: expanded, in: app)
+        try capture(app, as: "18-world-tree-folded")
+        try click("atlas.fold", in: app)
+        let reopened = try changed("atlas.fold", from: collapsed, in: app)
+        guard expanded == reopened else { throw Failure.unexpectedState("Reopened folder") }
+
+        try click("atlas.focusBranch", in: app)
+        _ = try find("atlas.root", in: app)
+        let before = try value("atlas.zoomValue", in: app)
+        try click("atlas.zoomIn", in: app)
+        let enlarged = try changed("atlas.zoomValue", from: before, in: app)
+        try capture(app, as: "19-world-tree-branch-detail")
+        try click("atlas.zoomOut", in: app)
+        _ = try changed("atlas.zoomValue", from: enlarged, in: app)
+        try click("atlas.root", in: app)
+
+        try jump("audio", in: app)
+        try click("atlas.selected.collect", in: app)
+        _ = try find("selection.entry.waveform", in: app)
+        try capture(app, as: "20-world-tree-collected")
+        try click("atlas.selected.open", in: app)
+        _ = try find("reader.title.audio", in: app)
+        app.typeKey("[", modifierFlags: .command)
+        _ = try find("atlas.canvas", in: app)
+        _ = try find("atlas.newFolder", in: app)
+        _ = try find("selection.entry.waveform", in: app)
+    }
+
+    @MainActor
+    private func exerciseTimeline(in app: XCUIApplication) throws {
+        try click("sidebar.superTimeline", in: app)
+        try measureCanvas(in: app, view: "Super timeline")
+        _ = try find("atlas.timeBasis", in: app)
+        _ = try find("selection.entry.waveform", in: app)
+        if try find("atlas.fit", in: app).isEnabled { try click("atlas.fit", in: app) }
+        let compressed = try value("atlas.zoomValue", in: app)
+        try capture(app, as: "21-super-timeline-compressed")
+        // Anchor zoom at an actual event. The new library can span months of empty calendar time.
+        try jump("audio", in: app)
+        var scale = try value("atlas.zoomValue", in: app)
+        var scales = [scale]
+        for _ in 0..<4 {
+            try click("atlas.zoomIn", in: app)
+            scale = try changed("atlas.zoomValue", from: scale, in: app)
+            scales.append(scale)
+        }
+        guard Set(scales).count == scales.count else { throw Failure.unexpectedState("Timeline zoom range") }
+        note(scales.joined(separator: " → "), as: "Timeline magnifications")
+        try capture(app, as: "22-super-timeline-stretched")
+
+        let order = try value("atlas.reverse", in: app)
+        try click("atlas.reverse", in: app)
+        _ = try changed("atlas.reverse", from: order, in: app)
+        try capture(app, as: "23-super-timeline-reversed")
+        let fineScale = try continuousZoom(in: app)
+        try click("atlas.fit", in: app)
+        let fitted = try changed("atlas.zoomValue", from: fineScale, in: app)
+        guard fitted == compressed else { throw Failure.unexpectedState("Timeline fit") }
+        try click("atlas.list", in: app)
+        guard element("atlas.canvas", in: app).waitForNonExistence(timeout: 8) else {
+            throw Failure.unexpectedState("List still covered by canvas")
+        }
+        try capture(app, as: "24-super-timeline-accessible-list")
+        try click("atlas.list", in: app)
+        _ = try find("atlas.canvas", in: app)
+        try jump("pdf", in: app)
+        try click("atlas.selected.collect", in: app)
+        _ = try find("selection.entry.waveform", in: app)
+        _ = try find("selection.entry.doc.richtext", in: app)
+        try capture(app, as: "25-super-timeline-collected")
+        try click("atlas.selected.open", in: app)
+        _ = try find("reader.title.pdf", in: app)
+        app.typeKey("[", modifierFlags: .command)
+        _ = try find("atlas.reverse", in: app)
+        _ = try find("selection.entry.waveform", in: app)
+        _ = try find("selection.entry.doc.richtext", in: app)
+    }
+
+    @MainActor
+    private func continuousZoom(in app: XCUIApplication) throws -> String {
+        let slider = try find("atlas.zoomSlider", in: app)
+        guard slider.elementType == .slider, slider.isHittable else {
+            throw Failure.unavailable("Timeline slider")
+        }
+        // Exercise nearby, non-round positions using the real system slider.
+        // This supplements arbitrary-factor geometry tests; it cannot emulate a trackpad pinch.
+        slider.adjust(toNormalizedSliderPosition: 0.127)
+        let first = try value("atlas.zoomValue", in: app)
+        let a = slider.normalizedSliderPosition
+        slider.adjust(toNormalizedSliderPosition: 0.164)
+        let second = try changed("atlas.zoomValue", from: first, in: app)
+        let b = slider.normalizedSliderPosition
+        note("\(a): \(first) → \(b): \(second)", as: "Timeline slider positions")
+        guard b > a, a > 0, b < 1 else { throw Failure.unexpectedState("Slider movement") }
+        return second
+    }
+
+    @MainActor
+    private func measureCanvas(in app: XCUIApplication, view: String) throws {
+        let window = app.windows.firstMatch
+        let canvas = try find("atlas.canvas", in: app)
+        guard window.exists, !canvas.frame.isEmpty, window.frame.intersects(canvas.frame) else {
+            throw Failure.unexpectedState(view + " canvas outside window")
+        }
+        note("Window \(window.frame) · Canvas \(canvas.frame)", as: view + " viewport")
+    }
+
+    @MainActor
+    private func jump(_ kind: String, in app: XCUIApplication) throws {
+        try click("atlas.index", in: app)
+        let id = "atlas.jump." + kind
+        try click(id, in: app)
+        guard element(id, in: app).waitForNonExistence(timeout: 6) else {
+            throw Failure.unexpectedState("Open index after jumping to " + kind)
+        }
+        _ = try find("atlas.canvas", in: app)
+    }
+
+    @MainActor
+    private func element(_ id: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+
+    @MainActor
+    private func find(_ id: String, in app: XCUIApplication) throws -> XCUIElement {
+        let target = element(id, in: app)
+        guard app.state == .runningForeground, target.waitForExistence(timeout: 10) else {
+            throw Failure.unavailable(id)
+        }
+        return target
+    }
+
+    @MainActor
+    private func click(_ id: String, in app: XCUIApplication) throws {
+        var target = try find(id, in: app)
+        if !target.isHittable {
+            target = app.descendants(matching: .any).matching(identifier: id)
+                .allElementsBoundByIndex.first(where: { $0.isHittable }) ?? target
+        }
+        guard target.wait(for: \.isEnabled, toEqual: true, timeout: 6),
+              target.wait(for: \.isHittable, toEqual: true, timeout: 6)
+        else { throw Failure.unavailable(id + " disabled or obscured") }
+        target.click()
+    }
+
+    @MainActor
+    private func value(_ id: String, in app: XCUIApplication) throws -> String {
+        let target = try find(id, in: app)
+        let content = target.value.map { String(describing: $0) } ?? ""
+        let state = [target.label, target.title, content, target.isSelected ? "selected" : ""]
+            .filter { !$0.isEmpty }.joined(separator: " · ")
+        guard !state.isEmpty else { throw Failure.unavailable(id + " missing accessibility label or value") }
+        return state
+    }
+
+    @MainActor
+    private func changed(_ id: String, from previous: String, in app: XCUIApplication) throws -> String {
+        for _ in 0..<8 {
+            let current = try value(id, in: app)
+            if current != previous { return current }
+        }
+        throw Failure.unexpectedState(id + " remained " + previous)
+    }
+
+    @MainActor
+    private func note(_ text: String, as name: String) {
+        let attachment = XCTAttachment(string: text)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    @MainActor
+    private func diagnose(_ app: XCUIApplication, step: String) {
+        note(step + " · " + String(app.state.rawValue), as: "Spatial test failure")
+        guard app.state == .runningForeground, app.windows.firstMatch.exists else { return }
+        note(app.debugDescription, as: "Spatial views accessibility hierarchy")
+        try? capture(app, as: "Spatial test failure window")
+    }
+
+    @MainActor
+    private func capture(_ app: XCUIApplication, as name: String) throws {
+        let window = app.windows.firstMatch
+        guard app.state == .runningForeground, window.exists else { throw Failure.noWindow }
+        let attachment = XCTAttachment(screenshot: window.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}

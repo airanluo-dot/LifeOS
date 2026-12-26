@@ -21,6 +21,13 @@ struct ReferenceActions: View {
             Label(tr("Copy Fixed Link"), systemImage: "link")
         }
         Button(tr("Copy Link to Latest Item")) { workspace.copy(ref.latest) }
+        if ref.fragment == nil {
+            Button(tr("Locate in World Tree")) {
+                workspace.changeDestination(.worldTree)
+                workspace.atlasCommand = AtlasCommand(.reveal(ref.object))
+            }
+            Button(tr("Move to Folder…")) { workspace.prompt = Prompt(.organize(.move([ref]))) }
+        }
         Divider()
         if workspace.selection.contains(ref) {
             Button(tr("Remove from Selection")) { workspace.context.basket.remove(ref) }

@@ -49,6 +49,7 @@ struct WindowContext: Codable, Sendable {
     var navigation = NavigationTrail()
     var basket = CollectionState()
     var listSelection = Set<Reference>()
+    var atlas: AtlasState?
     var boardDrafts: [Reference: BoardLayout] = [:]
 
     var showsOverview: Bool { browsing == .overview && listSelection.isEmpty }

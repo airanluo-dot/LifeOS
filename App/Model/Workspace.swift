@@ -6,6 +6,7 @@ import Observation
 struct Prompt: Identifiable {
     enum Content {
         case importFiles(ImportBatch)
+        case organize(FolderIntent)
         case edit(Record?, String)
         case transcript(Record)
         case addRegion(Record, Anchor, String)
@@ -50,6 +51,8 @@ final class Workspace {
     var playOnOpen: Reference?
     var localOrder: [Reference] = []
     var findRequest = UUID()
+    var atlasCommand: AtlasCommand?
+    var importFolderRequest: Reference?
     var previewRequest = UUID()
     let review = ReviewSession()
     @ObservationIgnored private var saveTask: Task<Void, Never>?
@@ -128,7 +131,13 @@ final class Workspace {
         run(sample ? tr("Preparing example…") : tr("Creating library…")) { workspace in
             let name = sample ? tr("Example Library") : tr("My Library")
             let library = try await workspace.shelf.create(name: name, sample: sample)
+            let journal = sample ? try await AtlasSample.organize(library.store) : nil
             workspace.activate(library)
+            if let journal {
+                var atlas = AtlasState()
+                atlas.collapsed.insert(journal)
+                workspace.context.atlas = atlas
+            }
             if sample, let claim = try await library.store.list(kind: "claim", limit: 1).first {
                 workspace.context.inspector = false
                 workspace.context.pane = .outgoing

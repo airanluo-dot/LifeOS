@@ -21,6 +21,7 @@ struct LibraryCommands: Commands {
                     .disabled(!ready || workspace.shelf.locations.isEmpty)
             }
             Button(tr("Try a Separate Example")) { workspace?.create(sample: true) }
+                .accessibilityIdentifier("library.example")
                 .disabled(!ready)
             Button(tr("Close Library")) { workspace?.closeLibrary() }
                 .disabled(!opened)
@@ -35,6 +36,9 @@ struct LibraryCommands: Commands {
             Button(tr("Restore from Archive…")) { workspace?.chooseArchive() }
                 .disabled(!ready)
             Divider()
+            Button(tr("New Folder…")) { workspace?.requestFolder() }
+                .keyboardShortcut("n", modifiers: [.command, .option, .shift])
+                .disabled(!opened)
             Button(tr("New Note…")) { workspace?.prompt = Prompt(.edit(nil, "note")) }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
                 .disabled(!opened)
@@ -53,6 +57,21 @@ struct LibraryCommands: Commands {
             .disabled(!focused)
         }
         CommandGroup(after: .toolbar) {
+            Button(tr("World Tree")) { workspace?.changeDestination(.worldTree) }
+                .keyboardShortcut("1", modifiers: [.option, .command])
+                .disabled(!opened)
+            Button(tr("Super Timeline")) { workspace?.changeDestination(.superTimeline) }
+                .keyboardShortcut("2", modifiers: [.option, .command])
+                .disabled(!opened)
+            if let workspace, workspace.context.browsing.isSpatial {
+                Button(tr("Zoom In")) { workspace.atlasCommand = AtlasCommand(.zoomIn) }
+                    .keyboardShortcut("=", modifiers: .command)
+                Button(tr("Zoom Out")) { workspace.atlasCommand = AtlasCommand(.zoomOut) }
+                    .keyboardShortcut("-", modifiers: .command)
+                Button(tr("Fit to Window")) { workspace.atlasCommand = AtlasCommand(.fit) }
+                    .keyboardShortcut("0", modifiers: .command)
+            }
+            Divider()
             Button(tr("Search Library")) { workspace?.findRequest = UUID() }
                 .keyboardShortcut("f", modifiers: [.command, .option])
                 .disabled(!opened)
@@ -152,6 +171,9 @@ struct NewItemMenu: View {
                 }
             }
             Divider()
+            Button { workspace.requestFolder() } label: {
+                Label(tr("New Folder…"), systemImage: "folder.badge.plus")
+            }
             Button { workspace.chooseImport() } label: {
                 Label(tr("Import Files…"), systemImage: "square.and.arrow.down")
             }
