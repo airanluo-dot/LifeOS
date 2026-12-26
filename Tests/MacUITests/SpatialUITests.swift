@@ -135,6 +135,16 @@ final class SpatialUITests: XCTestCase {
 
     @MainActor
     private func exerciseTree(in app: XCUIApplication) throws {
+        let window = app.windows.firstMatch
+        // Restore the wider case explicitly. macOS can remember the compact test's
+        // window frame between launches even after the previous app was closed.
+        let width = window.frame.width
+        let delta = 1022 - window.frame.maxX
+        if width < 980 && delta > 24 {
+            let edge = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+                .withOffset(CGVector(dx: -1, dy: 0))
+            edge.click(forDuration: 0.3, thenDragTo: edge.withOffset(CGVector(dx: delta, dy: 0)))
+        }
         try click("sidebar.worldTree", in: app)
         try measureCanvas(in: app, view: "World tree")
         _ = try find("atlas.newFolder", in: app)

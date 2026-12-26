@@ -92,12 +92,31 @@ struct AtlasPainter {
         (clean as NSString).draw(in: frame, withAttributes: [.font: font, .foregroundColor: color, .paragraphStyle: style])
     }
 
+    private struct SymbolKey: Hashable {
+        let name: String
+        let height: CGFloat
+        let color: NSColor
+        let dark: Bool
+    }
+
+    /// Cache only configured system symbols. Never store a user's title, original,
+    /// rendered card or enlarged screenshot. The destination remains vector-scaled.
+    private static var symbols: [SymbolKey: NSImage] = [:]
+
     func symbol(_ name: String, in r: CGRect, color: NSColor) {
         guard cg.boundingBoxOfClipPath.intersects(r) else { return }
-        let config = NSImage.SymbolConfiguration(pointSize: r.height * 0.89, weight: .medium)
-            .applying(NSImage.SymbolConfiguration(paletteColors: [color]))
-        guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-            .withSymbolConfiguration(config), image.size.width > 0, image.size.height > 0 else { return }
+        let key = SymbolKey(name: name, height: r.height, color: color, dark: plot.dark)
+        let image: NSImage
+        if let cached = Self.symbols[key] { image = cached }
+        else {
+            let config = NSImage.SymbolConfiguration(pointSize: r.height * 0.89, weight: .medium)
+                .applying(NSImage.SymbolConfiguration(paletteColors: [color]))
+            guard let configured = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+                .withSymbolConfiguration(config), configured.size.width > 0, configured.size.height > 0 else { return }
+            image = configured
+            if Self.symbols.count >= 256 { Self.symbols.removeAll(keepingCapacity: true) }
+            Self.symbols[key] = configured
+        }
         let k = min(r.width / image.size.width, r.height / image.size.height)
         let size = CGSize(width: image.size.width * k, height: image.size.height * k)
         let target = CGRect(x: r.midX - size.width / 2, y: r.midY - size.height / 2,

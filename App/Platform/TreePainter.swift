@@ -39,25 +39,69 @@ extension AtlasPainter {
         } else {
             links = layout.edges(through: viewport)
         }
+        let palette = (0..<6).map { tint($0) }
+        let soft = palette.map { $0.withAlphaComponent(stronger ? 1 : 0.79) }
+        let batch = scale < WorldTree.Layout.pointScale && links.count > 256
+        // Each compact column can contain thousands of tiny cubic strokes.
+        // Keep their actual control points and submit them together per color.
+        let twigs = batch ? palette.map { _ in CGMutablePath() } : []
         for index in links {
             let node = layout.nodes[index]
             guard let parent = node.parent else { continue }
-            let start = layout.nodes[parent]
-            let ink = tint(node.color)
-            branch(start, node, in: viewport, color: ink, scale: scale, emphasized: active.contains(index))
+            if batch, !active.contains(index), let spine = node.spineX, let startY = node.continuationY {
+                let group = twigs[node.color]
+                let next = node.center
+                let sign: CGFloat = next.x < spine ? -1 : 1
+                group.move(to: CGPoint(x: spine, y: startY))
+                group.addLine(to: CGPoint(x: spine, y: next.y + WorldTree.Node.forkRise))
+                group.addCurve(to: next, control1: CGPoint(x: spine, y: next.y + 10),
+                               control2: CGPoint(x: spine + sign * 4, y: next.y))
+            } else {
+                branch(layout.nodes[parent], node, in: viewport, color: palette[node.color],
+                       scale: scale, emphasized: active.contains(index))
+            }
         }
-        // The table of all items and the hit map retain every ID when the drawing reaches subpixel size.
+        for key in twigs.indices where !twigs[key].isEmpty {
+            cg.addPath(twigs[key])
+            cg.setStrokeColor(soft[key].cgColor)
+            cg.setLineWidth(max(2.2, 0.85 / scale))
+            cg.strokePath()
+        }
+        // The same world-aligned representative is used for painting and hit testing.
         var indices = visible
-        if overview {
+        if overview && !plot.selected.isEmpty {
             var drawn = Set(visible)
             for id in plot.selected {
                 if let index = layout.lookup[id], selectionBounds.contains(layout.nodes[index].center),
                    drawn.insert(index).inserted { indices.append(index) }
             }
         }
+        if batch {
+            let root = palette.count, selection = root + 1
+            var points = Array(repeating: [CGPoint](), count: palette.count + 2)
+            for i in indices {
+                let node = layout.nodes[i]
+                let selected = node.item.map { plot.selected.contains($0.id) } ?? false
+                points[selected ? selection : node.parent == nil ? root : node.color].append(node.center)
+            }
+            let inks = palette + [rootColor, .controlAccentColor]
+            for key in points.indices where !points[key].isEmpty {
+                let radius = WorldTree.Layout.pointRadius(scale: scale, selected: key == selection)
+                cg.setFillColor(inks[key].cgColor)
+                cg.beginPath()
+                for (index, point) in points[key].enumerated() {
+                    cg.addEllipse(in: CGRect(x: point.x - radius, y: point.y - radius,
+                                             width: radius * 2, height: radius * 2))
+                    // Bound the number of curves Core Graphics must tessellate at once.
+                    if index % 256 == 255 { cg.fillPath(); cg.beginPath() }
+                }
+                cg.fillPath()
+            }
+            return
+        }
         for index in indices {
             let node = layout.nodes[index]
-            let accent = node.parent == nil ? rootColor : tint(node.color)
+            let accent = node.parent == nil ? rootColor : palette[node.color]
             let selected = node.item.map { plot.selected.contains($0.id) } ?? false
             if scale < WorldTree.Layout.pointScale {
                 let radius = WorldTree.Layout.pointRadius(scale: scale, selected: selected)
@@ -182,19 +226,22 @@ extension AtlasPainter {
         box(r, radius: radius, fill: fill, border: outline, line: selected || targeted ? 2.4 : (folder ? 1.45 : 1))
         let showToggle = !root && folder && node.descendants > 0
         let compact = scale < 0.64
-        let hasIcon = root || !showToggle || scale >= 0.50
+        let hasIcon = root || scale >= (folder ? 0.5 : 0.56)
         let iconBox = CGRect(x: r.minX + 9, y: r.midY - 13, width: 26, height: 26)
         if hasIcon {
             if !root { box(iconBox, radius: 8, fill: accent.withAlphaComponent(0.115)) }
             symbol(root ? (folder ? "folder.fill" : "tree.fill") : Kind.symbol(node.item?.kind ?? "file"),
                    in: iconBox.insetBy(dx: 3, dy: 3), color: link)
         }
-        // Keep a usable label in the compact overview. A short title takes precedence
-        // over a tiny folder glyph and count. All metadata remains available on hover.
+        // At compact sizes the glyph itself would be smaller than ten points.
+        // Leave that space to the name. The full kind is still available to VoiceOver.
         let rightInset: CGFloat = showToggle ? 42 : 8
-        let x = hasIcon ? iconBox.maxX + 4 : r.minX + 9
+        if !hasIcon && !folder {
+            circle(CGPoint(x: r.minX + 10, y: r.midY), 4.5, accent)
+        }
+        let x = hasIcon ? iconBox.maxX + 4 : r.minX + (folder ? 9 : 20)
         let label = CGRect(x: x, y: r.minY, width: r.maxX - x - rightInset, height: r.height)
-        let fontSize: CGFloat = root ? min(30, max(17, 11.5 / scale)) : min(26, max(14, 10.2 / scale))
+        let fontSize: CGFloat = root ? min(30, max(17, 11.5 / scale)) : min(26, max(14, 9.8 / scale))
         text(name, in: label, size: fontSize, weight: root || folder ? .semibold : .medium, color: typeInk)
         if showToggle {
             let button = CGRect(x: r.maxX - 38, y: r.midY - 12, width: 32, height: 24)
@@ -205,9 +252,13 @@ extension AtlasPainter {
                 text(count, in: field, size: node.descendants > 99 ? 9 : 12,
                      weight: .semibold, color: accent, alignment: .center)
             }
-            let sign = compact ? button.insetBy(dx: 6, dy: 2) :
-                CGRect(x: button.maxX - 12, y: button.midY - 5, width: 10, height: 10)
-            symbol(node.folded ? "plus" : "minus", in: sign, color: accent)
+            let x = compact ? button.midX : button.maxX - 7
+            let d: CGFloat = compact ? 7.5 : 3.75
+            let stroke = max(1.4, 1.15 / scale)
+            line(from: CGPoint(x: x - d, y: button.midY), to: CGPoint(x: x + d, y: button.midY), stroke, accent)
+            if node.folded {
+                line(from: CGPoint(x: x, y: button.midY - d), to: CGPoint(x: x, y: button.midY + d), stroke, accent)
+            }
         }
         if let item = node.item {
             if plot.collected.contains(item.ref) { badge(at: CGPoint(x: r.maxX - 4, y: r.minY + 2), color: .controlAccentColor) }
