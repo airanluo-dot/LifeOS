@@ -50,8 +50,8 @@ jobs:
             test "$(lipo -archs "$app/Contents/MacOS/LifeOS")" = arm64
             test "$(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist")" = 27.0
             codesign --verify --strict --deep "$app"
-            codesign -d --entitlements - "$app" > "$RUNNER_TEMP/entitlements.plist"
-            test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.app-sandbox'  "$RUNNER_TEMP/entitlements.plist")" = true
+            codesign -d --entitlements - --xml "$app" > "$RUNNER_TEMP/entitlements.plist"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.app-sandbox' "$RUNNER_TEMP/entitlements.plist")" = true
             test -f "$app/Contents/Resources/zh-Hans.lproj/Localizable.strings"
             find "$app" -name trial.m4a | grep -q .
           done

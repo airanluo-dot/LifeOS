@@ -69,6 +69,9 @@ struct NetworkView: View {
         }
         .task(id: query) { await reload() }
         .onChange(of: session.generation) { Task { await reload() } }
+        .onChange(of: workspace.pinnedSource) { _, pinned in
+            if pinned == nil || pinned == root { paths = false }
+        }
         .onDisappear {
             generation = UUID()
             if let cursor = page?.cursor { Task { await session.store.cancelExploration(cursor) } }

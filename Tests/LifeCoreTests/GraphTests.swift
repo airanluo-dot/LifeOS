@@ -55,6 +55,27 @@ struct GraphTests {
         #expect(bounded.inspected == 1)
     }
 
+    @Test func shortDeadlineDoesNotStarveScopedTraversal() async throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        let nodes = try await f.db.commit((0..<22).map {
+            .create(kind: "note", content: Content(title: String($0)))
+        }, reason: "nodes").map(\.ref)
+        let edges = try await f.db.commit(nodes.dropFirst().map { relation(nodes[0], $0) }, reason: "edges").map(\.ref)
+        let query = GraphQuery(start: nodes[0], direction: .outgoing, maxDepth: 1)
+        var cursor: UUID?
+        var seen = Set<Reference>()
+        for _ in 0..<48 {
+            let page = try await f.db.explore(query, as: .selection(nodes + edges), cursor: cursor,
+                                              limit: 10, milliseconds: 1)
+            seen.formUnion(page.hops.map(\.to))
+            cursor = page.cursor
+            if cursor == nil { break }
+        }
+        #expect(cursor == nil)
+        #expect(seen == Set(nodes.dropFirst()))
+    }
+
     @Test func selectionAcrossViewsAndBranches() throws {
         var selection = CollectionState(), trail = NavigationTrail()
         let id = UUID()

@@ -10,7 +10,6 @@ private struct LoadKey: Equatable {
 struct LibraryWindow: View {
     @Bindable var workspace: Workspace
     let session: OpenLibrary
-    @Environment(\.openWindow) private var openWindow
     @FocusState private var searchFocused: Bool
     @State private var columns: NavigationSplitViewVisibility = .all
     @State private var record: Record?
@@ -86,7 +85,7 @@ struct LibraryWindow: View {
     @ToolbarContentBuilder private var windowToolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .navigation) {
             Button { workspace.back() } label: { Label(tr("Back"), systemImage: "chevron.left") }
-                .disabled(!workspace.context.navigation.canBack)
+                .disabled(!workspace.context.canNavigateBack)
                 .help(tr("Back"))
             Button { workspace.forward() } label: { Label(tr("Forward"), systemImage: "chevron.right") }
                 .disabled(workspace.context.navigation.branches.isEmpty)
@@ -105,11 +104,11 @@ struct LibraryWindow: View {
             if let action = workspace.activity {
                 ProgressView().controlSize(.small).accessibilityLabel(action).help(action)
             } else if let ref = workspace.focus {
-                Button { workspace.collect([ref]) } label: {
+                Button { workspace.collect(workspace.activeSelection) } label: {
                     Label(tr("Add to Selection"), systemImage: "rectangle.stack.badge.plus")
                 }
                 .help(tr("Add to Selection"))
-                .disabled(workspace.selection.contains(ref))
+                .disabled(workspace.activeSelection.allSatisfy(workspace.selection.contains))
                 .accessibilityIdentifier("library.collect")
                 Menu {
                     ReferenceActions(workspace: workspace, ref: ref)
@@ -196,12 +195,7 @@ private struct LibrarySidebar: View {
                 Button(tr("Encrypted Backup…")) { workspace.prompt = Prompt(.backup) }
                 Button(tr("Restore from Archive…")) { workspace.chooseArchive() }
                 Button(tr("Restore Encrypted Backup…")) { workspace.chooseBackup() }
-                Button(tr("Rebuild Search and Links")) {
-                    workspace.run(tr("Rebuilding indexes…")) { _ in
-                        try await session.store.rebuild()
-                        session.changed()
-                    }
-                }
+                Button(tr("Check Library…")) { workspace.prompt = Prompt(.libraryCheck) }
                 Divider()
                 Button(tr("Manage Extensions…")) { workspace.prompt = Prompt(.extensions) }
                 Button(tr("Close Library")) { workspace.closeLibrary() }

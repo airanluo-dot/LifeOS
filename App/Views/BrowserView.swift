@@ -9,14 +9,16 @@ struct BrowserView: View {
     @State private var loadedQuery: BrowserQuery?
     @State private var issue: String?
     @State private var loading = false
+    @State private var timeFilterOpen = false
 
     private var query: BrowserQuery { workspace.query }
-    private var chosen: [Reference] { page.rows.map(\.id).filter(workspace.context.listSelection.contains) }
+    private var chosen: [Reference] { workspace.localOrder.filter(workspace.context.listSelection.contains) }
 
     private var localSelection: Binding<Set<Reference>> {
         Binding(get: { workspace.context.listSelection }, set: { newValue in
             workspace.context.listSelection = newValue
-            if newValue.count == 1, let ref = newValue.first, ref != workspace.focus {
+            if newValue.count == 1, let ref = newValue.first,
+               ref != workspace.focus || workspace.context.navigation.current?.view != workspace.context.destination.rawValue {
                 workspace.open(ref, reason: query.section.title)
             }
         })
@@ -115,6 +117,14 @@ struct BrowserView: View {
                     Text(tr("Recorded time")).tag(true)
                 }
                 .labelsHidden()
+                Button {
+                    timeFilterOpen = true
+                } label: {
+                    Label(query.snapshot == nil ? tr("As of a Date…") : tr("Historical Filter On"),
+                          systemImage: "clock.arrow.circlepath")
+                }
+                .controlSize(.small)
+                .popover(isPresented: $timeFilterOpen) { timeFilters }
             }
             if query.section == .agents, !workspace.selection.isEmpty {
                 Button(tr("Review Evidence…")) { workspace.requestReview() }
@@ -123,9 +133,39 @@ struct BrowserView: View {
         .padding(14)
     }
 
+    private var timeFilters: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(tr("Historical filters")).font(.headline)
+            optionalDate(tr("Known by"), date: $workspace.context.historicalCutoff)
+            optionalDate(tr("Valid on"), date: $workspace.context.validOn)
+            Text(tr("Choose when information was known and when it applied. Search uses the current library."))
+                .font(.callout).foregroundStyle(.secondary)
+            HStack {
+                Button(tr("Clear filters")) {
+                    workspace.context.historicalCutoff = nil
+                    workspace.context.validOn = nil
+                }
+                Spacer()
+                Button(tr("Done")) { timeFilterOpen = false }.keyboardShortcut(.defaultAction)
+            }
+        }.padding(16).frame(width: 350)
+    }
+
+    private func optionalDate(_ title: String, date: Binding<Date?>) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle(title, isOn: Binding(get: { date.wrappedValue != nil }, set: { enabled in
+                date.wrappedValue = enabled ? .now : nil
+            }))
+            if let current = date.wrappedValue {
+                DatePicker(title, selection: Binding(get: { date.wrappedValue ?? current },
+                                                     set: { date.wrappedValue = $0 })).labelsHidden()
+            }
+        }
+    }
+
     private func rows(_ items: [BrowserRow]) -> some View {
         ForEach(items) { item in
-            BrowserCell(item: item)
+            BrowserCell(item: item, occurred: query.occurred)
                 .tag(item.id)
                 .contextMenu {
                     if chosen.count > 1, chosen.contains(item.id) {
@@ -152,8 +192,13 @@ struct BrowserView: View {
                 Text(tr("Save a location, selection or trail as you explore."))
             }
         } actions: {
-            if !query.search.isEmpty || query.kind != nil && query.section.kind == nil {
-                Button(tr("Clear filters")) { workspace.context.kind = nil; workspace.context.search = "" }
+            if !query.search.isEmpty || query.snapshot != nil || query.kind != nil && query.section.kind == nil {
+                Button(tr("Clear filters")) {
+                    workspace.context.kind = nil
+                    workspace.context.search = ""
+                    workspace.context.historicalCutoff = nil
+                    workspace.context.validOn = nil
+                }
             } else if let kind = query.section.kind, Kind.writable.contains(kind) {
                 Button(tr("Create…")) { workspace.prompt = Prompt(.edit(nil, kind)) }
             } else if query.section.kind == nil {
@@ -172,7 +217,10 @@ struct BrowserView: View {
         let scale = workspace.context.timeScale
         var result: [Bucket] = []
         var unknown: [BrowserRow] = []
-        for row in page.rows {
+        let ordered = query.occurred ? page.rows.sorted {
+            ($0.occurred ?? .distantPast) > ($1.occurred ?? .distantPast)
+        } : page.rows.sorted { $0.recorded > $1.recorded }
+        for row in ordered {
             let date = query.occurred ? row.occurred : row.recorded
             guard let date else { unknown.append(row); continue }
             let title = scale.bucket(date)
@@ -191,7 +239,7 @@ struct BrowserView: View {
         if offset > 0 && (loading || loadedQuery != requested) { return }
         loading = true
         issue = nil
-        if offset == 0 { page = BrowserPage() }
+        if offset == 0 { page = BrowserPage(); workspace.localOrder = [] }
         defer { if requested == query { loading = false } }
         do {
             if !requested.search.isEmpty && offset == 0 { try await Task.sleep(for: .milliseconds(165)) }
@@ -205,6 +253,8 @@ struct BrowserView: View {
                 page.rows += fetched.rows.filter { !existing.contains($0.id) }
                 page.next = fetched.next
             }
+            workspace.localOrder = requested.section == .timeline
+                ? buckets.flatMap { $0.rows.map(\.id) } : page.rows.map(\.id)
             loadedQuery = requested
         } catch is CancellationError { }
         catch { if requested == query { issue = userMessage(error) } }
@@ -213,6 +263,7 @@ struct BrowserView: View {
 
 private struct BrowserCell: View {
     let item: BrowserRow
+    let occurred: Bool
 
     var body: some View {
         HStack(alignment: .top, spacing: 9) {
@@ -239,7 +290,9 @@ private struct BrowserCell: View {
                         Text(Kind.name(item.kind))
                     }
                     Spacer(minLength: 2)
-                    Text(item.recorded.formatted(date: .abbreviated, time: .omitted))
+                    if let date = occurred ? item.occurred : item.recorded {
+                        Text(date.formatted(date: .abbreviated, time: .omitted))
+                    }
                 }
                 .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }

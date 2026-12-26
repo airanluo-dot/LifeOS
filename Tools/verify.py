@@ -102,9 +102,15 @@ def validate_anchor(fragment, content):
         raise Invalid("unknown-anchor")
 
 
+def keys(obj, allowed):
+    require(isinstance(obj, dict) and not set(obj).difference(allowed.split()), "unknown-core-field")
+
+
 def inspect(folder):
     m = parse(checked_file(folder, "manifest.json", 64*MIB))
     require(m["format"] == "org.lifeos.archive" and m["version"] == 1, "unsupported-version")
+    keys(m, "format version library partial versions records receipts originals")
+    require(type(m["partial"]) is bool, "invalid-partial-marker")
     library = identifier(m["library"])
     for key, count in m["originals"].items():
         require(SHA.fullmatch(key) and type(count) is int and 0 <= count <= 256*MIB, "invalid-original")
@@ -114,6 +120,7 @@ def inspect(folder):
     total_links = 0
 
     def check_ref(ref):
+        keys(ref, "library object revision fragment")
         require(ref["library"] == library, "library-mismatch")
         version = identifier(ref["revision"])
         require(version in records and records[version]["id"] == ref["object"], "wrong-target")
@@ -121,6 +128,8 @@ def inspect(folder):
             require(ref["fragment"] in fragments[version], "fragment-mismatch")
 
     for r in lines(folder, m["records"]):
+        keys(r, "library id kind space schema content revision previous author reason recordedMS")
+        require(type(r["recordedMS"]) is int and re.fullmatch(r"[a-zA-Z0-9_.-]{1,160}",r["kind"]),"recorded-time-or-kind")
         obj, rev = identifier(r["id"]), identifier(r["revision"])
         require(rev not in records and r["library"] == library, "duplicate-or-foreign-revision")
         require(r["author"] and r["reason"] and r["schema"] > 0 and
@@ -131,6 +140,11 @@ def inspect(folder):
             require(prior["space"] == r["space"] and prior["kind"] == r["kind"] and
                     prior["schema"] <= r["schema"] and prior["recordedMS"] <= r["recordedMS"], "history-invariant")
         c = r["content"]
+        keys(c, "title text fragments links edge fields payload original occurredMS timeZone validFromMS validUntilMS knownMS precision uncertaintyMS")
+        for field in ("occurredMS", "knownMS", "validFromMS", "validUntilMS", "uncertaintyMS"):
+            if field in c:
+                require(type(c[field]) is int and -(1<<63) <= c[field] < 1<<63, "invalid-time")
+        require(c.get("validFromMS", -(1<<63)) <= c.get("validUntilMS", (1<<63)-1) and c.get("uncertaintyMS", 0) >= 0, "invalid-interval")
         require(c["title"].strip() and isinstance(c["fields"], dict) and isinstance(c["text"], str), "content")
         if "payload" in c:
             base64.b64decode(c["payload"], validate=True)
@@ -141,6 +155,13 @@ def inspect(folder):
             validate_anchor(fragment, c)
             require(fragment["id"] not in ids, "duplicate-fragment")
             ids.add(fragment["id"])
+        if r["kind"] == "selection" and c["fields"].get("selection") == "1":
+            snapshot = parse(base64.b64decode(c["payload"], validate=True))
+            require(snapshot["items"] == c["links"], "selection-order")
+            for excluded in snapshot["excluded"]:
+                check_ref(excluded)
+            all_refs = snapshot["items"] + snapshot["excluded"]
+            require(len(set(json.dumps(v, sort_keys=True) for v in all_refs)) == len(all_refs), "selection-duplicate")
         for ref in c["links"]:
             check_ref(ref)
             total_links += 1
@@ -153,14 +174,18 @@ def inspect(folder):
         records[rev], heads[obj], fragments[rev] = r, rev, ids
     require(files == set(m["originals"]) and len(records) == m["versions"], "inventory")
     receipts = {}
+    receipted = set()
     for receipt in lines(folder, m["receipts"]):
+        keys(receipt, "id fingerprint versions")
         request = identifier(receipt["id"])
         require(request not in receipts and SHA.fullmatch(receipt["fingerprint"]) and receipt["versions"], "receipt")
         for ref in receipt["versions"]:
             check_ref(ref)
-            require("fragment" not in ref, "receipt-fragment")
+            require("fragment" not in ref and ref["revision"] not in receipted, "receipt-coverage")
+            receipted.add(ref["revision"])
         receipts[request] = receipt
 
+    require(m["partial"] or receipted == set(records), "receipt-incomplete")
     inventory = {"objects":len(heads), "versions":len(records), "receipts":len(receipts), "links":total_links,
                  "fragments":sum(map(len,fragments.values())), "originals":len(files),
                  "bytes":sum(m["originals"].values())}

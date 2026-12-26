@@ -125,7 +125,12 @@ struct ArchiveTests {
         defer { f.cleanup() }
         let sample = try await SampleLibrary.populate(f.db)
         let db = try Database(url: f.file)
-        try db.script("DROP INDEX bySourceID; DROP INDEX byTargetID; PRAGMA user_version=1;")
+        try db.script("DROP INDEX bySourceID; PRAGMA user_version=1;")
+        // The second CREATE INDEX collides, so even the first CREATE must roll back.
+        #expect(throws: StoreFailure.self) { try Library(at: f.file) }
+        #expect(try db.scalar("PRAGMA user_version")?.int == 1)
+        #expect(try db.scalar("SELECT 1 FROM sqlite_schema WHERE name='bySourceID'") == nil)
+        try db.script("DROP INDEX byTargetID")
         let upgraded = try Library(at: f.file)
         #expect(try db.scalar("PRAGMA user_version")?.int == 2)
         #expect(try await upgraded.read(sample[0].ref) == sample[0])

@@ -18,8 +18,9 @@ public struct AnchorMatch: Sendable, Equatable {
 }
 
 extension Library {
-    static let dependencyKinds: Set<String> = ["cites", "supports", "refutes", "dependsOn", "derivedFrom",
-                                               "uses", "evidence", "contradicts", "supersedes"]
+    static let dependencyKinds: Set<String> = derivations.union([
+        "cites", "supports", "refutes", "dependsOn", "evidence", "contradicts", "supersedes"
+    ])
     static let outputKinds: Set<String> = ["claim", "memory", "artifact", "review", "plan", "run", "summary",
                                           "decision", "task", "translation", "transcript", "ocr"]
 

@@ -1,5 +1,10 @@
 import Foundation
 
+public struct RelationProjection: Sendable, Equatable, Codable {
+    public let ref: Reference
+    public let edge: Edge
+}
+
 extension Library {
     static func normalized(_ text: String) -> String {
         text.precomposedStringWithCanonicalMapping.lowercased().replacingOccurrences(of: "\0", with: " ")
@@ -53,17 +58,40 @@ extension Library {
         }
     }
 
+    static let derivations: Set<String> = [
+        "derivedFrom", "uses", "summarizes", "transcribes", "translationOf", "excerptOf", "generatedFrom"
+    ]
+
+    /// Current provenance is directional. "cites" and "topic" alone do not imply a copy.
+    func derivationSources(of object: UUID, visit: (UUID, Reference) throws -> Void) throws {
+        let kinds = Self.derivations.sorted()
+        let slots = Array(repeating: "?", count: kinds.count).joined(separator: ",")
+        try db.each("""
+            SELECT r.snapshot,r.checksum FROM edges e
+            JOIN heads h ON e.object=h.object JOIN revisions r ON h.rev=r.rev
+            WHERE e.src=? AND e.kind IN (\(slots))
+            """, [.id(object)] + kinds.map(Value.text)) { row in
+            let record = try Self.decode(row)
+            guard let edge = record.content.edge, edge.from.object == object,
+                Self.derivations.contains(edge.kind) else { throw LibraryError.corrupt }
+            try visit(record.id, edge.to)
+        }
+    }
+
     /// Both historical restrictions and later exclusions apply. Derived content inherits source restrictions.
     private func eligible(_ record: Record) throws -> Bool {
-        var pending = [record], visited = Set<UUID>()
-        while let next = pending.popLast() {
-            guard visited.insert(next.revision).inserted else { continue }
+        var pending = [record.ref], scheduled: Set<UUID> = [record.revision]
+        func schedule(_ ref: Reference) throws {
+            guard let revision = ref.revision else { throw LibraryError.corrupt }
+            if scheduled.insert(revision).inserted { pending.append(ref) }
+        }
+        while let ref = pending.popLast() {
+            let next = ref == record.ref ? record : try fetch(ref)
             if next.space == .restricted || next.content.excluded { return false }
             let live = try fetch(next.ref.latest)
             if live.content.excluded || live.space == .restricted { return false }
-            for target in next.content.targets {
-                pending.append(try fetch(target))
-            }
+            for target in next.content.targets { try schedule(target) }
+            try derivationSources(of: next.id) { _, target in try schedule(target) }
         }
         return true
     }
@@ -163,25 +191,37 @@ extension Library {
         }
     }
 
-    public func neighbors(_ ref: Reference, as access: Access = .owner) throws -> [Record] {
+    public func neighbors(_ ref: Reference) throws -> [Record] {
+        try db.transaction {
+            _ = try project(ref, as: .owner)
+            return try adjacent(ref, as: .owner)
+        }
+    }
+
+    public func neighbors(_ ref: Reference, as access: Access) throws -> [RelationProjection] {
         try db.transaction {
             _ = try project(ref, as: access)
-            return try adjacent(ref, as: access)
+            return try adjacent(ref, as: access).map { record in
+                guard let edge = record.content.edge else { throw LibraryError.corrupt }
+                return RelationProjection(ref: record.ref, edge: edge)
+            }
         }
+    }
+
+    func authorizedRelation(_ link: Reference, grants: [Reference]) throws -> Record? {
+        try Task.checkCancellation()
+        guard link.fragment == nil, link.revision != nil, grants.contains(link),
+              let relation = try? fetch(link), let edge = relation.content.edge,
+              relation.content.targets.allSatisfy(grants.contains),
+              (try? eligible(relation)) == true, grants.contains(edge.from), grants.contains(edge.to)
+        else { return nil }
+        return relation
     }
 
     func adjacent(_ ref: Reference, as access: Access, exactVersion: Bool = true) throws -> [Record] {
         let candidates: [Record]
         if case .selection(let allowed) = access {
-            candidates = try allowed.compactMap { link -> Record? in
-                guard link.fragment == nil, let hit = try? project(link, as: access), hit.kind == "relation"
-                else { return nil }
-                let relation = try fetch(link)
-                guard let edge = relation.content.edge, relation.content.targets.allSatisfy(allowed.contains),
-                    (try? project(edge.from, as: access)) != nil,
-                    (try? project(edge.to, as: access)) != nil else { return nil }
-                return relation
-            }
+            candidates = try allowed.compactMap { try authorizedRelation($0, grants: allowed) }
         } else {
             candidates = try db.run("""
                 SELECT r.snapshot,r.checksum FROM edges e JOIN heads h ON e.object=h.object JOIN revisions r ON h.rev=r.rev

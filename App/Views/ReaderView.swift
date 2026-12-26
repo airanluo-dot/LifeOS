@@ -12,6 +12,10 @@ struct ReaderView: View {
     @State private var position = ScrollPosition(edge: .top)
     @State private var didRestorePosition = false
 
+    private var focusedFinding: Bool {
+        record.kind == "artifact" && reference.fragment != nil &&
+            (try? FindingIndex.sources(for: reference, in: record)) != nil
+    }
     private var historical: Bool { latest.map { $0.revision != record.revision } ?? false }
     private var editable: Bool {
         !historical && record.content.fields["locked"] != "true" && record.content.fields["module.id"] == nil
@@ -27,11 +31,15 @@ struct ReaderView: View {
                 if let anchor = record.fragment(reference) {
                     SelectedExcerpt(workspace: workspace, record: record, fragment: anchor)
                 }
-                mainContent
-                if !record.content.fragments.isEmpty && record.content.fields["module.id"] == nil {
+                if focusedFinding {
+                    FindingPanel(workspace: workspace, session: session, finding: reference)
+                } else {
+                    mainContent
+                }
+                if !focusedFinding && !record.content.fragments.isEmpty && record.content.fields["module.id"] == nil {
                     FragmentList(workspace: workspace, record: record, reference: reference)
                 }
-                if !record.content.links.isEmpty {
+                if !focusedFinding && !record.content.links.isEmpty {
                     ActionsAndSources(workspace: workspace, record: record)
                 }
                 if let edge = record.content.edge {
@@ -206,9 +214,14 @@ private struct FragmentList: View {
     let record: Record
     let reference: Reference
 
+    private var sectionTitle: String {
+        if record.kind == "artifact" { return tr("Open an individual finding") }
+        return ["audio", "video"].contains(record.kind) ? tr("Transcript") : tr("Excerpts")
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            Text(["audio", "video"].contains(record.kind) ? tr("Transcript") : tr("Excerpts")).font(.headline)
+            Text(sectionTitle).font(.headline)
             LazyVStack(alignment: .leading, spacing: 3) {
                 ForEach(record.content.fragments) { fragment in
                     let ref = record.ref(fragment.id)

@@ -221,12 +221,26 @@ struct InspectorView: View {
                 }
             }
         }
-        if !inspection.impacted.isEmpty {
+        if let impact = inspection.revisionImpact {
             Divider()
-            heading(tr("Potentially affected"))
-            Text(tr("These items depend on this source. A change requires review, not automatic correction."))
-                .font(.callout).foregroundStyle(.secondary)
-            links(inspection.impacted)
+            heading(tr("Affected by This Revision"))
+            if impact.dependents.isEmpty {
+                Text(tr("No dependent records need review for this change."))
+                    .font(.callout).foregroundStyle(.secondary)
+            } else {
+                Text(tr("These items depend on this source. A change requires review, not automatic correction."))
+                    .font(.callout).foregroundStyle(.secondary)
+                links(impact.dependents)
+            }
+            if !impact.findings.isEmpty {
+                heading(tr("Findings to Recheck"))
+                links(impact.findings)
+            }
+        }
+        if !inspection.impacted.isEmpty {
+            DisclosureGroup(tr("All potential dependencies")) {
+                links(inspection.impacted)
+            }
         }
     }
 

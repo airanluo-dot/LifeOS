@@ -7,7 +7,8 @@ public struct ReviewInput: Sendable, Codable, Equatable {
     public let kind: String
     public let text: String
 
-    var isSource: Bool { !["claim", "memory", "review", "artifact", "run"].contains(kind) }
+    var isClaim: Bool { ["claim", "memory", "artifact"].contains(kind) }
+    var isSource: Bool { !isClaim && !["review", "run"].contains(kind) }
 }
 
 public struct ModelFinding: Sendable, Codable, Equatable {
@@ -78,7 +79,7 @@ enum ReviewPrompt {
 
     static func validate(_ findings: [ModelFinding], inputs: [ReviewInput]) throws {
         let inputCount = inputs.count
-        let claims = inputs.filter { ["claim", "memory"].contains($0.kind) }
+        let claims = inputs.filter(\.isClaim)
         let evidence = Set(inputs.filter(\.isSource).map(\.index))
         guard !findings.isEmpty, findings.count <= 32 else { throw ReviewError.invalidResponse }
         for finding in findings {

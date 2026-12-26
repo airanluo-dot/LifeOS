@@ -19,6 +19,7 @@
 "Add at least one item first." = "请先添加至少一项资料。";
 "Add relation" = "添加关系";
 "Add to Selection" = "加入选择集";
+"Affected by This Revision" = "本次修订的影响";
 "Agent" = "智能体";
 "Agent Center" = "智能体中心";
 "Agent Run" = "智能体运行";
@@ -27,9 +28,11 @@
 "All" = "全部";
 "All Items" = "全部资料";
 "All Types" = "全部类型";
+"All potential dependencies" = "所有可能受影响的资料";
 "Allow Future Review Requests" = "允许今后请求复核";
 "Apple Foundation Models · On device" = "Apple 基础模型 · 本机运行";
 "Approve Once" = "批准本次运行";
+"As of a Date…" = "按日期回看…";
 "Audio" = "音频";
 "Awaiting approval" = "等待授权";
 "Awaiting confirmation" = "等待确认";
@@ -52,13 +55,18 @@
 "Cancelled" = "已取消";
 "Changed excerpt" = "已更改的片段";
 "Changing line order does not change playback times. Existing citations keep the previous version." = "更改段落顺序不影响播放时间。已有引用仍指向旧版本。";
+"Check Again" = "重新检查";
 "Check Backup" = "检查备份";
 "Check Extension Access…" = "检查扩展访问权限…";
+"Check Library…" = "检查资料库…";
 "Check Reference and File" = "检查引用与原件";
+"Check each changed location. Only this finding and its confirmed sources will enter a new approval request." = "请逐一核对变更的位置。新的授权请求只包含这条结论与确认后的依据。";
 "Checking access…" = "正在检查访问权限…";
 "Checking archive…" = "正在检查资料包…";
 "Checking files…" = "正在检查文件…";
+"Checking library…" = "正在检查资料库…";
 "Checking original…" = "正在检查原件…";
+"Checks records, links, originals and indexes. A check alone makes no changes." = "检查记录、链接、原件和索引。检查过程不会修改资料。";
 "Choose Folder…" = "选择文件夹…";
 "Choose a JSON document." = "请选择 JSON 文档。";
 "Choose a LifeOS encrypted backup." = "选择 LifeOS 加密备份。";
@@ -68,8 +76,10 @@
 "Choose a module manifest." = "请选择模块清单。";
 "Choose a new backup destination." = "请选择新的备份位置。";
 "Choose a new name. Existing data will be kept." = "请选择新名称。现有数据会保留。";
+"Choose a private folder for the recovery copy." = "请为恢复副本选择私密文件夹。";
 "Choose a regular file or a LifeOS library folder." = "请选择普通文件或 LifeOS 资料库文件夹。";
 "Choose the archive folder containing manifest.json." = "选择包含 manifest.json 的资料包文件夹。";
+"Choose when information was known and when it applied. Search uses the current library." = "选择信息的获知时间和有效时间。全局搜索使用资料库的当前版本。";
 "Choose where to create a new archive." = "选择创建资料包的位置。";
 "Choose where to save this file." = "选择文件的保存位置。";
 "Circular references" = "循环引用";
@@ -96,6 +106,7 @@
 "Confirm" = "确认";
 "Confirm password" = "确认密码";
 "Confirm the exact words in this region." = "请核对此区域内的原文。";
+"Confirm this location" = "确认此位置";
 "Connect Items…" = "连接项目…";
 "Connections" = "关系网络";
 "Continue Exploration" = "继续探索";
@@ -117,6 +128,7 @@
 "Decline" = "拒绝";
 "Depends on" = "依赖";
 "Depth %lld" = "深度 %lld";
+"Diagnostic details" = "诊断详情";
 "Difference" = "差集";
 "Direction" = "方向";
 "Disable" = "停用";
@@ -169,6 +181,7 @@
 "Filter by type" = "按类型筛选";
 "Find a path from the pinned item" = "从固定起点查找路径";
 "Find a target or excerpt" = "查找目标资料或片段";
+"Findings to Recheck" = "待复核的具体结论";
 "Fit to page" = "适合页面";
 "Following this relation in reverse." = "当前沿关系反向查看。";
 "Forward" = "前进";
@@ -178,6 +191,8 @@
 "Group" = "编组";
 "Height" = "高度";
 "Hide Inspector" = "隐藏检查器";
+"Historical Filter On" = "已启用历史筛选";
+"Historical filters" = "历史筛选";
 "I have kept a copy of the password." = "我已另行保存密码。";
 "I understand this includes complete item histories and original files." = "我已知晓其中包含资料的完整历史和原始文件。";
 "Image" = "图片";
@@ -203,14 +218,17 @@
 "Integrity" = "完整性";
 "Integrity checked. This does not verify a claim." = "完整性检查通过，尚未判定主张是否成立。";
 "Intersection" = "交集";
+"Issues" = "发现的问题";
 "Item Actions" = "资料操作";
 "Item unavailable" = "资料不可用";
 "Keep your sources together. Follow a thought back to its origin." = "把资料放在一起，随时沿着思路回到原处。";
+"Known by" = "截至此时已知";
 "Latest location" = "最新位置";
 "Latest version" = "最新版本";
 "Left" = "左边距";
 "Let the extension read this excerpt once?" = "允许扩展读取此片段一次？";
 "Library" = "资料库";
+"Library Check" = "资料库检查";
 "Library actions" = "资料库操作";
 "LifeOS reads declarative manifests. Extensions cannot run scripts or open the library directly." = "LifeOS 读取声明式清单。扩展无法运行脚本或直接打开资料库。";
 "Link from Pinned Item…" = "从固定项建立关系…";
@@ -245,7 +263,9 @@
 "New Review with These Inputs…" = "用这些输入重新复核…";
 "New window" = "新窗口";
 "Next page" = "下一页";
+"No dependent records need review for this change." = "本次更改没有发现需要复核的依赖记录。";
 "No installed extensions" = "尚未安装扩展";
+"No issues found." = "未发现问题。";
 "No items" = "暂无资料";
 "No match. The saved citation still points to the earlier version." = "未找到匹配内容。已保存的引用仍指向旧版本。";
 "No matching relations." = "暂无匹配的关系。";
@@ -266,6 +286,7 @@
 "Open LifeOS Link" = "打开 LifeOS 链接";
 "Open LifeOS Link…" = "打开 LifeOS 链接…";
 "Open Whole Item" = "打开整件资料";
+"Open an individual finding" = "打开单条结论";
 "Open in New Window" = "在新窗口中打开";
 "Open link" = "打开链接";
 "Open the record or export its original instead." = "请打开记录或导出原件。";
@@ -277,6 +298,7 @@
 "Original file" = "原始文件";
 "Original files" = "原始文件";
 "Original preserved. No text was extracted." = "已保留原件，未提取文字。";
+"Original records need attention. Automatic index repair is unavailable." = "原始记录需要人工检查，无法自动修复索引。";
 "Original sources" = "原始来源";
 "Original time zone · %@" = "原时区 · %@";
 "Outgoing" = "正向";
@@ -323,6 +345,7 @@
 "Recently changed" = "最近更改";
 "Record text" = "记录正文";
 "Recorded time" = "记录时间";
+"Recovery copy · %@" = "恢复副本 · %@";
 "Redo Layout" = "重做布局修改";
 "Redo Selection Change" = "重做选择集修改";
 "Referenced by" = "引用此处的资料";
@@ -351,8 +374,10 @@
 "Restoring location…" = "正在恢复位置…";
 "Return to Bookmark" = "回到书签";
 "Review" = "复核";
+"Review Confirmed Evidence…" = "按已确认的依据复核…";
 "Review Evidence" = "复核依据";
 "Review Evidence…" = "复核依据…";
+"Review Historical Evidence…" = "按历史依据复核…";
 "Review Saved Inputs…" = "复核已保存的输入…";
 "Review This Evidence…" = "复核这些依据…";
 "Review the requested capabilities. Reading selected content still requires separate approval." = "请核对申请的能力。读取所选内容仍需单独批准。";
@@ -369,6 +394,7 @@
 "Save Trail" = "保存路径";
 "Save Trail…" = "保存路径…";
 "Save a location, selection or trail as you explore." = "探索时可随时保存位置、选择集或路径。";
+"Save an unencrypted recovery copy of the full library before rebuilding indexes." = "在重建索引前保存未经加密的完整资料库恢复副本。";
 "Save one local review and its cited draft" = "在本地保存一份复核记录和对应的引用草稿";
 "Saved" = "已保存";
 "Saved Selections" = "已存选择集";
@@ -395,9 +421,11 @@
 "Shared sources" = "共同来源";
 "Show All Connections" = "查看全部关联";
 "Show Inspector" = "显示检查器";
+"Showing the first %lld issues." = "显示前 %lld 个问题。";
 "Source" = "原始资料";
 "Source review" = "来源核对";
 "Sources" = "来源";
+"Sources for This Finding" = "这条结论的依据";
 "Sources with newer versions" = "有新版本的来源";
 "Space" = "空间";
 "Start" = "开始";
@@ -478,6 +506,7 @@
 "Updating request…" = "正在更新请求…";
 "Use a password of 12 to 4096 UTF-8 bytes." = "密码长度须为 12 至 4096 个 UTF-8 字节。";
 "Use and editing" = "使用与编辑";
+"Valid on" = "在此时有效";
 "Verification" = "核验";
 "Version History" = "版本历史";
 "Versions" = "版本";

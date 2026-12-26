@@ -78,12 +78,13 @@ extension Library {
             }
             var results: [Excerpt] = []
             var skipped = 0, last = Int64.max
+            var seen = Set<UUID>()
             while results.count < limit {
                 var sql = "SELECT r.snapshot,r.checksum,r.seq FROM revisions r WHERE r.seq<?"
                 var args: [Value] = [.int(last)]
                 if let time = query.recordedThroughMS {
-                    sql += " AND r.at<=? AND r.seq=(SELECT max(seq) FROM revisions p WHERE p.object=r.object AND p.at<=?)"
-                    args += [.int(time), .int(time)]
+                    sql += " AND r.at<=?"
+                    args.append(.int(time))
                 } else {
                     sql += " AND r.rev=(SELECT rev FROM heads h WHERE h.object=r.object)"
                 }
@@ -92,6 +93,10 @@ extension Library {
                     guard let sequence = row[2].int else { throw LibraryError.corrupt }
                     last = sequence
                     let item = try Self.decode(row)
+                    if let cutoff = query.recordedThroughMS {
+                        if (item.content.knownMS ?? item.recordedMS) > cutoff { continue }
+                        guard seen.insert(item.id).inserted else { continue }
+                    }
                     if !query.matches(item) { continue }
                     if skipped < offset { skipped += 1; continue }
                     results.append(Excerpt(ref: item.ref, text: item.content.text, kind: item.kind))
@@ -133,6 +138,10 @@ extension Library {
     /// Whole-object dependencies and direct links to modified or removed fragments need review.
     /// A mere change in display order does not invalidate an unchanged fragment.
     public func affectedByRevision(_ new: Reference) throws -> [Reference] {
+        try db.transaction { try affectedInSnapshot(new) }
+    }
+
+    private func affectedInSnapshot(_ new: Reference) throws -> [Reference] {
         let record = try fetch(new)
         guard let previous = record.previous else { return [] }
         let old = Reference(library: id, object: record.id, revision: previous)

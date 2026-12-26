@@ -184,6 +184,9 @@ final class LibraryShelf {
                 password: String? = nil) async throws -> OpenLibrary {
         let token = UUID()
         let url = folder(for: token)
+        let manager = FileManager.default
+        try manager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try manager.createDirectory(at: url, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         var registered = false
         defer {
             if !registered { try? FileManager.default.removeItem(at: url) }
@@ -193,7 +196,6 @@ final class LibraryShelf {
         let source = archive.map(FolderAccess.init)
         let library = try await Task.detached(priority: .userInitiated) {
             try Task.checkCancellation()
-            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
             if let source {
                 defer { withExtendedLifetime(source) {} }
                 if let password {

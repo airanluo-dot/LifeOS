@@ -24,7 +24,10 @@ final class Database {
         guard url.isFileURL, !url.path.contains("\0") else { throw LibraryError.malformed }
         var db: OpaquePointer?
         let flags = (readOnly ? SQLITE_OPEN_READONLY : (SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)) | SQLITE_OPEN_FULLMUTEX | SQLITE_OPEN_NOFOLLOW
-        let result = sqlite3_open_v2(url.path, &db, flags, nil)
+        // macOS exposes temporary and container parents through /var and /tmp aliases.
+        // Resolve only the directory selected by the trusted host, never the database file itself.
+        let parent = url.deletingLastPathComponent().resolvingSymlinksInPath()
+        let result = sqlite3_open_v2(parent.appendingPathComponent(url.lastPathComponent).path, &db, flags, nil)
         guard result == SQLITE_OK, let db else {
             sqlite3_close_v2(db)
             throw StoreFailure(code: result)
@@ -118,6 +121,8 @@ final class Database {
     }
 
     func transaction<T>(write: Bool = false, _ body: () throws -> T) throws -> T {
+        // Library actor isolation prevents interleaving. Nested synchronous readers share the outer snapshot.
+        if !write, sqlite3_get_autocommit(handle) == 0 { return try body() }
         try script(write ? "BEGIN IMMEDIATE" : "BEGIN")
         do {
             let value = try body()

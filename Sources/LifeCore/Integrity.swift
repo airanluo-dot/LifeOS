@@ -10,9 +10,11 @@ public struct LibraryCheck: Sendable, Codable {
     public fileprivate(set) var originals = 0
     public fileprivate(set) var issues: [Issue] = []
     public fileprivate(set) var issueCount = 0
+    public fileprivate(set) var nonIndexIssues = 0
 
     fileprivate mutating func flag(_ code: String, _ id: UUID? = nil) {
         issueCount += 1
+        if !code.hasPrefix("index.") { nonIndexIssues += 1 }
         if issues.count < 1000 { issues.append(Issue(code: code, revision: id)) }
     }
 }
@@ -59,7 +61,9 @@ extension Library {
                     do { try fragment.validate(in: r.content) }
                     catch { report.flag("fragment.anchor", r.revision) }
                 }
-                for ref in r.content.targets {
+                let targets = try? r.archiveTargets()
+                if targets == nil { report.flag("selection.payload", r.revision) }
+                for ref in targets ?? r.content.targets {
                     if ref.revision == nil || (try? fetch(ref)) == nil { report.flag("reference.target", r.revision) }
                 }
                 if row[7] == row[9] {
@@ -93,12 +97,30 @@ extension Library {
                     if docs != expectedDocs { report.flag("index.search", r.revision) }
                 }
             }
+            for (name, statement) in [
+                ("heads", "SELECT 1 FROM heads h WHERE NOT EXISTS (SELECT 1 FROM revisions r WHERE r.object=h.object)"),
+                ("docs", "SELECT 1 FROM docs d LEFT JOIN heads h ON h.object=d.object WHERE h.object IS NULL"),
+                ("terms", "SELECT 1 FROM terms t LEFT JOIN docs d ON d.id=t.rowid WHERE d.id IS NULL"),
+                ("edges", "SELECT 1 FROM edges e LEFT JOIN heads h ON h.object=e.object WHERE h.object IS NULL"),
+                ("dependencies", "SELECT 1 FROM dependencies d LEFT JOIN heads h ON h.object=d.source WHERE h.object IS NULL")
+            ] {
+                try db.each(statement) { _ in report.flag("index.orphan." + name) }
+            }
+            var receipted = Set<UUID>()
             try db.each("SELECT fingerprint,versions FROM receipts") { row in
                 guard let hash = row[0].text, Self.validHash(hash), let data = row[1].data,
                       let refs = try? JSONDecoder().decode([Reference].self, from: data), !refs.isEmpty,
                       refs.allSatisfy({ $0.revision != nil && $0.fragment == nil && (try? fetch($0)) != nil })
                 else { report.flag("receipt.target"); return }
+                for ref in refs {
+                    guard let revision = ref.revision, receipted.insert(revision).inserted else {
+                        report.flag("receipt.duplicate", ref.revision)
+                        continue
+                    }
+                }
             }
+            if try db.scalar("SELECT value FROM metadata WHERE key='partial'") == nil,
+                receipted.count != report.revisions { report.flag("receipt.missing") }
             try Task.checkCancellation()
             return report
         }
@@ -107,7 +129,7 @@ extension Library {
     /// Repair only derived tables. A malformed source must first be reconciled by its owner.
     public func repairIndexes(recoveryPoint: URL) throws -> LibraryCheck {
         let initial = try check()
-        guard initial.issueCount == initial.issues.count, initial.issues.allSatisfy({ $0.code.hasPrefix("index.") })
+        guard initial.nonIndexIssues == 0
         else { throw LibraryError.corrupt }
         try export(to: recoveryPoint)
         try rebuild()

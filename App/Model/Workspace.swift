@@ -15,6 +15,7 @@ struct Prompt: Identifiable {
         case pasteLink
         case chooseCopy(Reference, [UUID])
         case extensions
+        case libraryCheck
         case exportLibrary
         case restoreLibrary(URL)
         case backup
@@ -39,6 +40,7 @@ final class Workspace {
     private(set) var started = false
     var pinnedSource: Reference?
     var playOnOpen: Reference?
+    var localOrder: [Reference] = []
     var findRequest = UUID()
     var previewRequest = UUID()
     let review = ReviewSession()
@@ -57,6 +59,12 @@ final class Workspace {
     var query: BrowserQuery { BrowserQuery(context, generation: session?.generation ?? 0) }
     var selection: [Reference] { context.basket.items }
     var focus: Reference? { context.focus }
+    var activeSelection: [Reference] {
+        if context.listSelection.count > 1 {
+            return localOrder.filter(context.listSelection.contains)
+        }
+        return focus.map { [$0] } ?? []
+    }
 
     func start(seed: WindowSeed? = nil, restoredWindow: UUID? = nil) async {
         guard !started, !busy else { return }
@@ -89,6 +97,8 @@ final class Workspace {
         guard !review.isActive else { notice = Notice(WorkspaceError.stale); return }
         openRequest = UUID()
         pinnedSource = nil
+        playOnOpen = nil
+        localOrder = []
         session = library
         var state = saved ?? WindowContext()
         state.copy = library.location.id
@@ -120,6 +130,10 @@ final class Workspace {
     }
 
     func reopen(_ token: UUID, following ref: Reference? = nil) {
+        if let ref, token == session?.location.id {
+            open(ref, reason: tr("Open link"))
+            return
+        }
         run(tr("Opening library…")) { workspace in
             let library = try await workspace.shelf.reopen(token)
             workspace.activate(library)
@@ -165,7 +179,9 @@ final class Workspace {
     }
 
     func changeDestination(_ destination: Destination) {
-        guard context.destination != destination || !context.search.isEmpty else { return }
+        guard destination == .overview || context.destination != destination || !context.search.isEmpty else { return }
+        openRequest = UUID()
+        playOnOpen = nil
         context.destination = destination
         context.search = ""
         context.kind = nil
@@ -176,6 +192,7 @@ final class Workspace {
     func visit(_ ref: Reference, reason: String, as destination: Destination? = nil) async throws {
         guard let session else { throw WorkspaceError.missingLibrary }
         let request = UUID()
+        if playOnOpen != ref { playOnOpen = nil }
         openRequest = request
         let resolved = await session.store.resolve(ref)
         guard self.session === session, openRequest == request else { return }
@@ -215,11 +232,17 @@ final class Workspace {
 
     func back() {
         openRequest = UUID()
+        playOnOpen = nil
+        if context.showsOverview, let current = context.navigation.current {
+            context.restore(current)
+            return
+        }
         if let visit = context.navigation.back() { context.restore(visit) }
     }
 
     func forward(branch: Int? = nil) {
         openRequest = UUID()
+        playOnOpen = nil
         if let visit = context.navigation.forward(branch: branch) { context.restore(visit) }
     }
 

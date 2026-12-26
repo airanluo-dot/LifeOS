@@ -57,7 +57,7 @@ struct LibraryCommands: Commands {
         CommandMenu(tr("Navigate")) {
             Button(tr("Back")) { workspace?.back() }
                 .keyboardShortcut("[")
-                .disabled(!opened || workspace?.context.navigation.canBack != true)
+                .disabled(!opened || workspace?.context.canNavigateBack != true)
             Button(tr("Forward")) { workspace?.forward() }
                 .keyboardShortcut("]")
                 .disabled(!opened || workspace?.context.navigation.branches.isEmpty != false)
@@ -81,10 +81,10 @@ struct LibraryCommands: Commands {
         }
         CommandMenu(tr("Selection")) {
             Button(tr("Add to Selection")) {
-                if let ref = workspace?.focus { workspace?.collect([ref]) }
+                if let workspace { workspace.collect(workspace.activeSelection) }
             }
             .keyboardShortcut("k", modifiers: [.command, .shift])
-            .disabled(!focused)
+            .disabled(!opened || workspace?.activeSelection.isEmpty != false)
             Button(tr("Undo Selection Change")) { workspace?.context.basket.undo() }
                 .keyboardShortcut("z", modifiers: [.command, .option])
                 .disabled(!opened || workspace?.context.basket.canUndo != true)

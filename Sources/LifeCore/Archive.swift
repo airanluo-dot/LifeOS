@@ -64,9 +64,22 @@ private struct ArchiveReader {
         return data
     }
 
+    /// Unknown domain fields must live in the fields map or opaque payload. Fail before a future
+    /// core shape can be silently discarded by Swift's otherwise permissive Codable decoder.
+    func strictDecode<T: Codable>(_ type: T.Type, from data: Data) throws -> T {
+        let value = try JSONDecoder().decode(type, from: data)
+        let canonical = try encode(value)
+        if canonical != data {
+            guard let original = try JSONSerialization.jsonObject(with: data) as? NSDictionary,
+                  let roundTrip = try JSONSerialization.jsonObject(with: canonical) as? NSDictionary,
+                  original == roundTrip else { throw LibraryError.unsupportedVersion }
+        }
+        return value
+    }
+
     func manifest() throws -> Archive {
         let data = try load("manifest.json", limit: 64 * 1024 * 1024)
-        let m = try JSONDecoder().decode(Archive.self, from: data)
+        let m = try strictDecode(Archive.self, from: data)
         guard m.format == "org.lifeos.archive", m.version == 1 else { throw LibraryError.unsupportedVersion }
         guard m.versions >= 0, m.originals.values.allSatisfy({ (0...268_435_456).contains($0) }),
             m.originals.keys.allSatisfy(Library.validHash), m.records.allSatisfy(Library.validHash),
@@ -74,13 +87,14 @@ private struct ArchiveReader {
         return m
     }
 
-    func lines<T: Decodable>(_ type: T.Type, chunks: [String], _ action: (T) throws -> Void) throws {
+    func lines<T: Codable>(_ type: T.Type, chunks: [String], _ action: (T) throws -> Void) throws {
         for hash in chunks {
             let data = try load(hash + ".jsonl", limit: 32 * 1024 * 1024 + 1, hash: hash)
             guard data.last == 10 else { throw LibraryError.corrupt }
-            for line in data.split(separator: 10) {
+            for line in data.dropLast().split(separator: 10, omittingEmptySubsequences: false) {
                 try Task.checkCancellation()
-                try action(JSONDecoder().decode(type, from: line))
+                guard !line.isEmpty else { throw LibraryError.corrupt }
+                try action(strictDecode(type, from: Data(line)))
             }
         }
     }
@@ -120,9 +134,13 @@ extension Library {
         var missing = Set<UUID>(), originals = Set<String>(), count = 0
         for object in objects {
             let before = count
+            try derivationSources(of: object) { relation, source in
+                if !objects.contains(relation) { missing.insert(relation) }
+                if !objects.contains(source.object) { missing.insert(source.object) }
+            }
             try db.each("SELECT snapshot,checksum FROM revisions WHERE object=?", [.id(object)]) { row in
                 let record = try Self.decode(row)
-                for link in record.content.targets where !objects.contains(link.object) { missing.insert(link.object) }
+                for link in try record.archiveTargets() where !objects.contains(link.object) { missing.insert(link.object) }
                 if let hash = record.content.original { originals.insert(hash) }
                 count += 1
             }
@@ -170,7 +188,8 @@ extension Library {
             }
             try records.flush()
             try receipts.flush()
-            let manifest = Archive(format: "org.lifeos.archive", version: 1, library: id, partial: objects != nil,
+            let inheritedPartial = try db.scalar("SELECT value FROM metadata WHERE key='partial'") != nil
+            let manifest = Archive(format: "org.lifeos.archive", version: 1, library: id, partial: objects != nil || inheritedPartial,
                                    versions: versions, records: records.hashes, receipts: receipts.hashes, originals: originals)
             let data = try encode(manifest)
             guard data.count <= 64 * 1024 * 1024 else { throw LibraryError.tooLarge }
@@ -214,15 +233,18 @@ extension Library {
                 versions += 1
             }
             guard versions == m.versions, originals == Set(m.originals.keys) else { throw LibraryError.corrupt }
+            if m.partial { try db.run("INSERT INTO metadata(key,value) VALUES('partial','true')") }
+            var receipted = Set<UUID>()
             try reader.lines(Receipt.self, chunks: m.receipts) { receipt in
                 guard Self.validHash(receipt.fingerprint), !receipt.versions.isEmpty else { throw LibraryError.corrupt }
                 for ref in receipt.versions {
-                    guard ref.revision != nil, ref.fragment == nil else { throw LibraryError.corrupt }
+                    guard let rev = ref.revision, ref.fragment == nil, receipted.insert(rev).inserted else { throw LibraryError.corrupt }
                     _ = try fetch(ref)
                 }
                 try db.run("INSERT INTO receipts VALUES(?,?,?)",
                            [.id(receipt.id), .text(receipt.fingerprint), .data(try encode(receipt.versions))])
             }
+            guard m.partial || receipted.count == versions else { throw LibraryError.corrupt }
             guard try db.scalar("PRAGMA quick_check")?.text == "ok", try db.run("PRAGMA foreign_key_check").isEmpty
             else { throw LibraryError.corrupt }
         }

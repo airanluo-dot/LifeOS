@@ -21,6 +21,7 @@ struct WorkspaceSheet: View {
         case .pasteLink: PasteLinkSheet(workspace: workspace)
         case let .chooseCopy(ref, copies): CopyPicker(workspace: workspace, ref: ref, copies: copies)
         case .extensions: ExtensionsSheet(workspace: workspace)
+        case .libraryCheck: LibraryCheckSheet(workspace: workspace)
         case .exportLibrary: ExportSheet(workspace: workspace, encrypted: false)
         case .backup: ExportSheet(workspace: workspace, encrypted: true)
         case let .restoreLibrary(url): RestoreSheet(workspace: workspace, source: url, encrypted: false)

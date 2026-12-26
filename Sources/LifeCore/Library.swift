@@ -116,11 +116,11 @@ public actor Library {
             let prior = try fetch(record.ref.latest)
             guard prior.revision == previous, prior.space == record.space, prior.kind == record.kind,
                 prior.schema <= record.schema, prior.recordedMS <= record.recordedMS else { throw LibraryError.conflict }
-        } else if try db.scalar("SELECT rev FROM heads WHERE object=?", [.id(record.id)]) != nil {
+        } else if try db.scalar("SELECT rev FROM revisions WHERE object=? ORDER BY seq DESC LIMIT 1", [.id(record.id)]) != nil {
             throw LibraryError.conflict
         }
         for fragment in c.fragments { try fragment.validate(in: c) }
-        for link in Set(c.targets) {
+        for link in Set(try record.archiveTargets()) {
             guard link.revision != nil, link.library == id else { throw LibraryError.invalidLink }
             _ = try fetch(link)
         }
@@ -157,7 +157,7 @@ public actor Library {
                              [.id(revision), .id(ref.object)]).first
         } else {
             row = try db.run("""
-                SELECT snapshot,checksum FROM revisions r JOIN heads h ON r.rev=h.rev WHERE h.object=?
+                SELECT snapshot,checksum FROM revisions WHERE object=? ORDER BY seq DESC LIMIT 1
                 """, [.id(ref.object)]).first
         }
         guard let row else { throw LibraryError.unavailable }
@@ -209,7 +209,9 @@ public actor Library {
     @discardableResult
     public func restoreRevision(_ historical: Reference, replacing current: Reference) throws -> Record {
         guard historical.object == current.object, historical.revision != nil else { throw LibraryError.invalidReference }
-        let content = try fetch(historical).content
+        var content = try fetch(historical).content
+        let policy = try fetch(current).content.fields
+        for key in ["memory", "deleted", "locked"] { content.fields[key] = policy[key] }
         return try commit([.revise(base: current, content: content)], reason: "Restore revision \(historical.url)")[0]
     }
 }

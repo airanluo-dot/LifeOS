@@ -55,6 +55,7 @@ struct Exploration: Sendable {
     var position = 0
     var side = 0
     var after = ""
+    var scopeOffset = 0
     var inspected = 0
     var depthBoundary = 0
     var previous: [Reference: (Reference, GraphHop)] = [:]
@@ -75,6 +76,7 @@ extension Library {
     public func explore(_ query: GraphQuery, as access: Access = .owner, cursor: UUID? = nil,
                         limit: Int = 50, milliseconds: Int = 200) throws -> GraphPage {
         try bounds(limit, 0)
+        if case .selection = access, query.validAtMS != nil { throw LibraryError.unavailable }
         guard (1...60_000).contains(milliseconds), query.maxDepth > 0,
               (1...100_000).contains(query.maxNodes), query.edgeBudget > 0 else { throw LibraryError.invalidRange }
         let now = ContinuousClock.now, until = now.advanced(by: .milliseconds(milliseconds))
@@ -98,25 +100,43 @@ extension Library {
                 status = .found
                 path = []
             }
+            var progressed = false
             while status == .exhausted, state.position < state.queue.count {
                 try Task.checkCancellation()
                 if hops.count >= limit { status = .page; break }
                 if state.inspected >= query.edgeBudget { status = .edgeLimit; break }
                 if state.visited.count >= query.maxNodes { status = .nodeLimit; break }
-                if ContinuousClock.now >= until { status = .deadline; break }
+                if progressed && ContinuousClock.now >= until { status = .deadline; break }
 
                 let (node, depth) = state.queue[state.position]
                 let reverse = query.direction == .incoming || state.side == 1
-                let batch = try batchEdges(node, reverse: reverse, after: state.after, access: access)
+                let batch: [Record]
+                if case .selection(let grants) = access {
+                    // Advance by grant, even when filtering nonedges. No global relation count or prefetch.
+                    if state.scopeOffset < grants.count {
+                        let ref = grants[state.scopeOffset]
+                        state.scopeOffset += 1
+                        progressed = true
+                        guard let candidate = try authorizedRelation(ref, grants: grants),
+                              let edge = candidate.content.edge,
+                              (reverse ? edge.to : edge.from).object == node.object else { continue }
+                        batch = [candidate]
+                    } else { batch = [] }
+                } else {
+                    batch = try batchEdges(node, reverse: reverse, after: state.after)
+                }
                 if batch.isEmpty {
                     if state.side == 0 && query.direction == .either { state.side = 1 }
                     else { state.position += 1; state.side = 0 }
                     state.after = ""
+                    state.scopeOffset = 0
+                    progressed = true
                     continue
                 }
-                for record in batch {
+                for (position, record) in batch.enumerated() {
                     if hops.count >= limit || state.visited.count >= query.maxNodes ||
-                        state.inspected >= query.edgeBudget || ContinuousClock.now >= until { break }
+                        state.inspected >= query.edgeBudget || (position > 0 && ContinuousClock.now >= until) { break }
+                    progressed = true
                     state.after = record.id.uuidString
                     state.inspected += 1
                     guard let edge = record.content.edge,
@@ -161,14 +181,7 @@ extension Library {
 
     public func cancelExploration(_ cursor: UUID) { explorations[cursor] = nil }
 
-    private func batchEdges(_ node: Reference, reverse: Bool, after: String, access: Access) throws -> [Record] {
-        if case .selection = access {
-            let visible = try adjacent(node, as: access).filter { record in
-                guard record.id.uuidString > after, let edge = record.content.edge else { return false }
-                return (reverse ? edge.to : edge.from).object == node.object
-            }
-            return Array(visible.sorted { $0.id.uuidString < $1.id.uuidString }.prefix(32))
-        }
+    private func batchEdges(_ node: Reference, reverse: Bool, after: String) throws -> [Record] {
         let column = reverse ? "dst" : "src"
         return try db.run("""
             SELECT r.snapshot,r.checksum FROM edges e JOIN heads h ON h.object=e.object JOIN revisions r ON r.rev=h.rev

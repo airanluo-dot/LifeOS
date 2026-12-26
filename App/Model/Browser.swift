@@ -44,12 +44,16 @@ struct WindowContext: Codable, Sendable {
     var pane = InspectorPane.source
     var recordedTime = false
     var timeScale = TimeScale.month
+    var historicalCutoff: Date?
+    var validOn: Date?
     var navigation = NavigationTrail()
     var basket = CollectionState()
     var listSelection = Set<Reference>()
     var boardDrafts: [Reference: BoardLayout] = [:]
 
-    var focus: Reference? { navigation.current?.ref }
+    var showsOverview: Bool { browsing == .overview && listSelection.isEmpty }
+    var canNavigateBack: Bool { navigation.canBack || showsOverview && navigation.current != nil }
+    var focus: Reference? { showsOverview ? nil : navigation.current?.ref }
     var browsing: Destination { search.isEmpty ? destination : .library }
 
     mutating func navigate(to ref: Reference, reason: String, as newDestination: Destination? = nil) {
@@ -91,6 +95,7 @@ struct BrowserQuery: Equatable, Sendable {
     let search: String
     let kind: String?
     let occurred: Bool
+    let snapshot: TimeQuery?
 
     init(_ context: WindowContext, generation: Int) {
         copy = context.copy
@@ -99,16 +104,28 @@ struct BrowserQuery: Equatable, Sendable {
         search = context.search
         kind = section.kind ?? context.kind
         occurred = section == .timeline && !context.recordedTime
+        if section == .timeline && (context.historicalCutoff != nil || context.validOn != nil) {
+            snapshot = TimeQuery(
+                recordedThroughMS: context.historicalCutoff.map { Int64(($0.timeIntervalSince1970 * 1_000).rounded()) },
+                validAtMS: context.validOn.map { Int64(($0.timeIntervalSince1970 * 1_000).rounded()) },
+                kind: kind
+            )
+        } else { snapshot = nil }
     }
 
     func page(from store: Library, offset: Int = 0, limit: Int = 50) async throws -> BrowserPage {
         try Task.checkCancellation()
         let rows: [BrowserRow]
-        if search.isEmpty {
+        if search.isEmpty && snapshot == nil {
             let records = try await store.list(kind: kind, timeline: occurred, limit: limit + 1, offset: offset)
             rows = records.map { BrowserRow($0) }
         } else {
-            let hits = try await store.search(search, as: .owner, kind: kind, limit: limit + 1, offset: offset)
+            let hits: [Excerpt]
+            if let snapshot {
+                hits = try await store.timeSlice(snapshot, limit: limit + 1, offset: offset)
+            } else {
+                hits = try await store.search(search, as: .owner, kind: kind, limit: limit + 1, offset: offset)
+            }
             var projected: [BrowserRow] = []
             var previous: Record?
             for hit in hits {

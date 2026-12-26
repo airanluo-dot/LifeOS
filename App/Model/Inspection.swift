@@ -30,6 +30,8 @@ struct InspectionRequest: Equatable, Sendable {
                 if latest.revision != item.revision { result.changed.append(item) }
             }
             result.impacted = try await store.impacted(by: ref)
+            let record = try await store.read(ref)
+            result.revisionImpact = try await RevisionImpact.load(for: record, in: store)
         }
         return result
     }
@@ -49,6 +51,7 @@ struct Inspection: Sendable {
     var evidence: EvidenceReport?
     var changed: [Reference] = []
     var impacted: [Reference] = []
+    var revisionImpact: RevisionImpact?
 }
 
 enum MemoryAction: String, Identifiable {

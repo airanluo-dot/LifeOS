@@ -23,7 +23,7 @@ public struct CollectionState: Codable, Equatable, Sendable {
     }
 
     public mutating func add(_ ref: Reference) {
-        guard ref.revision != nil, !items.contains(ref), items.first.map({ $0.library == ref.library }) ?? true
+        guard ref.revision != nil, !items.contains(ref), (items.first ?? excluded.first).map({ $0.library == ref.library }) ?? true
         else { return }
         change(Snapshot(items: items + [ref], excluded: excluded.filter { $0 != ref }))
     }
@@ -184,5 +184,17 @@ public struct NavigationTrail: Codable, Equatable, Sendable {
                 else { throw LibraryError.malformed }
             }
         }
+    }
+}
+
+extension Record {
+    /// Exclusions travel with a selection for recovery, never as an Agent input or an inferred dependency.
+    func archiveTargets() throws -> [Reference] {
+        var result = content.targets
+        if kind == "selection", content.fields["selection"] == "1" {
+            guard content.payload != nil else { throw LibraryError.malformed }
+            result += try CollectionState(restoring: content).excluded
+        }
+        return result
     }
 }

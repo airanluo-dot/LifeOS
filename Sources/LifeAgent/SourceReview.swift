@@ -17,17 +17,42 @@ public struct FindingIndex: Codable, Sendable, Equatable {
     /// Resolve a finding inside an already authorized artifact. Following each resulting
     /// reference still requires a new access check; the returned URLs carry no authority.
     public static func sources(for ref: Reference, in artifact: Record) throws -> [Reference] {
-        guard artifact.kind == "artifact", let id = ref.fragment, artifact.ref(id) == ref,
-              artifact.content.fragments.contains(where: { $0.id == id }),
-              let data = artifact.content.payload else { throw ReviewError.invalidScope }
+        guard let id = ref.fragment, artifact.ref(id) == ref,
+              let item = try validated(artifact).entries.first(where: { $0.fragment == id }) else {
+            throw ReviewError.invalidScope
+        }
+        return item.citations.map { artifact.content.links[$0 - 1] }
+    }
+
+    /// Narrow a direct source change to only those findings whose pinned citations depend on it.
+    /// No automatic factual verdict. Pure reordering cannot invalidate a fragment.
+    public static func affected(in artifact: Record, by diff: RevisionDifference) throws -> [Reference] {
+        let index = try validated(artifact)
+        let changed = Set(diff.changed + diff.removed)
+        let all = diff.originalChanged || !Set(diff.fieldsChanged).isDisjoint(with: ["deleted", "memory"])
+        return index.entries.compactMap { entry in
+            let affected = entry.citations.contains { number in
+                let source = artifact.content.links[number - 1]
+                guard source.library == diff.before.library, source.object == diff.before.object else { return false }
+                guard let fragment = source.fragment else { return true }
+                return all || changed.contains(fragment)
+            }
+            return affected ? artifact.ref(entry.fragment) : nil
+        }
+    }
+
+    private static func validated(_ artifact: Record) throws -> Self {
+        guard artifact.kind == "artifact", let data = artifact.content.payload else {
+            throw ReviewError.invalidScope
+        }
         let index = try JSONDecoder().decode(Self.self, from: data)
-        guard index.version == 1, index.entries.count == artifact.content.fragments.count,
-              Set(index.entries.map(\.fragment)).count == index.entries.count,
-              let entry = index.entries.first(where: { $0.fragment == id }),
-              !entry.citations.isEmpty, Set(entry.citations).count == entry.citations.count,
-              entry.citations.allSatisfy({ $0 > 0 && $0 <= artifact.content.links.count })
-        else { throw ReviewError.invalidResponse }
-        return entry.citations.map { artifact.content.links[$0 - 1] }
+        guard index.version == 1,
+              index.entries.map(\.fragment) == artifact.content.fragments.map(\.id),
+              index.entries.allSatisfy({ entry in
+                  !entry.citations.isEmpty && Set(entry.citations).count == entry.citations.count &&
+                      entry.citations.allSatisfy({ $0 > 0 && $0 <= artifact.content.links.count })
+              }) else { throw ReviewError.invalidResponse }
+        return index
     }
 }
 
@@ -80,7 +105,7 @@ struct SourceReview {
     }
 
     private func comparisons() -> [ModelFinding] {
-        let claims = inputs.filter { ["claim", "memory"].contains($0.kind) }
+        let claims = inputs.filter(\.isClaim)
         let sources = inputs.filter(\.isSource)
         let trialTerms = ["试行", "试用", "先试", "尝试", "暂时", "暂定", "trial", "try for", "temporary", "pilot"]
         let durationTerms = ["长期", "永久", "一直", "长久", "long-term", "long term", "permanent", "indefinite"]
