@@ -8,7 +8,6 @@ import subprocess
 import sys
 import time
 
-from dmgbuild import build_dmg
 from ds_store import DSStore
 from mac_alias import Alias
 
@@ -46,6 +45,8 @@ def verify_app(source, copy):
 
 
 def package(source, target, work):
+    from dmgbuild import build_dmg
+
     icon = source / "Contents/Resources/AppIcon.icns"
     background = work / "Install.tiff"
     build_dmg(str(target), "LifeOS", settings={

@@ -79,7 +79,10 @@ func drawBackground(scale: Int, to destination: URL) throws {
     try png.write(to: destination)
 }
 
-_ = NSApplication.shared
-let directory = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
-try drawBackground(scale: 1, to: directory.appendingPathComponent("Install.png"))
-try drawBackground(scale: 2, to: directory.appendingPathComponent("Install@2x.png"))
+// The Swift script interpreter does not infer isolation for top-level calls.
+try MainActor.assumeIsolated {
+    _ = NSApplication.shared
+    let directory = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+    try drawBackground(scale: 1, to: directory.appendingPathComponent("Install.png"))
+    try drawBackground(scale: 2, to: directory.appendingPathComponent("Install@2x.png"))
+}

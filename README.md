@@ -24,7 +24,13 @@ LifeOS — a native macOS personal digital life and AI agent platform.
 
 ![从复核报告的第一条引用回到第 75–80 秒，第二个重复句子高亮](Reports/Screens/07-back-to-source.png)
 
-## 在 Mac 上运行
+## 拖动安装
+
+适用于 **Apple Silicon Mac 和 macOS 27**。打开下载的 `LifeOS-0.2.0-arm64.dmg`，将左侧的 **LifeOS** 拖到右侧的 **Applications（应用程序）** 文件夹。复制结束后，推出 LifeOS 磁盘，再从“应用程序”打开 LifeOS。安装过程不要求运行脚本。
+
+[构建记录](https://github.com/airanluo-dot/LifeOS/actions/workflows/verify.yml)中通过检查的版本提供 `LifeOS-macOS-arm64-DMG`。从 GitHub Actions 下载后，先展开外层 ZIP，里面是 DMG 和 SHA-256 校验文件。当前使用本地开发签名，未经 Developer ID 公证，macOS 可能阻止打开下载的副本。
+
+## 从源码构建
 
 需要 Apple Silicon、macOS 27、Xcode 27（含 macOS 27 SDK）和可用的命令行工具。打开 `LifeOS.xcodeproj`，选共享方案 **LifeOS → My Mac**。也可以在仓库根目录运行以下命令。
 
@@ -32,6 +38,8 @@ LifeOS — a native macOS personal digital life and AI agent platform.
 ./script/build_and_run.sh --verify
 CONFIGURATION=Release ./script/build_and_run.sh --verify
 ```
+
+在工程根目录运行 `./script/package_dmg.sh` 可生成自己的安装盘，输出至 `dist/`。打包还需要 Python 3.11 或更高版本。依赖在临时虚拟环境中按散列安装。脚本挂载只读映像，检查图标、快捷方式与应用签名，然后模拟复制到临时目录并在推出后逐文件核对。重复运行会替换同名构建产物。
 
 脚本使用项目内 DerivedData，先构建、核对签名，再启动应用。仅构建用 `--build`。本地开发签名未经过 Developer ID 公证。首次使用请先体验隔离示例。当前为开发版，重要资料应另存原件和独立备份。
 
