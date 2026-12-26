@@ -4,10 +4,14 @@ import LifeCore
 /// Each visible, legible card is an actual accessibility button, independent of
 /// AppKit's drawing primitives. The native list remains available at every scale.
 private final class AtlasCardElement: NSAccessibilityElement, NSAccessibilityButton {
+    var identifierText = ""
     var titleText = ""
     var readFrame: () -> NSRect = { .zero }
     var press: () -> Bool = { false }
 
+    // NSAccessibilityButton inherits a nonoptional identifier requirement,
+    // while NSAccessibilityElement's general getter returns String?.
+    override func accessibilityIdentifier() -> String { identifierText }
     override func accessibilityLabel() -> String? { titleText }
     override func accessibilityFrame() -> NSRect { readFrame() }
     override func accessibilityPerformPress() -> Bool { press() }
@@ -66,7 +70,7 @@ final class AtlasAccessibility {
             child.setAccessibilityParent(view)
             child.setAccessibilityElement(true)
             child.setAccessibilityRole(.button)
-            child.setAccessibilityIdentifier("atlas.card.\(item.kind).\(item.id.uuidString)")
+            child.identifierText = "atlas.card.\(item.kind).\(item.id.uuidString)"
             child.titleText = item.title
             child.setAccessibilitySelected(plot.selected.contains(item.id))
             child.setAccessibilityValue(Kind.name(item.kind))
