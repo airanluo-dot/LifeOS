@@ -1,5 +1,7 @@
 # LifeOS 0.1.0 开发版验收
 
+后续两种原生视图、文件夹和缩放验证见 [0.2.0 验收记录](SpatialAcceptance.md)。
+
 2026-12-26 UTC · [开发分支](https://github.com/airanluo-dot/LifeOS/tree/codex/lifeos-foundation) · [草稿 PR #1](https://github.com/airanluo-dot/LifeOS/pull/1) · [任务书](../Docs/LifeOS-Codex.md)
 
 **交付范围**。可以在 Apple Silicon Mac 上使用真实资料库、历史版本、精确引用、连续收集、来源核对、受限本地任务、声明式扩展、导出与恢复。适合在隔离库评估。请继续保留重要资料的独立原件和备份。长期路线尚未全部实现。
@@ -20,7 +22,7 @@
 
 ### 已验证的开发包
 
-[原始构建产物](https://github.com/airanluo-dot/LifeOS/actions/runs/51896615735/artifacts/17891479502)存放在私有仓库，保留期为 7 天。下载后解开外层 GitHub 归档，内层 `LifeOS-development.zip` 含签名的 LifeOS.app。交付的 `LifeOS-0.1.0-arm64.zip` 与内层文件字节完全一致。[包校验记录](development-build.json)分别列出了内外两层摘要。可使用 `python3 -B Tools/check_bundle.py <内层ZIP文件路径>` 检查 Mach-O 头、架构、部署版本、签名区存在、双语资源与三份夹具原件。Mac 构建步骤另用 codesign 验证实际签名和沙盒权限。不同次构建可能因签名、打包时间和工具链不同产生新的 SHA-256。
+[原始构建产物](https://github.com/airanluo-dot/LifeOS/actions/runs/51896615735/artifacts/17891479502)由 GitHub Actions 保存，保留期为 7 天。下载后解开外层 GitHub 归档，内层 `LifeOS-development.zip` 含签名的 LifeOS.app。交付的 `LifeOS-0.1.0-arm64.zip` 与内层文件字节完全一致。[包校验记录](development-build.json)分别列出了内外两层摘要。可使用 `python3 -B Tools/check_bundle.py <内层ZIP文件路径>` 检查 Mach-O 头、架构、部署版本、签名区存在、双语资源与三份夹具原件。Mac 构建步骤另用 codesign 验证实际签名和沙盒权限。不同次构建可能因签名、打包时间和工具链不同产生新的 SHA-256。
 
 ## §13 A 逐项对照
 

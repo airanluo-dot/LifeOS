@@ -1,0 +1,141 @@
+{
+  "testedCommit": "48d3047f5af6dbe409f347c227b33ad39efb4326",
+  "workflow": "https://github.com/airanluo-dot/LifeOS/actions/runs/51918724225",
+  "job": "https://github.com/airanluo-dot/LifeOS/actions/runs/51918724225/job/160520679948",
+  "artifactID": 17901850266,
+  "artifactZipSHA256": "67290d394c5ac88aa9fbb7cb8e30266745a89a6e1d963a59989652956d0fe4d7",
+  "runner": [
+    "xcode-27"
+  ],
+  "screenshots": [
+    {
+      "file": "Screens/17-world-tree.png",
+      "sha256": "ddbd8112a6af0f88757d4f6e681a4c7a0fbb9cc525ef3b8a61cf358d2d67a583",
+      "width": 1022,
+      "height": 674
+    },
+    {
+      "file": "Screens/18-world-tree-folded.png",
+      "sha256": "f9492f880902cf8dbec4d5da1b76d3d2217d5b7ec8cdf095fd445b15eab21beb",
+      "width": 1022,
+      "height": 674
+    },
+    {
+      "file": "Screens/19-world-tree-branch-detail.png",
+      "sha256": "efe77a64c56c529c82d833818d5c4e2a3abda2b0a790ed3a01ff64c5b7b65c7d",
+      "width": 1022,
+      "height": 674
+    },
+    {
+      "file": "Screens/19a-world-tree-focused.png",
+      "sha256": "06e3e1f0249aff55611ef5ca3fe818bcc6455ad529ebf54d843923dedf125578",
+      "width": 1022,
+      "height": 674
+    },
+    {
+      "file": "Screens/20-world-tree-collected.png",
+      "sha256": "1008bb453c7c7408e2213ea81551e39a66567ce1d31ad8e4f094de77facb95bc",
+      "width": 1022,
+      "height": 674
+    },
+    {
+      "file": "Screens/21-super-timeline-compressed.png",
+      "sha256": "da41914259def48700247106d83ec91ac4c92652d5c453030d5f587cbc906030",
+      "width": 1022,
+      "height": 674
+    },
+    {
+      "file": "Screens/22-super-timeline-stretched.png",
+      "sha256": "9e848e53f041a8dfcafbe825529176d42ea0334fb96517feff7f5b9c199d7469",
+      "width": 1022,
+      "height": 674
+    },
+    {
+      "file": "Screens/23-super-timeline-reversed.png",
+      "sha256": "cc2861a25eee5d01eabff12aeeecbf47a4d80aa7a3b38fdb3eadc8c500b2b593",
+      "width": 1022,
+      "height": 674
+    },
+    {
+      "file": "Screens/24-super-timeline-accessible-list.png",
+      "sha256": "7cfa1288fe43573baeb46eb04bc9a47236ca04232c1a68088b593a1ff046c6be",
+      "width": 1022,
+      "height": 674
+    },
+    {
+      "file": "Screens/25-super-timeline-collected.png",
+      "sha256": "c9af3514994ad28e9b4bd69e2265628621ce04dde846fb6eae2d82c87787bad0",
+      "width": 1022,
+      "height": 674
+    },
+    {
+      "file": "Screens/26-world-tree-new-folder.png",
+      "sha256": "46f6ee1586b4ced8677c180f6578e5f9bc316018e00ac1eed6fd01a3c8490ac5",
+      "width": 1022,
+      "height": 674
+    },
+    {
+      "file": "Screens/27-world-tree-expanded-dark.png",
+      "sha256": "71803f304fb8646860ecd9963539db0fa8521c7cc18cf07a0442846c080d28cf",
+      "width": 830,
+      "height": 674
+    },
+    {
+      "file": "Screens/28-super-timeline-folded-dark.png",
+      "sha256": "dbfea75f8f346ba52decd1614bd20bef6c7945f6236b22c4fc76b6e545ae4c4f",
+      "width": 830,
+      "height": 674
+    },
+    {
+      "file": "Screens/29-super-timeline-revealed-dark.png",
+      "sha256": "6b1d7cd169a38e36fd20bd9f86517467aabfe9ce6da4d135ddfe60cc8dd6d91b",
+      "width": 830,
+      "height": 674
+    },
+    {
+      "file": "Screens/30-world-tree-after-move.png",
+      "sha256": "3c1ed69b99aef0128d28f30eeda7b84179633a2ba181e72f01c60bc0f80ca4fb",
+      "width": 1022,
+      "height": 674
+    },
+    {
+      "file": "Screens/31-super-timeline-event-editor.png",
+      "sha256": "287cc4a194f82cfc0634d4a505d3b538d88c9ddee60188d1223d48bd56a8e5af",
+      "width": 830,
+      "height": 674
+    },
+    {
+      "file": "Screens/32-super-timeline-new-event.png",
+      "sha256": "da615b7424c79c6617b0400d40522f193d4e14ba1876f36d36d481cf0942f1f3",
+      "width": 830,
+      "height": 674
+    },
+    {
+      "file": "Screens/33-world-tree-new-note.png",
+      "sha256": "dbe5d4159706741f6c9d4aa854ab113d06d335a75cdccc012e6a9409472c8ba2",
+      "width": 1022,
+      "height": 674
+    }
+  ],
+  "measurements": {
+    "Compact super timeline viewport": "Window (-0.0, 31.0, 830.0, 674.0) · Canvas (190.0, 133.0, 640.0, 526.0)",
+    "Compact world tree viewport": "Window (-0.0, 31.0, 830.0, 674.0) · Canvas (190.0, 133.0, 640.0, 526.0)",
+    "Super timeline extreme zoom": "100% · 100% → 1.79e+05× · 1.79e+05× → 1.3e+16× · 1.3e+16× → 100% · 100%",
+    "Super timeline viewport": "Window (-0.0, 31.0, 1022.0, 674.0) · Canvas (190.0, 133.0, 832.0, 481.0)",
+    "Timeline magnifications": "100% · 100% → 141.4% · 141.4% → 200% · 200% → 282.8% · 282.8% → 400% · 400%",
+    "Timeline slider positions": "0.13620158570698515: 171.5% · 171.5% → 0.162075327443764: 197.8% · 197.8%",
+    "World tree extreme zoom": "315.7% · 315.7% → 35267.5% · 35267.5% → 2.25e+09× · 2.25e+09× → 100% · 100%",
+    "World tree viewport": "Window (-0.0, 31.0, 1022.0, 674.0) · Canvas (190.0, 133.0, 832.0, 526.0)"
+  },
+  "offscreen": {
+    "file": "Render/TreeOverview-100000.png",
+    "width": 940,
+    "height": 590,
+    "records": 100000,
+    "representatives": 3405,
+    "samples": 20,
+    "P50ms": 16.030708,
+    "P95ms": 22.288834,
+    "sha256": "abeb4854c12ee8865e18c176610eb52336dc9445434d6ec1f78470d7eaeada0f"
+  }
+}

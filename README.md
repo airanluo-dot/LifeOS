@@ -4,11 +4,23 @@ LifeOS — a native macOS personal digital life and AI agent platform.
 
 **Apple Silicon · macOS 27 · 原生 SwiftUI / AppKit · 本地优先**
 
-[构建和验收记录](https://github.com/airanluo-dot/LifeOS/actions/runs/51896615735) · [开发包校验信息](Reports/development-build.json) · [数据与备份安全边界](Docs/Security.md)
+[0.2.0 视图验收](Reports/SpatialAcceptance.md) · [开发包校验信息](Reports/spatial-build.json) · [数据与备份安全边界](Docs/Security.md)
+
+## 从文件夹或时间找到同一份资料
+
+用 **⌥⌘1** 打开二维世界树。文件夹向上生长，每个直接成员形成一条分支。可以导入访达目录、拖动整理、聚焦或收起任一分支。用 **⌥⌘2** 打开超级时间线。竖轴上的点记录时刻，附近的资料在两边分叉。捏合或拖动滑块连续拉伸时间轴，点方向箭头切换时间顺序，按 **⌘0** 回到适合窗口的范围。
+
+![世界树中聚焦学习分支，展示课程录音与 PDF](Reports/Screens/19a-world-tree-focused.png)
+
+![超级时间线在较宽窗口中展现同刻分支与后续事件](Reports/Screens/21-super-timeline-compressed.png)
+
+[四页中文上手指南](Docs/LifeOS-0.2-Guide-zh.pdf) · [界面与快捷键](Docs/MacUI.md) · [文件夹与导入](Docs/Folders.md) · [设计研究](Docs/SpatialDesign.md) · [时间线几何](Docs/ChronologyEngine.md) · [开发版实测](Reports/SpatialAcceptance.md)
+
+## 核对一条旧决定
 
 在录音里选一句话，从 PDF 选一块区域，再加上当时的决定。可以把它们交给一次明确授权的本地复核，点报告里的引用回到原处。后来修改转录或调整计划，旧报告仍然指向当时的版本。
 
-[中文使用指南](Docs/MacUI.md) · [合成样本](Examples/README.md) · [资料迁移与恢复](Docs/Archive.md) · [构建与验收](Reports/Acceptance.md) · [长期任务书](Docs/LifeOS-Codex.md)
+[中文使用指南](Docs/MacUI.md) · [合成样本](Examples/README.md) · [资料迁移与恢复](Docs/Archive.md) · [证据链验收](Reports/Acceptance.md) · [长期任务书](Docs/LifeOS-Codex.md)
 
 ![从复核报告的第一条引用回到第 75–80 秒，第二个重复句子高亮](Reports/Screens/07-back-to-source.png)
 

@@ -16,11 +16,11 @@
 | [暴雪《魔兽世界》翡翠梦境介绍](https://news.blizzard.com/en-us/article/24017025/zone-overview-enter-the-emerald-dream) 与[贝拉梅斯](https://worldofwarcraft.blizzard.com/en-us/news/24050148/seeds-of-renewal-zone-overview-discover-belameth) | 世界树可从种子生长，并成为其他活动发生的空间。 | 每个文件夹可作为新的局部工作起点。可在该处继续导入、分组和移动文件。 |
 | [《艾尔登法环》创意总监访谈](https://www.gamesradar.com/elden-ring-fromsoftware-hidetaka-miyazaki-interview/) | 访谈讨论了树在远处的辨识度和视觉引导。 | 用统一主干、分支色和清晰端点形成概览。没有使用作品中的角色、美术素材或场景。 |
 
-这些是针对本次设计的代表性案例，不是对所有文化或作品的穷举。用户要求的最终表现形式是平面 2D。界面不设三维镜头、透视或需要绕行的隐藏背面。
+本轮选取这些代表性案例，范围限于有公开资料可核对的神话与作品。最终界面采用平面二维布局，阅读方向稳定，所有分支均从正面展开。
 
 ## 两张图表达的含义
 
-- **世界树**回答“材料放在哪里”。一个资料库根、可聚焦的真实文件夹、一条对应一个直接子项的枝。目录移动以稳定对象身份为依据，链接仍固定到原版本。收起与聚焦只改变本机窗口状态。
+- **世界树**回答“材料放在哪里”。一个资料库根、可聚焦的真实文件夹、一条对应一个直接子项的枝。目录移动以稳定对象身份为依据，链接仍固定到原版本。收起与聚焦只改变本机窗口状态。布局与点击规则见[世界树引擎](WorldTreeEngine.md)。
 - **超级时间线**回答“什么时候发生或记录”。纵坐标由真实时间决定。为防同日、同秒甚至同毫秒的资料重叠，卡片能偏离时间锚点，用曲线连接。拥挤时侧向展开，疏开后折回。改变顺序同时翻转锚点和阅读顺序。几何算法、数值边界和实测见[超级时间线引擎](ChronologyEngine.md)。
 
 ## Mac 交互
@@ -28,6 +28,10 @@
 参考 Apple [Gestures](https://developer.apple.com/design/human-interface-guidelines/gestures)、[Pointing devices](https://developer.apple.com/design/human-interface-guidelines/pointing-devices)、[Handling AppKit gestures](https://developer.apple.com/documentation/appkit/handling-appkit-gestures)、[精确滚动增量](https://developer.apple.com/documentation/appkit/nsevent/hasprecisescrollingdeltas)与[工具栏](https://developer.apple.com/design/human-interface-guidelines/toolbars)。
 
 SwiftUI 负责窗口、原生列表、菜单、检查器与缩放控件。AppKit 的原生视图负责精确指针位置、滚轮、捏合、拖拽与响应链。Quartz 每次根据当前比例重绘几何、字体和系统符号，不保存放大的屏幕截图。曲线、卡片和时间刻度按视口裁剪。可访问的列表和定位器提供等价的导航路径。标题检索可以取消，耗时布局在后台生成。真实缩放并不创造原件中不存在的时间精度。
+
+## 辅助功能
+
+依据 Apple [NSAccessibilityElement](https://developer.apple.com/documentation/appkit/nsaccessibilityelement-swift.class)、[NSAccessibilityButton](https://developer.apple.com/documentation/appkit/nsaccessibilitybutton) 和[自定义控件指南](https://developer.apple.com/library/archive/documentation/Accessibility/Conceptual/AccessibilityMacOSX/ImplementingAccessibilityforCustomControls.html)，每张可读卡片用独立按钮表达。辅助功能使用原生窗口的坐标换算、真实标题与种类、文件夹路径或精确日期。视口移动时延续该版本的按钮身份。离开视口后移除失效动作。概览下只给选中的小圆点建立按钮，完整条目可以通过原生标题过滤、分页和列表浏览。键盘或带刻度的滚轮可以平滑缩放。系统启用“减少动态效果”时跳过过渡，触控板与滑块直接控制数值。
 
 ## 数据与验证
 
