@@ -179,11 +179,32 @@ final class AtlasDocumentView: NSView {
         }
     }
 
+    private func hint(for item: AtlasItem) -> String {
+        guard let plot else { return item.title }
+        if let node = plot.time?.nodes.first(where: { $0.id == item.id }) {
+            let date = AtlasDates.label(node.timestamp, template: "!yyyy-MM-dd HH:mm:ss.SSS zzz")
+            let basis = node.usesRecordedFallback ? tr("Recorded time") + " · " : ""
+            return item.title + "\n" + basis + date
+        }
+        guard let node = plot.layout.node(item.id) else { return item.title }
+        var details = [item.title]
+        var parent = node.parent
+        while let ancestor = parent, details.count < 6 {
+            let next = plot.layout.nodes[ancestor]
+            details.append(next.item?.title ?? plot.title)
+            parent = next.parent
+        }
+        if parent != nil { details.append("…") }
+        let path = details.reversed().joined(separator: " › ")
+        guard item.kind == "folder" else { return path }
+        return path + "\n" + fmt("%lld items", node.descendants)
+    }
+
     override func mouseMoved(with event: NSEvent) {
         let match = plot?.hit(position(event))
         if hovered != match?.item.id {
             hovered = match?.item.id
-            toolTip = match?.item.title
+            toolTip = match.map { hint(for: $0.item) }
             needsDisplay = true
         }
         if match != nil { NSCursor.pointingHand.set() } else { NSCursor.openHand.set() }

@@ -7,6 +7,7 @@ import LifeCore
 final class AtlasMemo {
     private let storage = NSCache<NSString, Snapshot>()
     private let current: NSString = "projection"
+    private var observed: AtlasStamp?
 
     final class Snapshot: Sendable {
         let stamp: AtlasStamp
@@ -23,20 +24,50 @@ final class AtlasMemo {
     }
 
     var value: Snapshot? { storage.object(forKey: current) }
-    func store(_ snapshot: Snapshot) { storage.setObject(snapshot, forKey: current) }
-    func clear() { storage.removeAllObjects() }
+    /// Only a fresh SQLite read can advance the shared stamp. A slow fold in a
+    /// different window must never replace a newer projection with its old rows.
+    func observe(_ stamp: AtlasStamp) {
+        if observed != stamp { storage.removeAllObjects() }
+        observed = stamp
+    }
+
+    func store(_ snapshot: Snapshot) {
+        guard snapshot.stamp == observed else { return }
+        storage.setObject(snapshot, forKey: current)
+    }
+
+    func clear() {
+        observed = nil
+        storage.removeAllObjects()
+    }
 }
 
 /// Reuse the projection's position map instead of materializing every reference on the
 /// main actor just to order the few records selected by the owner.
-struct AtlasOrder: Sendable {
-    let mode: Destination
-    let rank: [UUID: Int]
-    let reversed: Bool
+enum AtlasOrder: Sendable {
+    case tree(WorldTree.Layout)
+    case timeline(Chronology, reversed: Bool)
+
+    var mode: Destination {
+        switch self {
+        case .tree: .worldTree
+        case .timeline: .superTimeline
+        }
+    }
+
+    private func position(_ ref: Reference) -> Int? {
+        switch self {
+        case .tree(let layout):
+            guard let rank = layout.lookup[ref.object], layout.nodes[rank].item?.ref == ref else { return nil }
+            return rank
+        case .timeline(let axis, let reversed):
+            guard let rank = axis.position[ref.object], axis.items[rank].ref == ref else { return nil }
+            return reversed ? axis.items.count - 1 - rank : rank
+        }
+    }
 
     func sorted(_ selection: Set<Reference>) -> [Reference] {
-        selection.compactMap { ref in rank[ref.object].map { ($0, ref) } }
-            .sorted { reversed ? $0.0 > $1.0 : $0.0 < $1.0 }
-            .map(\.1)
+        selection.compactMap { ref in position(ref).map { ($0, ref) } }
+            .sorted { $0.0 < $1.0 }.map(\.1)
     }
 }

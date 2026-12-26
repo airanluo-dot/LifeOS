@@ -180,26 +180,34 @@ extension AtlasPainter {
                 fill: NSColor.controlAccentColor.withAlphaComponent(0.14))
         }
         box(r, radius: radius, fill: fill, border: outline, line: selected || targeted ? 2.4 : (folder ? 1.45 : 1))
-        let iconBox = CGRect(x: r.minX + 10, y: r.midY - 13, width: 26, height: 26)
-        if !root {
-            box(iconBox, radius: 8, fill: accent.withAlphaComponent(0.115))
-        }
-        symbol(root ? (folder ? "folder.fill" : "tree.fill") : Kind.symbol(node.item?.kind ?? "file"),
-               in: iconBox.insetBy(dx: 3, dy: 3), color: link)
         let showToggle = !root && folder && node.descendants > 0
-        let rightInset: CGFloat = showToggle ? 44 : 11
-        let x = iconBox.maxX + 6
+        let compact = scale < 0.64
+        let hasIcon = root || !showToggle || scale >= 0.50
+        let iconBox = CGRect(x: r.minX + 9, y: r.midY - 13, width: 26, height: 26)
+        if hasIcon {
+            if !root { box(iconBox, radius: 8, fill: accent.withAlphaComponent(0.115)) }
+            symbol(root ? (folder ? "folder.fill" : "tree.fill") : Kind.symbol(node.item?.kind ?? "file"),
+                   in: iconBox.insetBy(dx: 3, dy: 3), color: link)
+        }
+        // Keep a usable label in the compact overview. A short title takes precedence
+        // over a tiny folder glyph and count. All metadata remains available on hover.
+        let rightInset: CGFloat = showToggle ? 42 : 8
+        let x = hasIcon ? iconBox.maxX + 4 : r.minX + 9
         let label = CGRect(x: x, y: r.minY, width: r.maxX - x - rightInset, height: r.height)
-        text(name, in: label, size: root ? 17 : (scale < 0.95 ? 15 : 14), weight: root || folder ? .semibold : .medium,
-             color: typeInk)
+        let fontSize: CGFloat = root ? min(30, max(17, 11.5 / scale)) : min(26, max(14, 10.2 / scale))
+        text(name, in: label, size: fontSize, weight: root || folder ? .semibold : .medium, color: typeInk)
         if showToggle {
-            let button = CGRect(x: r.maxX - 38, y: r.midY - 11, width: 31, height: 22)
-            box(button, radius: 10, fill: accent.withAlphaComponent(0.12))
-            let count = node.descendants > 99 ? "99+" : "\(node.descendants)"
-            text(count, in: button.insetBy(dx: 1, dy: 0).offsetBy(dx: -4, dy: 0), size: 10,
-                 weight: .semibold, color: accent, alignment: .center)
-            symbol(node.folded ? "plus" : "minus",
-                   in: CGRect(x: button.maxX - 11, y: button.midY - 5, width: 10, height: 10), color: accent)
+            let button = CGRect(x: r.maxX - 38, y: r.midY - 12, width: 32, height: 24)
+            box(button, radius: 11, fill: accent.withAlphaComponent(0.12))
+            if !compact {
+                let count = node.descendants > 99 ? "99+" : "\(node.descendants)"
+                let field = CGRect(x: button.minX + 1, y: button.minY, width: 20, height: button.height)
+                text(count, in: field, size: node.descendants > 99 ? 9 : 12,
+                     weight: .semibold, color: accent, alignment: .center)
+            }
+            let sign = compact ? button.insetBy(dx: 6, dy: 2) :
+                CGRect(x: button.maxX - 12, y: button.midY - 5, width: 10, height: 10)
+            symbol(node.folded ? "plus" : "minus", in: sign, color: accent)
         }
         if let item = node.item {
             if plot.collected.contains(item.ref) { badge(at: CGPoint(x: r.maxX - 4, y: r.minY + 2), color: .controlAccentColor) }

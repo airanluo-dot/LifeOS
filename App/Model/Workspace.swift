@@ -44,7 +44,7 @@ final class Workspace {
     private(set) var session: OpenLibrary?
     var context = WindowContext() {
         didSet {
-            if !context.browsing.isSpatial, atlasOrder != nil { atlasOrder = nil }
+            if let order = atlasOrder, order.mode != context.browsing { atlasOrder = nil }
             scheduleSave()
         }
     }

@@ -12,7 +12,7 @@ struct AtlasHeader: View {
     private var isList: Bool { model.isList(mode) }
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: model.size.width < 520 ? 6 : 12) {
             if isTree, let scope = model.state.scope, let root = model.catalog?.world.item(scope) {
                 Button { model.handle(.root, workspace: workspace) } label: {
                     Label(tr("Entire Tree"), systemImage: "arrow.uturn.backward")
@@ -81,8 +81,13 @@ struct AtlasHeader: View {
                         set: { model.state.showFoldersInTime = $0; model.state.timeline.fit() }
                     ))
                 } label: {
-                    Label(model.state.recorded ? tr("Recorded time") : tr("Event time"),
-                          systemImage: model.state.recorded ? "clock" : "calendar")
+                    if model.size.width < 480 {
+                        Image(systemName: model.state.recorded ? "clock" : "calendar")
+                            .accessibilityLabel(model.state.recorded ? tr("Recorded time") : tr("Event time"))
+                    } else {
+                        Label(model.state.recorded ? tr("Recorded time") : tr("Event time"),
+                              systemImage: model.state.recorded ? "clock" : "calendar")
+                    }
                 }
                 .fixedSize().accessibilityIdentifier("atlas.timeBasis")
                 .help(tr("A clock marks items ordered by recorded time when the event date is missing."))
@@ -169,21 +174,22 @@ struct AtlasFooter: View {
 
     @ViewBuilder private func actions(_ item: AtlasItem) -> some View {
         let many = workspace.context.listSelection.count > 1
-        if !many {
+        if !many && model.size.width >= 530 {
             Text(verbatim: item.title).font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
-                .frame(maxWidth: 175, alignment: .leading).layoutPriority(-1)
+                .frame(maxWidth: 175, alignment: .leading).layoutPriority(-1).help(Text(verbatim: item.title))
         }
         if isTree, item.kind == "folder", !many {
             if item.id != model.state.scope {
-                let folded = model.state.collapsed.contains(item.id)
-                Button { model.handle(.fold(item.id), workspace: workspace) } label: {
-                    Image(systemName: folded ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left")
+                if (model.catalog?.world.descendants[item.id] ?? 0) > 0 {
+                    let folded = model.state.collapsed.contains(item.id)
+                    Button { model.handle(.fold(item.id), workspace: workspace) } label: {
+                        Image(systemName: folded ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left")
+                    }
+                    .accessibilityLabel(folded ? tr("Expand Branch") : tr("Collapse Branch"))
+                    .accessibilityValue(folded ? tr("Collapsed") : tr("Expanded"))
+                    .help(folded ? tr("Expand Branch") : tr("Collapse Branch"))
+                    .accessibilityIdentifier("atlas.fold")
                 }
-                .accessibilityLabel(folded ? tr("Expand Branch") : tr("Collapse Branch"))
-                .accessibilityValue(folded ? tr("Collapsed") : tr("Expanded"))
-                .help(folded ? tr("Expand Branch") : tr("Collapse Branch"))
-                .accessibilityIdentifier("atlas.fold")
-                .disabled((model.catalog?.world.descendants[item.id] ?? 0) == 0)
                 Button { model.handle(.focus(item.id), workspace: workspace) } label: {
                     Label(tr("Focus Branch"), systemImage: "viewfinder")
                 }.labelStyle(.iconOnly).help(tr("Focus Branch")).accessibilityIdentifier("atlas.focusBranch")
@@ -247,7 +253,7 @@ struct AtlasFooter: View {
         ), in: 0...1)
             .accessibilityLabel(tr("Magnification"))
             .accessibilityIdentifier("atlas.zoomSlider")
-            .frame(minWidth: 40, idealWidth: 112, maxWidth: 148)
+            .frame(minWidth: 40, idealWidth: 88, maxWidth: model.size.width < 710 ? 96 : 148)
             .help(tr("Magnification"))
         Button { model.handle(.zoomIn, workspace: workspace) } label: {
             Label(tr("Zoom In"), systemImage: "plus")

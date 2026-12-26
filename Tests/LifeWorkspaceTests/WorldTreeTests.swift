@@ -240,4 +240,29 @@ struct WorldTreeTests {
             }
         }
     }
+
+    @Test func aLocalFoldPreservesTheParentOnScreenAndGlobalFitStaysGlobal() throws {
+        let folder = item("folder")
+        let data = [folder] + (0..<120).map { _ in item(parent: folder.id) } + [item(), item(), item()]
+        let world = try WorldTree(data)
+        let open = try world.layout(), closed = try world.layout(collapsed: [folder.id])
+        let size = CGSize(width: 756, height: 483)
+        let original = try #require(open.node(folder.id)), small = try #require(closed.node(folder.id))
+        var camera = TreeViewport()
+        camera.retain(folder.id, in: size, from: closed, to: open)
+        #expect(camera == TreeViewport())
+        camera.reveal(original, in: size, on: open)
+        camera.pan(by: CGSize(width: 132.75, height: -68.375), in: size, on: open)
+        let first = camera.screen(original.center, in: size, on: open)
+        let initialScale = camera.scale(in: size, for: open)
+        for _ in 0..<100 {
+            camera.retain(folder.id, in: size, from: open, to: closed)
+            let p = camera.screen(small.center, in: size, on: closed)
+            try #require(hypot(p.x - first.x, p.y - first.y) < 1e-8)
+            try #require(abs(camera.scale(in: size, for: closed) - initialScale) < 1e-10)
+            camera.retain(folder.id, in: size, from: closed, to: open)
+        }
+        let last = camera.screen(original.center, in: size, on: open)
+        #expect(hypot(last.x - first.x, last.y - first.y) < 1e-8)
+    }
 }

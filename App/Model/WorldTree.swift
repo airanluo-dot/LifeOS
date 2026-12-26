@@ -101,7 +101,7 @@ struct WorldTree: Sendable {
             let entries: [Entry]
 
             static func build(_ nodes: [Node]) throws -> [Self] {
-                guard nodes.count > 4096 else { return [] }
+                guard nodes.count > 32 else { return [] }
                 var levels = [Self]()
                 var pitch: CGFloat = 192
                 var indices = Array(nodes.indices)
@@ -266,11 +266,6 @@ struct WorldTree: Sendable {
                 return level.visible(in: r)
             }
             var result: [Int] = []
-            // Density sampling is two-dimensional. An occupied strip on the left must
-            // never erase an unrelated branch on the right of an adjacent strip.
-            struct Bucket: Hashable { let x: Int; let y: Int }
-            var bins = Set<Bucket>()
-            let sample = scale < 0.03 ? 3.5 / scale : 0
             for line in Int(floor(r.minY / Self.stripe))...Int(floor(r.maxY / Self.stripe)) {
                 guard let row = stripes[line] else { continue }
                 var lower = 0, upper = row.count
@@ -281,10 +276,7 @@ struct WorldTree: Sendable {
                 while lower < row.count {
                     let index = row[lower], x = nodes[index].center.x
                     if x > r.maxX { break }
-                    if sample == 0 || index == 0 || bins.insert(Bucket(
-                        x: Int(floor(x / sample)),
-                        y: Int(floor(nodes[index].center.y / sample))
-                    )).inserted { result.append(index) }
+                    result.append(index)
                     lower += 1
                 }
             }
@@ -479,6 +471,21 @@ struct TreeViewport: Codable, Equatable, Sendable {
         let c = origin(in: layout), unit = scale(in: size, for: layout)
         let next = CGPoint(x: c.x - delta.width / unit, y: c.y - delta.height / unit)
         if next.x.isFinite, next.y.isFinite { center = next }
+    }
+
+    /// On a local fold the parent may move in both document coordinates. Preserve
+    /// its screen position and absolute scale. An untouched fit continues to fit.
+    mutating func retain(_ id: UUID, in size: CGSize, from previous: WorldTree.Layout, to next: WorldTree.Layout) {
+        guard center != nil || exponent != 0, let old = previous.node(id), let new = next.node(id) else { return }
+        let anchor = screen(old.center, in: size, on: previous)
+        let anchored = old.rect.intersects(rect(in: size, on: previous))
+        let base = fitScale(in: size, for: next)
+        let allowed = range(in: size, for: next)
+        let target = log2(scale(in: size, for: previous) / base)
+        exponent = min(allowed.upperBound, max(allowed.lowerBound, target))
+        let s = scale(in: size, for: next)
+        center = anchored ? CGPoint(x: new.center.x - (anchor.x - size.width / 2) / s,
+                                    y: new.center.y - (anchor.y - size.height / 2) / s) : new.center
     }
 
     mutating func reveal(_ node: WorldTree.Node, in size: CGSize, on layout: WorldTree.Layout) {

@@ -2,7 +2,7 @@ import AppKit
 import LifeCore
 
 @MainActor
-private enum AtlasDates {
+enum AtlasDates {
     private static var formats = [String: DateFormatter]()
     static func label(_ time: Int64, template: String) -> String {
         // The storage domain exceeds Foundation's representable calendar. Never round an outlier into another era.

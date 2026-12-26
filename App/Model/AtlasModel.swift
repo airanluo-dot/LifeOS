@@ -47,16 +47,16 @@ final class AtlasModel {
             let prior = session.atlasMemo.value
             let snapshot = try await session.store.atlasSnapshot(ifChangedSince: prior?.stamp)
             try Task.checkCancellation()
+            guard request == generation, sourceGeneration == session.generation, workspace.session === session else { return }
+            guard let stamp = snapshot?.stamp ?? prior?.stamp else { throw LibraryError.corrupt }
+            session.atlasMemo.observe(stamp)
             let newCatalog: AtlasCatalog
-            let stamp: AtlasStamp
             if let snapshot {
                 let job = Task.detached(priority: .userInitiated) { try AtlasCatalog(items: snapshot.items) }
                 newCatalog = try await withTaskCancellationHandler(operation: { try await job.value },
                                                                     onCancel: { job.cancel() })
-                stamp = snapshot.stamp
             } else if let prior {
                 newCatalog = prior.catalog
-                stamp = prior.stamp
             } else { throw LibraryError.corrupt }
             guard request == generation, sourceGeneration == session.generation,
                   !Task.isCancelled, workspace.session === session else { return }
@@ -71,14 +71,13 @@ final class AtlasModel {
             guard generation == request, sourceGeneration == session.generation, !Task.isCancelled else { return }
             loadedGeneration = sourceGeneration
             queuedSteps.removeAll()
-            let current = workspace.context.listSelection.filter { newCatalog.world.item($0.object)?.ref == $0 }
-            if current != workspace.context.listSelection { workspace.context.listSelection = current }
             selected = workspace.focus?.object
             if let action = pending ?? workspace.atlasCommand?.action {
                 pending = nil
                 workspace.atlasCommand = nil
                 handle(action, workspace: workspace)
             }
+            refreshOrder(in: workspace)
         } catch is CancellationError { }
         catch { if generation == request { issue = userMessage(error) } }
     }
@@ -117,12 +116,16 @@ final class AtlasModel {
         layoutVersion &+= 1
     }
 
-    private func relayout(in workspace: Workspace, reveal id: UUID? = nil) {
+    private func relayout(in workspace: Workspace, reveal id: UUID? = nil, retaining parent: UUID? = nil) {
+        let before = parent == nil ? nil : layout
         let token = beginLayout()
         queuedSteps.removeAll()
         Task {
             do {
                 try await rebuild(token)
+                if let parent, let before, let layout {
+                    state.tree.retain(parent, in: size, from: before, to: layout)
+                }
                 if let id, let layout, let node = layout.node(id) {
                     state.tree.reveal(node, in: size, on: layout)
                 }
@@ -178,23 +181,18 @@ final class AtlasModel {
         guard mode.isSpatial, mode != .worldTree || (!computingLayout && layout?.scope == state.scope) else { return }
         let order: AtlasOrder
         if mode == .worldTree, let layout {
-            order = AtlasOrder(mode: mode, rank: layout.lookup, reversed: false)
+            order = .tree(layout)
         } else {
-            order = AtlasOrder(mode: mode, rank: catalog.axis(for: state).position, reversed: state.timeline.reversed)
+            order = .timeline(catalog.axis(for: state), reversed: state.timeline.reversed)
         }
         workspace.atlasOrder = order
         let before = workspace.context.listSelection
-        let retained = before.filter { ref in
-            if mode == .worldTree { return layout?.node(ref.object)?.item?.ref == ref }
-            return catalog.axis(for: state).item(id: ref.object)?.ref == ref
+        let kept = order.sorted(before)
+        let retained = Set(kept)
+        if let fallback = kept.first, workspace.context.navigation.current.map({ retained.contains($0.ref) }) != true {
+            workspace.context.navigate(to: fallback, reason: mode.title)
         }
-        if before != retained {
-            if let active = workspace.context.navigation.current?.ref, !retained.contains(active),
-               let fallback = order.sorted(retained).first {
-                workspace.context.navigate(to: fallback, reason: mode.title)
-            }
-            workspace.context.listSelection = retained
-        }
+        if workspace.context.listSelection != retained { workspace.context.listSelection = retained }
         selected = workspace.focus?.object
     }
 
@@ -397,8 +395,7 @@ final class AtlasModel {
                 selected = workspace.selectAtlasItem(item.ref, extending: false)
             }
             state.toggle(id, in: world)
-            state.tree.fit()
-            relayout(in: workspace)
+            relayout(in: workspace, retaining: id)
         case let .select(ref, extending):
             selected = workspace.selectAtlasItem(ref, extending: extending)
         case let .open(ref):

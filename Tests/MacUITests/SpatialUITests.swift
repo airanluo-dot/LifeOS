@@ -76,6 +76,12 @@ final class SpatialUITests: XCTestCase {
             try click("atlas.fit", in: app)
             try jump("audio", in: app)
             try testZoomExtremes(app, title: "Super timeline")
+            if startingWidth > window.frame.width {
+                let edge = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+                    .withOffset(CGVector(dx: -1, dy: 0))
+                let target = edge.withOffset(CGVector(dx: startingWidth - window.frame.width, dy: 0))
+                edge.click(forDuration: 0.25, thenDragTo: target)
+            }
         } catch {
             diagnose(app, step: String(describing: error))
             throw error
