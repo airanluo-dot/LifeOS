@@ -1,0 +1,6 @@
+{
+  "afterRecovery" : "baseline only",
+  "afterTwoRetries" : "one additional revision",
+  "integrity" : "ok",
+  "termination" : "SIGKILL before COMMIT"
+}

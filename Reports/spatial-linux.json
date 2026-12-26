@@ -1,0 +1,184 @@
+{
+  "testedCommit": "48d3047f5af6dbe409f347c227b33ad39efb4326",
+  "os": "Debian 13, x86_64",
+  "swift": "6.4.3",
+  "command": "./script/validate.sh",
+  "debug": {
+    "passed": 183,
+    "suites": {
+      "workspace": {
+        "passed": 86,
+        "skipped": []
+      },
+      "extensions": {
+        "passed": 9,
+        "skipped": []
+      },
+      "core": {
+        "passed": 51,
+        "skipped": []
+      },
+      "agent": {
+        "passed": 37,
+        "skipped": [
+          "qwen()"
+        ]
+      }
+    }
+  },
+  "release": {
+    "passed": 183,
+    "suites": {
+      "workspace": {
+        "passed": 86,
+        "skipped": []
+      },
+      "extensions": {
+        "passed": 9,
+        "skipped": []
+      },
+      "core": {
+        "passed": 51,
+        "skipped": []
+      },
+      "agent": {
+        "passed": 37,
+        "skipped": [
+          "qwen()"
+        ]
+      }
+    }
+  },
+  "extensionHandoff": 1,
+  "independentArchiveTests": 13,
+  "roundTripDifferences": [
+    0,
+    0
+  ],
+  "debugWithModel": {
+    "passed": 184,
+    "suites": {
+      "workspace": {
+        "passed": 86,
+        "skipped": []
+      },
+      "extensions": {
+        "passed": 9,
+        "skipped": []
+      },
+      "core": {
+        "passed": 51,
+        "skipped": []
+      },
+      "agent": {
+        "passed": 38,
+        "skipped": []
+      }
+    }
+  },
+  "inference": {
+    "model": "Qwen3-4B Q4_K_M",
+    "runtime": "llama.cpp b7348",
+    "scope": "isolated synthetic sample only",
+    "findings": [
+      {
+        "citations": [
+          1
+        ],
+        "statement": "资料1提到需要先试两周，这可能与待核主张中的时间安排有关联。"
+      },
+      {
+        "citations": [
+          2
+        ],
+        "statement": "资料2提到周三晚进行复习，这与待核主张中的复习时间一致。"
+      },
+      {
+        "citations": [
+          1,
+          2
+        ],
+        "statement": "待核主张中未明确提及具体的复习周期长度，因此关于长期复习的持续时间证据不足。"
+      }
+    ],
+    "durationSeconds": 24.321
+  },
+  "atlasScale": [
+    {
+      "records": 100000,
+      "kind": "files",
+      "setupMs": 84.41526,
+      "treeMs": 382.779976,
+      "peakRSSMiB": 139.4296875,
+      "overview": {
+        "points": 3405,
+        "links": 3405,
+        "p50ms": 0.011197,
+        "p95ms": 0.011748
+      },
+      "detail": {
+        "points": 40,
+        "links": 40,
+        "p50ms": 0.139441,
+        "p95ms": 0.222346
+      }
+    },
+    {
+      "records": 100000,
+      "kind": "events",
+      "setupMs": 182.068213,
+      "treeMs": 506.727298,
+      "peakRSSMiB": 157.06640625,
+      "overview": {
+        "points": 3405,
+        "links": 3405,
+        "p50ms": 0.011247,
+        "p95ms": 0.011697
+      },
+      "detail": {
+        "points": 40,
+        "links": 40,
+        "p50ms": 0.143118,
+        "p95ms": 0.233997
+      }
+    },
+    {
+      "records": 1000000,
+      "kind": "files",
+      "setupMs": 2048.343571,
+      "treeMs": 5897.842686,
+      "peakRSSMiB": 968.94921875,
+      "overview": {
+        "points": 8353,
+        "links": 8353,
+        "p50ms": 0.028673,
+        "p95ms": 0.030246
+      },
+      "detail": {
+        "points": 40,
+        "links": 45,
+        "p50ms": 0.472527,
+        "p95ms": 0.702765
+      }
+    },
+    {
+      "records": 1000000,
+      "kind": "events",
+      "setupMs": 3027.525324,
+      "treeMs": 6765.331849,
+      "peakRSSMiB": 1138.26953125,
+      "overview": {
+        "points": 8353,
+        "links": 8353,
+        "p50ms": 0.028042,
+        "p95ms": 0.05253
+      },
+      "detail": {
+        "points": 40,
+        "links": 45,
+        "p50ms": 0.478855,
+        "p95ms": 0.695833
+      }
+    }
+  ]
+}

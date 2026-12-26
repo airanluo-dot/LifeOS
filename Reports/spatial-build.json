@@ -1,0 +1,21 @@
+{
+  "sha256": "22c0b479d2d3c83528a3a0ebb68367b3d7c69b2b62e980847483175a0f8b5f73",
+  "size": 4800634,
+  "application": "LifeOS",
+  "arch": "arm64",
+  "macOS": "27.0",
+  "codeSignaturePresent": true,
+  "version": "0.2.0",
+  "sdk": "macosx27.0",
+  "xcode": "2710",
+  "fixturesVerified": 3,
+  "localizations": [
+    "zh-Hans",
+    "en"
+  ],
+  "testedCommit": "48d3047f5af6dbe409f347c227b33ad39efb4326",
+  "workflow": "https://github.com/airanluo-dot/LifeOS/actions/runs/51918724225",
+  "artifactID": 17901012073,
+  "artifactZipSHA256": "17d6df4b28ae125f7d2cf58a7619ec0c3517ed271e3263ddf5a283fbc9de96ca",
+  "signing": "Ad hoc with hardened runtime and App Sandbox. No Developer ID or notarization."
+}

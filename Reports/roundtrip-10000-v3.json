@@ -1,0 +1,15 @@
+{
+  "valid": true,
+  "inventory": {
+    "objects": 110000,
+    "versions": 110000,
+    "receipts": 240,
+    "links": 200000,
+    "fragments": 10000,
+    "originals": 0,
+    "bytes": 0
+  },
+  "equivalent": true,
+  "differenceCount": 0,
+  "differences": []
+}

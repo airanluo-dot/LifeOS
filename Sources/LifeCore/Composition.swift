@@ -1,0 +1,188 @@
+import Foundation
+
+/// A fork or a merge is a new logical library. It never mutates either source.
+/// The map is ordinary, restricted, backed-up data. It provides candidates, never access.
+private struct OriginMap: Codable {
+    static let kind = "org.lifeos.origin-map"
+    let source: UUID
+    var objects: Set<UUID>
+    var objectChanges: [UUID: UUID]
+    var versionChanges: [UUID: UUID]
+    var receiptChanges: [UUID: UUID]
+
+    func map(_ input: Reference, to library: UUID) throws -> Reference {
+        guard input.library == source, objects.contains(input.object) else { throw LibraryError.invalidLink }
+        return Reference(library: library, object: objectChanges[input.object] ?? input.object,
+                         revision: input.revision.map { versionChanges[$0] ?? $0 }, fragment: input.fragment)
+    }
+
+    func remapObject(_ raw: String) -> String {
+        guard let key = UUID(uuidString: raw), let replacement = objectChanges[key] else { return raw }
+        return replacement.uuidString
+    }
+
+    /// Rewrite only typed references in known host payloads. Never rewrite user text or extension bytes.
+    func structured(_ input: Any, to library: UUID) throws -> Any {
+        if var object = input as? [String: Any] {
+            if let raw = object["library"] as? String, UUID(uuidString: raw) == source,
+               let identifier = object["object"] as? String, let old = UUID(uuidString: identifier),
+               objects.contains(old) {
+                object["library"] = library.uuidString
+                object["object"] = remapObject(identifier)
+                if let raw = object["revision"] as? String, let revision = UUID(uuidString: raw),
+                    let updated = versionChanges[revision] { object["revision"] = updated.uuidString }
+                return object
+            }
+            return try object.mapValues { try structured($0, to: library) }
+        }
+        if let items = input as? [Any] { return try items.map { try structured($0, to: library) } }
+        return input
+    }
+
+    func remapPayload(_ data: Data, to library: UUID) throws -> Data {
+        let object = try JSONSerialization.jsonObject(with: data)
+        return try JSONSerialization.data(withJSONObject: structured(object, to: library),
+                                          options: [.sortedKeys, .withoutEscapingSlashes])
+    }
+
+    func rewrite(_ r: Record, to library: UUID) throws -> Record {
+        let target = try map(r.ref, to: library)
+        var content = r.content
+        content.links = try content.links.map { try map($0, to: library) }
+        if let edge = content.edge {
+            content.edge = try Edge(from: map(edge.from, to: library), to: map(edge.to, to: library),
+                                    kind: edge.kind, status: edge.status)
+        }
+        if ["run", "review", "artifact", "task", "taskDefinition"].contains(r.kind) {
+            for key in ["parentID", "retryID", "lastRunID", "runID", "reviewID", "artifactID", "scheduleID"] {
+                if let raw = content.fields[key] { content.fields[key] = remapObject(raw) }
+            }
+        }
+        if ["trail", "bookmark"].contains(r.kind), let raw = content.fields["visits"] {
+            let data = try remapPayload(Data(raw.utf8), to: library)
+            content.fields["visits"] = String(decoding: data, as: UTF8.self)
+        }
+        if let data = content.payload,
+           (r.kind == "selection" && content.fields["selection"] == "1") ||
+            (r.kind == "canvas" && content.fields["board"] == "1") ||
+            (r.kind == "task" && content.fields["task"] != nil) {
+            content.payload = try remapPayload(data, to: library)
+        }
+        if r.kind == OriginMap.kind, let payload = content.payload {
+            // Flatten the inherited routing table to the new identities without touching source IDs.
+            var ancestor = try JSONDecoder().decode(OriginMap.self, from: payload)
+            for object in ancestor.objects {
+                let existing = ancestor.objectChanges[object] ?? object
+                if let changed = objectChanges[existing] { ancestor.objectChanges[object] = changed }
+            }
+            let inherited = ancestor.versionChanges
+            for (old, current) in inherited { ancestor.versionChanges[old] = versionChanges[current] ?? current }
+            for (old, current) in versionChanges where inherited[old] == nil { ancestor.versionChanges[old] = current }
+            content.payload = try LifeCore.encode(ancestor)
+        }
+        return Record(library: library, id: target.object, kind: r.kind, space: r.space, schema: r.schema,
+                      content: content, revision: versionChanges[r.revision] ?? r.revision,
+                      previous: r.previous.map { versionChanges[$0] ?? $0 },
+                      author: r.author, reason: r.reason, recordedMS: r.recordedMS)
+    }
+}
+
+extension Library {
+    /// One input forks. Multiple inputs union complete, validated archives without merging similar entities.
+    /// Conflicting identities are assigned new UUIDs. The source order breaks ties, never content similarity.
+    public static func compose(from archives: [URL], to output: URL) async throws -> Library {
+        guard output.isFileURL, !archives.isEmpty else { throw LibraryError.invalidCommand }
+        let fm = FileManager.default
+        guard ["", "-wal", "-shm", "-journal"].allSatisfy({ !fm.fileExists(atPath: output.path + $0) })
+        else { throw LibraryError.destinationExists }
+        let tmp = output.deletingLastPathComponent().appendingPathComponent(".lifeos-compose-\(UUID())")
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? fm.removeItem(at: tmp) }
+        let result = tmp.appendingPathComponent("result.sqlite")
+        let library = try Library(at: result)
+        for archive in archives {
+            try Task.checkCancellation()
+            let summary = try preview(from: archive)
+            // This first implementation keeps IDs in memory and stores one readable map per source.
+            guard summary.versions <= 100_000 else { throw LibraryError.tooLarge }
+            let path = tmp.appendingPathComponent("\(UUID()).sqlite")
+            let source = try await restore(from: archive, to: path)
+            try await library.absorb(path, sourceID: source.id)
+        }
+        try await library.finishComposition()
+        try Task.checkCancellation()
+        return try publishStagingFile(result, to: output)
+    }
+
+    private func finishComposition() throws {
+        try db.transaction(write: true) {
+            _ = try db.run("INSERT INTO metadata(key,value) VALUES('restored','true')")
+        }
+        let report = try check()
+        guard report.issueCount == 0 else { throw LibraryError.corrupt }
+        try db.finishStaging()
+    }
+
+    private func absorb(_ file: URL, sourceID: UUID) throws {
+        let source = try Database(url: file, readOnly: true)
+        guard try source.scalar("SELECT value FROM metadata WHERE key='partial'") == nil else {
+            throw LibraryError.invalidCommand
+        }
+        try db.transaction(write: true) {
+            var origin = OriginMap(source: sourceID, objects: [], objectChanges: [:], versionChanges: [:], receiptChanges: [:])
+            try source.each("SELECT object,rev FROM revisions ORDER BY seq") { row in
+                guard let object = row[0].uuid, let revision = row[1].uuid else { throw LibraryError.corrupt }
+                if origin.objects.insert(object).inserted,
+                    try db.scalar("SELECT 1 FROM revisions WHERE object=? LIMIT 1", [.id(object)]) != nil {
+                    origin.objectChanges[object] = UUID()
+                }
+                if try db.scalar("SELECT 1 FROM revisions WHERE rev=?", [.id(revision)]) != nil {
+                    origin.versionChanges[revision] = UUID()
+                }
+            }
+            try source.each("SELECT hash,bytes FROM originals") { row in
+                try db.run("INSERT OR IGNORE INTO originals VALUES(?,?)", row)
+            }
+            try source.each("SELECT snapshot,checksum FROM revisions ORDER BY seq") { row in
+                try append(origin.rewrite(Self.decode(row), to: id))
+            }
+            try source.each("SELECT id,fingerprint,versions FROM receipts") { row in
+                guard let request = row[0].uuid, let bytes = row[2].data else { throw LibraryError.corrupt }
+                let refs = try JSONDecoder().decode([Reference].self, from: bytes).map { try origin.map($0, to: id) }
+                let exists = try db.scalar("SELECT 1 FROM receipts WHERE id=?", [.id(request)]) != nil
+                let key = exists ? UUID() : request
+                if exists { origin.receiptChanges[request] = key }
+                try db.run("INSERT INTO receipts VALUES(?,?,?)", [.id(key), row[1], .data(try encode(refs))])
+            }
+            let data = try encode(origin)
+            let mapping = Content(title: "Library origin · \(sourceID)", fields: ["sourceLibrary": sourceID.uuidString],
+                                  payload: data)
+            let record = Record(library: id, id: UUID(), kind: OriginMap.kind, space: .restricted, schema: 1,
+                                content: mapping, revision: UUID(), previous: nil, author: "LifeOS",
+                                reason: "compose.origin", recordedMS: Int64(Date().timeIntervalSince1970 * 1000))
+            try append(record)
+            try db.run("INSERT INTO receipts VALUES(?,?,?)", [.id(UUID()), .text(digest(data)), .data(try encode([record.ref]))])
+        }
+    }
+
+    /// Owner-only. Requires confirmation by the caller even if only one match exists.
+    public func migrationCandidates(for old: Reference) throws -> [Reference] {
+        try db.transaction {
+            if old.library == id { return (try? fetch(old)) != nil ? [old] : [] }
+            var result: [Reference] = []
+            try db.each("""
+                SELECT snapshot,checksum FROM heads h JOIN revisions r ON r.rev=h.rev
+                WHERE h.hidden=0 AND h.kind=? ORDER BY h.seq
+                """, [.text(OriginMap.kind)]) { row in
+                let record = try Self.decode(row)
+                guard record.space == .restricted, record.schema == 1, let payload = record.content.payload,
+                    record.content.fields["sourceLibrary"] == old.library.uuidString else { return }
+                let origin = try JSONDecoder().decode(OriginMap.self, from: payload)
+                guard let ref = try? origin.map(old, to: id), (try? fetch(ref)) != nil,
+                      !result.contains(ref) else { return }
+                result.append(ref)
+            }
+            return result
+        }
+    }
+}

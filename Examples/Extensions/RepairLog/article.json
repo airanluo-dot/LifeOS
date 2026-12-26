@@ -1,0 +1,12 @@
+{
+  "equipment": "蓝鲸号台灯（合成样品）",
+  "symptom": "🔧 转动底座时，灯光偶尔闪烁。",
+  "retest": "更换开关后，台灯连续亮了十分钟。",
+  "bench": {
+    "station": "SYN-03",
+    "minutes": [1, 5, 10],
+    "volts": 5.00,
+    "recycled": false,
+    "nextCheck": null
+  }
+}

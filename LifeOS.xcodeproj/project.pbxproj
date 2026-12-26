@@ -1,0 +1,212 @@
+// !$*UTF8*$!
+{
+    archiveVersion = 1;
+    classes = {};
+    objectVersion = 77;
+    objects = {
+        AA0000000000000000000001 = {
+            isa = PBXProject;
+            attributes = {
+                BuildIndependentTargetsInParallel = 1;
+                LastSwiftUpdateCheck = 2700;
+                LastUpgradeCheck = 2700;
+                TargetAttributes = {
+                    BB0000000000000000000001 = {CreatedOnToolsVersion = 27.1; TestTargetID = AA0000000000000000000004; };
+                };
+            };
+            buildConfigurationList = AA0000000000000000000010;
+            developmentRegion = en;
+            hasScannedForEncodings = 0;
+            knownRegions = (en, "zh-Hans", Base,);
+            mainGroup = AA0000000000000000000002;
+            packageReferences = (AA0000000000000000000020,);
+            preferredProjectObjectVersion = 77;
+            productRefGroup = AA0000000000000000000003;
+            projectDirPath = "";
+            projectRoot = "";
+            targets = (AA0000000000000000000004, BB0000000000000000000001,);
+        };
+        AA0000000000000000000002 = {
+            isa = PBXGroup;
+            children = (AA0000000000000000000005, BB0000000000000000000002, AA0000000000000000000006, AA0000000000000000000003,);
+            sourceTree = "<group>";
+        };
+        AA0000000000000000000003 = {
+            isa = PBXGroup;
+            children = (AA0000000000000000000007, BB0000000000000000000003,);
+            name = Products;
+            sourceTree = "<group>";
+        };
+        AA0000000000000000000004 = {
+            isa = PBXNativeTarget;
+            buildConfigurationList = AA0000000000000000000011;
+            buildPhases = (AA0000000000000000000008, AA0000000000000000000009, AA000000000000000000000A,);
+            buildRules = ();
+            dependencies = ();
+            fileSystemSynchronizedGroups = (AA0000000000000000000005,);
+            name = LifeOS;
+            packageProductDependencies = (AA0000000000000000000021, AA0000000000000000000022, AA0000000000000000000023,);
+            productName = LifeOS;
+            productReference = AA0000000000000000000007;
+            productType = "com.apple.product-type.application";
+        };
+        AA0000000000000000000005 = {
+            isa = PBXFileSystemSynchronizedRootGroup;
+            exceptions = (AA0000000000000000000034,);
+            path = App;
+            sourceTree = "<group>";
+        };
+        AA0000000000000000000006 = {
+            isa = PBXGroup;
+            children = (AA0000000000000000000016, AA0000000000000000000017, AA0000000000000000000018,);
+            path = Configuration;
+            sourceTree = "<group>";
+        };
+        AA0000000000000000000007 = {
+            isa = PBXFileReference;
+            explicitFileType = wrapper.application;
+            includeInIndex = 0;
+            path = LifeOS.app;
+            sourceTree = BUILT_PRODUCTS_DIR;
+        };
+        AA0000000000000000000008 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+        AA0000000000000000000009 = {
+            isa = PBXFrameworksBuildPhase;
+            buildActionMask = 2147483647;
+            files = (AA0000000000000000000031, AA0000000000000000000032, AA0000000000000000000033,);
+            runOnlyForDeploymentPostprocessing = 0;
+        };
+        AA000000000000000000000A = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+        AA0000000000000000000010 = {
+            isa = XCConfigurationList;
+            buildConfigurations = (AA0000000000000000000012, AA0000000000000000000013,);
+            defaultConfigurationIsVisible = 0;
+            defaultConfigurationName = Release;
+        };
+        AA0000000000000000000011 = {
+            isa = XCConfigurationList;
+            buildConfigurations = (AA0000000000000000000014, AA0000000000000000000015,);
+            defaultConfigurationIsVisible = 0;
+            defaultConfigurationName = Release;
+        };
+        AA0000000000000000000012 = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                CLANG_ENABLE_MODULES = YES;
+                DEBUG_INFORMATION_FORMAT = dwarf;
+                ENABLE_TESTABILITY = YES;
+                SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+                SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+                MACOSX_DEPLOYMENT_TARGET = 27.0;
+                SDKROOT = macosx;
+            };
+            name = Debug;
+        };
+        AA0000000000000000000013 = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                CLANG_ENABLE_MODULES = YES;
+                DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+                SWIFT_COMPILATION_MODE = wholemodule;
+                SWIFT_OPTIMIZATION_LEVEL = "-O";
+                MACOSX_DEPLOYMENT_TARGET = 27.0;
+                SDKROOT = macosx;
+            };
+            name = Release;
+        };
+        AA0000000000000000000014 = {isa = XCBuildConfiguration; baseConfigurationReference = AA0000000000000000000016; buildSettings = {}; name = Debug; };
+        AA0000000000000000000015 = {isa = XCBuildConfiguration; baseConfigurationReference = AA0000000000000000000016; buildSettings = {}; name = Release; };
+        AA0000000000000000000016 = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = LifeOS.xcconfig; sourceTree = "<group>"; };
+        AA0000000000000000000017 = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+        AA0000000000000000000018 = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = LifeOS.entitlements; sourceTree = "<group>"; };
+        AA0000000000000000000020 = {isa = XCLocalSwiftPackageReference; relativePath = "."; };
+        AA0000000000000000000021 = {isa = XCSwiftPackageProductDependency; package = AA0000000000000000000020; productName = LifeCore; };
+        AA0000000000000000000022 = {isa = XCSwiftPackageProductDependency; package = AA0000000000000000000020; productName = LifeAgent; };
+        AA0000000000000000000023 = {isa = XCSwiftPackageProductDependency; package = AA0000000000000000000020; productName = LifeExtensions; };
+        AA0000000000000000000031 = {isa = PBXBuildFile; productRef = AA0000000000000000000021; };
+        AA0000000000000000000032 = {isa = PBXBuildFile; productRef = AA0000000000000000000022; };
+        AA0000000000000000000033 = {isa = PBXBuildFile; productRef = AA0000000000000000000023; };
+
+        AA0000000000000000000034 = {
+            isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+            membershipExceptions = (AGENTS.md,);
+            target = AA0000000000000000000004;
+        };
+        BB0000000000000000000001 = {
+            isa = PBXNativeTarget;
+            buildConfigurationList = BB0000000000000000000009;
+            buildPhases = (BB0000000000000000000004, BB0000000000000000000005, BB0000000000000000000006,);
+            buildRules = ();
+            dependencies = (BB0000000000000000000007,);
+            fileSystemSynchronizedGroups = (BB0000000000000000000002,);
+            name = LifeOSUITests;
+            productName = LifeOSUITests;
+            productReference = BB0000000000000000000003;
+            productType = "com.apple.product-type.bundle.ui-testing";
+        };
+        BB0000000000000000000002 = {
+            isa = PBXFileSystemSynchronizedRootGroup;
+            path = Tests/MacUITests;
+            sourceTree = "<group>";
+        };
+        BB0000000000000000000003 = {
+            isa = PBXFileReference;
+            explicitFileType = wrapper.cfbundle;
+            includeInIndex = 0;
+            path = LifeOSUITests.xctest;
+            sourceTree = BUILT_PRODUCTS_DIR;
+        };
+        BB0000000000000000000004 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+        BB0000000000000000000005 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+        BB0000000000000000000006 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+        BB0000000000000000000007 = {
+            isa = PBXTargetDependency;
+            target = AA0000000000000000000004;
+            targetProxy = BB0000000000000000000008;
+        };
+        BB0000000000000000000008 = {
+            isa = PBXContainerItemProxy;
+            containerPortal = AA0000000000000000000001;
+            proxyType = 1;
+            remoteGlobalIDString = AA0000000000000000000004;
+            remoteInfo = LifeOS;
+        };
+        BB0000000000000000000009 = {
+            isa = XCConfigurationList;
+            buildConfigurations = (BB000000000000000000000A, BB000000000000000000000B,);
+            defaultConfigurationIsVisible = 0;
+            defaultConfigurationName = Release;
+        };
+        BB000000000000000000000A = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                ARCHS = arm64;
+                CODE_SIGN_IDENTITY = "-";
+                CODE_SIGN_STYLE = Manual;
+                GENERATE_INFOPLIST_FILE = YES;
+                MACOSX_DEPLOYMENT_TARGET = 27.0;
+                PRODUCT_BUNDLE_IDENTIFIER = dev.airanluo.LifeOSUITests;
+                PRODUCT_NAME = "$(TARGET_NAME)";
+                SWIFT_VERSION = 6.0;
+                TEST_TARGET_NAME = LifeOS;
+            };
+            name = Debug;
+        };
+        BB000000000000000000000B = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                ARCHS = arm64;
+                CODE_SIGN_IDENTITY = "-";
+                CODE_SIGN_STYLE = Manual;
+                GENERATE_INFOPLIST_FILE = YES;
+                MACOSX_DEPLOYMENT_TARGET = 27.0;
+                PRODUCT_BUNDLE_IDENTIFIER = dev.airanluo.LifeOSUITests;
+                PRODUCT_NAME = "$(TARGET_NAME)";
+                SWIFT_VERSION = 6.0;
+                TEST_TARGET_NAME = LifeOS;
+            };
+            name = Release;
+        };
+    };
+    rootObject = AA0000000000000000000001;
+}

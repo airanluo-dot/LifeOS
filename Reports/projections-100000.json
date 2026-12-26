@@ -1,0 +1,69 @@
+{
+  "generate_seconds": 2.194,
+  "edge_index_seconds": 2.98,
+  "file_bytes": 352038912,
+  "ms": {
+    "lookup": {
+      "firstConnection": 0.3829,
+      "p50": 0.0062,
+      "p95": 0.0119,
+      "rows": 101
+    },
+    "outgoing50": {
+      "firstConnection": 0.2165,
+      "p50": 0.0178,
+      "p95": 0.026,
+      "rows": 1040
+    },
+    "incoming50": {
+      "firstConnection": 0.2926,
+      "p50": 0.0454,
+      "p95": 0.0846,
+      "rows": 922
+    },
+    "hub50": {
+      "firstConnection": 0.4587,
+      "p50": 0.0387,
+      "p95": 0.0858,
+      "rows": 5050
+    },
+    "visible50": {
+      "firstConnection": 0.3407,
+      "p50": 0.0462,
+      "p95": 0.13,
+      "rows": 5050
+    },
+    "time50": {
+      "firstConnection": 0.5047,
+      "p50": 0.1082,
+      "p95": 0.1853,
+      "rows": 5050
+    },
+    "fts50": {
+      "firstConnection": 0.422,
+      "p50": 0.0248,
+      "p95": 0.0535,
+      "rows": 5050
+    },
+    "twoHop50": {
+      "firstConnection": 0.2791,
+      "p50": 0.0595,
+      "p95": 0.1071,
+      "rows": 5050
+    },
+    "history": {
+      "firstConnection": 0.3301,
+      "p50": 0.0065,
+      "p95": 0.0109,
+      "rows": 202
+    }
+  },
+  "objects": 100000,
+  "relations": 1000000,
+  "samples": 100,
+  "peak_rss_bytes": 264830976,
+  "os": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "sqlite": "3.53.1",
+  "python": "3.12.14",
+  "scope": "SQLite synthetic projections only, first connection with OS cache retained"
+}

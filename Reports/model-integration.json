@@ -1,0 +1,40 @@
+{
+  "suite": "LocalModelIntegration.qwen",
+  "testedCommit": "45f9a91",
+  "platform": "Debian 13 x86_64, CPU",
+  "swift": "6.4.3",
+  "runtime": "llama.cpp b7348, two CPU threads",
+  "model": "Qwen3-4B Q4_K_M",
+  "modelSHA256": "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5",
+  "fixture": "SampleLibrary, newly generated UUIDs",
+  "inputs": [
+    "先试两周",
+    "周三晚复习",
+    "我决定每周三晚长期复习"
+  ],
+  "scope": "Synthetic-only test adapter. No external calls. Not the Apple system model.",
+  "findings": [
+    {
+      "citations": [
+        1
+      ],
+      "statement": "资料1提到需要先试两周，这可能与待核主张中的时间安排有关联。"
+    },
+    {
+      "citations": [
+        2
+      ],
+      "statement": "资料2提到周三晚进行复习，这与待核主张中的复习时间一致。"
+    },
+    {
+      "citations": [
+        1,
+        2
+      ],
+      "statement": "待核主张中未明确提及具体的复习周期长度，因此关于长期复习的持续时间证据不足。"
+    }
+  ],
+  "writeAndRecoveryAssertions": "passed",
+  "seconds": 33.342,
+  "passedSwiftTestsInFullInvocation": 114
+}

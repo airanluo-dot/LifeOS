@@ -60,3 +60,12 @@ fastlane/report.xml
 fastlane/Preview.html
 fastlane/screenshots/**/*.png
 fastlane/test_output
+
+# Local build products and private libraries
+.DS_Store
+.swiftpm/
+dist/
+DerivedData/
+*.sqlite
+*.sqlite-*
+*.lifeosbackup
