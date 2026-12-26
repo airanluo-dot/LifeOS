@@ -131,4 +131,25 @@ struct AtlasDraftTests {
             #expect(model.zoomLabel(mode) == "100%")
         }
     }
+
+    @Test func aShortcutIssuedWhileFocusingTargetsTheRequestedBranch() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let shelf = LibraryShelf(root: dir)
+        let session = try await shelf.create(name: "Fast changes")
+        let folder = try await session.store.createFolder(title: "Selected")
+        let workspace = Workspace(shelf: shelf)
+        workspace.activate(session)
+        workspace.changeDestination(.worldTree)
+        #expect(!workspace.hasFolderDestination)
+        let model = AtlasModel()
+        await model.load(workspace, session: session)
+        #expect(workspace.hasFolderDestination)
+        model.handle(.focus(folder.id), workspace: workspace)
+        workspace.requestRecord("note")
+        #expect(try draft(workspace).parent?.ref == folder.ref)
+        model.handle(.root, workspace: workspace)
+        workspace.requestRecord("note")
+        #expect(try draft(workspace).parent == nil)
+    }
 }

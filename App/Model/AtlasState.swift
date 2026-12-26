@@ -137,7 +137,10 @@ enum FolderIntent: Sendable {
 extension Workspace {
     func requestFolder(under folder: Reference? = nil, grouping refs: [Reference] = []) {
         guard canSwitch, session != nil else { return }
-        prompt = Prompt(.organize(.new(parent: folder, grouping: refs)))
+        guard folder != nil || hasFolderDestination else { notice = Notice(WorkspaceError.stale); return }
+        let scope = focusedFolder?.ref
+        let target = folder ?? scope.flatMap { refs.contains($0) ? nil : $0 }
+        prompt = Prompt(.organize(.new(parent: target, grouping: refs)))
     }
 
     /// Opening content pushes a real reader visit after the current spatial selection.

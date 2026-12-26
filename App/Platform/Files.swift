@@ -71,7 +71,10 @@ enum FilePanels {
 }
 
 extension Workspace {
-    func chooseImport() { chooseImport(under: focusedFolder?.ref) }
+    func chooseImport() {
+        guard hasFolderDestination else { notice = Notice(WorkspaceError.stale); return }
+        chooseImport(under: focusedFolder?.ref)
+    }
 
     func chooseImport(under parent: Reference?) {
         guard canSwitch else { return }

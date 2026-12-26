@@ -118,6 +118,11 @@ final class AtlasModel {
 
     private func relayout(in workspace: Workspace, reveal id: UUID? = nil, retaining parent: UUID? = nil) {
         let before = parent == nil ? nil : layout
+        // An immediate new-note or import shortcut belongs to the requested branch
+        // even if its replacement layout is still being computed.
+        if let catalog, let layout, workspace.context.browsing == .worldTree {
+            workspace.atlasOrder = .tree(layout, destination: catalog.world.item(state.scope))
+        }
         let token = beginLayout()
         queuedSteps.removeAll()
         Task {
@@ -181,7 +186,7 @@ final class AtlasModel {
         guard mode.isSpatial, mode != .worldTree || (!computingLayout && layout?.scope == state.scope) else { return }
         let order: AtlasOrder
         if mode == .worldTree, let layout {
-            order = .tree(layout)
+            order = .tree(layout, destination: catalog.world.item(state.scope))
         } else {
             order = .timeline(catalog.axis(for: state), reversed: state.timeline.reversed)
         }

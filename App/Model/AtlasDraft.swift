@@ -50,8 +50,12 @@ struct AtlasDraft: Sendable {
 @MainActor
 extension Workspace {
     var focusedFolder: AtlasItem? {
-        guard context.browsing == .worldTree, case .tree(let layout) = atlasOrder else { return nil }
-        return layout.nodes.first?.item
+        guard context.browsing == .worldTree, case .tree(_, let destination) = atlasOrder else { return nil }
+        return destination
+    }
+
+    var hasFolderDestination: Bool {
+        context.browsing != .worldTree || atlasOrder?.mode == .worldTree
     }
 
     func requestRecord(_ kind: String, under folder: AtlasItem? = nil, at time: Int64? = nil) {
@@ -62,7 +66,7 @@ extension Workspace {
             notice = Notice(LibraryError.invalidRange)
             return
         }
-        guard mode != .worldTree || atlasOrder?.mode == mode else {
+        guard hasFolderDestination else {
             notice = Notice(WorkspaceError.stale)
             return
         }

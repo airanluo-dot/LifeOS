@@ -45,7 +45,7 @@ final class AtlasMemo {
 /// Reuse the projection's position map instead of materializing every reference on the
 /// main actor just to order the few records selected by the owner.
 enum AtlasOrder: Sendable {
-    case tree(WorldTree.Layout)
+    case tree(WorldTree.Layout, destination: AtlasItem?)
     case timeline(Chronology, reversed: Bool)
 
     var mode: Destination {
@@ -57,7 +57,7 @@ enum AtlasOrder: Sendable {
 
     private func position(_ ref: Reference) -> Int? {
         switch self {
-        case .tree(let layout):
+        case .tree(let layout, _):
             guard let rank = layout.lookup[ref.object], layout.nodes[rank].item?.ref == ref else { return nil }
             return rank
         case .timeline(let axis, let reversed):

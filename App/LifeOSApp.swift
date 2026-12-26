@@ -93,7 +93,7 @@ private struct LifeWindow: View {
             }
         }
         .dropDestination(for: URL.self) { urls, _ in
-            guard workspace.canSwitch, !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return false }
+            guard workspace.canSwitch, workspace.hasFolderDestination, !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return false }
             workspace.stage(urls, under: workspace.focusedFolder?.ref)
             return true
         } isTargeted: { hovering = $0 }

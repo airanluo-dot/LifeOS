@@ -36,7 +36,7 @@ struct LibraryCommands: Commands {
             Button(tr("Restore from Archive…")) { workspace?.chooseArchive() }
                 .disabled(!ready)
             Divider()
-            Button(tr("New Folder…")) { workspace?.requestFolder(under: workspace?.focusedFolder?.ref) }
+            Button(tr("New Folder…")) { workspace?.requestFolder() }
                 .keyboardShortcut("n", modifiers: [.command, .option, .shift])
                 .disabled(!opened)
             Button(tr("New Note…")) { workspace?.requestRecord("note") }
@@ -171,7 +171,7 @@ struct NewItemMenu: View {
                 }
             }
             Divider()
-            Button { workspace.requestFolder(under: workspace.focusedFolder?.ref) } label: {
+            Button { workspace.requestFolder() } label: {
                 Label(tr("New Folder…"), systemImage: "folder.badge.plus")
             }
             Button { workspace.chooseImport() } label: {
