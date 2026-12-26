@@ -17,6 +17,10 @@ struct WorkspaceSheet: View {
         case let .save(capture): CaptureEditor(workspace: workspace, capture: capture)
         case let .compare(original, latest):
             CompareSheet(workspace: workspace, original: original, latest: latest)
+        case let .batch(refs): BatchSheet(workspace: workspace, inputs: refs)
+        case let .reminder(refs): ReminderSheet(workspace: workspace, inputs: refs)
+        case let .scheduled(request):
+            ApprovalSheet(workspace: workspace, inputs: request.inputs, scheduled: request)
         case let .handoff(inputs): ApprovalSheet(workspace: workspace, inputs: inputs)
         case let .compose(sources): CompositionSheet(workspace: workspace, sources: sources)
         case let .migrated(candidates): MigrationChoices(workspace: workspace, candidates: candidates)

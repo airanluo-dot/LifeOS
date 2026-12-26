@@ -315,7 +315,11 @@ struct ScopedToolsTests {
                         _ = release.wait(timeout: .now() + 5)
                     })
             }
-            let started = await Task.detached { entered.wait(timeout: .now() + 5) == .success }.value
+            let started = await withCheckedContinuation { continuation in
+                DispatchQueue.global().async {
+                    continuation.resume(returning: entered.wait(timeout: .now() + 5) == .success)
+                }
+            }
             try #require(started)
             let request = try frame("slow", "tools/call", ["name": "lifeos_read", "arguments": ["ref": f.inputs[0].url.absoluteString]])
             let active = Task { await session.handle(request) }

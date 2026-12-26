@@ -106,6 +106,8 @@ enum Kind {
         case "selection": tr("Selection")
         case "trail": tr("Trail")
         case "relation": tr("Relation")
+        case "task": tr("Review group")
+        case "taskDefinition": tr("Review reminder")
         case "run": tr("Agent Run")
         case "review": tr("Review")
         case "artifact": tr("Report")
@@ -131,6 +133,8 @@ enum Kind {
         case "selection": Destination.selections.symbol
         case "trail": Destination.trails.symbol
         case "relation": "arrow.right"
+        case "task": "person.2"
+        case "taskDefinition": "bell"
         case "run": Destination.agents.symbol
         case "review": Destination.reviews.symbol
         case "artifact": Destination.reports.symbol

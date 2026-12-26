@@ -136,6 +136,10 @@ struct ReaderView: View {
             ImageReader(session: session, record: record)
         } else if record.kind == "canvas" {
             BoardView(workspace: workspace, record: record, editable: editable)
+        } else if record.kind == "taskDefinition", record.content.fields["task"] == "lifeos.review-trigger.v1" {
+            ReminderDetail(workspace: workspace, session: session, record: record)
+        } else if record.kind == "task", record.content.fields["task"] == "lifeos.review-batch.v1" {
+            BatchDetail(workspace: workspace, session: session, record: record)
         } else if record.kind == "run" {
             RunSummary(workspace: workspace, session: session, record: record)
         } else if ["review", "artifact"].contains(record.kind) {

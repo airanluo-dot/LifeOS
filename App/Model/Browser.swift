@@ -102,7 +102,9 @@ struct BrowserQuery: Equatable, Sendable {
         self.generation = generation
         section = context.browsing
         search = context.search
-        kind = section.kind ?? context.kind
+        if section == .agents, let chosen = context.kind, ["task", "taskDefinition"].contains(chosen) {
+            kind = chosen
+        } else { kind = section.kind ?? context.kind }
         occurred = section == .timeline && !context.recordedTime
         if section == .timeline && (context.historicalCutoff != nil || context.validOn != nil) {
             snapshot = TimeQuery(

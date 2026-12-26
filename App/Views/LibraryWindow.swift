@@ -72,6 +72,13 @@ struct LibraryWindow: View {
             }
         }
         .task(id: key) { await load(key) }
+        .task(id: session.reminder.active?.id) {
+            guard session.reminder.active != nil else { return }
+            while !Task.isCancelled {
+                await session.reminder.tick(in: session)
+                do { try await Task.sleep(for: .seconds(15)) } catch { break }
+            }
+        }
         .onChange(of: workspace.previewRequest) { preview() }
         .quickLookPreview($previewURL)
         .onChange(of: previewURL) { if previewURL == nil { quickLook = nil } }

@@ -102,7 +102,7 @@ struct BrowserView: View {
                     .help(tr("Filter by type"))
                 }
             }
-            if let kind = workspace.context.kind {
+            if let kind = workspace.context.kind, query.section != .agents {
                 Button { workspace.context.kind = nil } label: {
                     Label(Kind.name(kind), systemImage: "xmark.circle")
                 }.buttonStyle(.borderless).font(.caption)
@@ -126,8 +126,8 @@ struct BrowserView: View {
                 .controlSize(.small)
                 .popover(isPresented: $timeFilterOpen) { timeFilters }
             }
-            if query.section == .agents, !workspace.selection.isEmpty {
-                Button(tr("Review Evidence…")) { workspace.requestReview() }
+            if query.section == .agents {
+                ReviewControls(workspace: workspace, session: session)
             }
         }
         .padding(14)

@@ -80,13 +80,13 @@ jobs:
       - name: Run the Swift contract suite with Apple frameworks
         if: always()
         run: |
-          swift test
           xcrun swift -e 'import FoundationModels; print("On-device model:", SystemLanguageModel.default.availability)'
           if xcrun swift -e 'import FoundationModels; import Foundation; if case .available = SystemLanguageModel.default.availability { exit(0) }; exit(1)'; then
             ./script/model-review.sh --apple
           else
             echo "::notice::The on-device model is unavailable. No cloud fallback."
           fi
+          swift test
       - name: Export native UI test attachments
         if: always()
         run: |

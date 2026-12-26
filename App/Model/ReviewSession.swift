@@ -55,6 +55,7 @@ final class ReviewSession {
     private(set) var ticket: ReviewTicket?
     private(set) var excerpts: [Excerpt] = []
     private var engine: ReviewEngine?
+    private var scheduled = false
     private var attempt = UUID()
     private var session: OpenLibrary?
     var isActive: Bool { phase != .idle }
@@ -62,8 +63,12 @@ final class ReviewSession {
 
     /// The host previews the same projection that will be given to the engine on approval.
     /// No transcript context, title, original file, or unselected neighbor is passed to the provider.
-    func prepare(_ inputs: [Reference], in session: OpenLibrary, using provider: ReviewProvider) async throws {
+    func prepare(_ inputs: [Reference], in session: OpenLibrary, using provider: ReviewProvider, request: ReviewTicket? = nil) async throws {
         guard !isActive, (1...64).contains(inputs.count) else { throw ReviewError.invalidScope }
+        if let request {
+            guard request == session.reminder.pending, request.inputs == inputs, provider == .sources
+            else { throw ReviewError.invalidScope }
+        }
         let id = UUID()
         attempt = id
         phase = .preparing
@@ -85,14 +90,22 @@ final class ReviewSession {
                 guard size <= 131_072 else { throw ReviewError.overBudget }
                 previews.append(excerpt)
             }
-            let ticket = try await engine.prepare(inputs: inputs)
+            let ticket: ReviewTicket
+            if let request {
+                guard request == session.reminder.pending, request.expires > .now else {
+                    throw ReviewError.approvalRequired
+                }
+                ticket = request
+            } else { ticket = try await engine.prepare(inputs: inputs) }
             session.changed()
             guard id == attempt, !Task.isCancelled, size <= ticket.maxBytes else {
-                try await engine.revoke(ticket.id)
+                if request != nil { try await session.reminder.stop(in: session) }
+                else { try await engine.revoke(ticket.id) }
                 session.changed()
                 if size > ticket.maxBytes { throw ReviewError.overBudget }
                 throw CancellationError()
             }
+            scheduled = request != nil
             self.engine = engine
             self.ticket = ticket
             session.liveRuns.insert(ticket.id)
@@ -114,6 +127,9 @@ final class ReviewSession {
             session.changed()
             if attempt == id { reset() }
         }
+        if scheduled {
+            return try await session.reminder.approve(ticket, in: session, read: read, draft: draft)
+        }
         return try await engine.approve(ticket, read: read, draft: draft, send: false)
     }
 
@@ -126,11 +142,13 @@ final class ReviewSession {
             current?.changed()
             reset()
         }
-        if let ticket, let engine { try await engine.revoke(ticket.id) }
+        if scheduled, let current { try await current.reminder.stop(in: current) }
+        else if let ticket, let engine { try await engine.revoke(ticket.id) }
     }
 
     private func reset() {
         if let ticket { session?.liveRuns.remove(ticket.id) }
+        scheduled = false
         engine = nil
         ticket = nil
         excerpts = []

@@ -4,12 +4,30 @@ import SwiftUI
 @main
 struct LifeOSApp: App {
     @State private var shelf = LibraryShelf()
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openWindow) private var openWindow
+    @State private var checkedLaunch = false
 
     var body: some Scene {
-        WindowGroup(for: WindowSeed.self) { $seed in
+        WindowGroup(id: "workspace", for: WindowSeed.self) { $seed in
             LifeWindow(shelf: shelf, seed: seed)
         }
         .defaultSize(width: 1180, height: 790)
+        .defaultLaunchBehavior(.presented)
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            // Restoration can yield no visible scene after a force quit. Give AppKit the first
+            // opportunity, then ask the original WindowGroup to open once on initial activation.
+            guard phase == .active, !checkedLaunch else { return }
+            checkedLaunch = true
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(700))
+                if NSApp.isActive && !NSApp.windows.contains(where: {
+                    $0.canBecomeMain && ($0.isVisible || $0.isMiniaturized)
+                }) {
+                    openWindow(id: "workspace")
+                }
+            }
+        }
         .commands {
             SidebarCommands()
             LibraryCommands()

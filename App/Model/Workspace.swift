@@ -1,5 +1,6 @@
 import Foundation
 import LifeCore
+import LifeAgent
 import Observation
 
 struct Prompt: Identifiable {
@@ -12,6 +13,9 @@ struct Prompt: Identifiable {
         case save(Capture)
         case compare(Record, Record)
         case handoff([Reference])
+        case batch([Reference])
+        case reminder([Reference])
+        case scheduled(ReviewTicket)
         case compose([URL])
         case migrated([Reference])
         case pasteLink

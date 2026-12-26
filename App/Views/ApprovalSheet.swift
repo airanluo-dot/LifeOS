@@ -6,6 +6,7 @@ struct ApprovalSheet: View {
     @Environment(\.dismiss) private var dismiss
     let workspace: Workspace
     let inputs: [Reference]
+    var scheduled: ReviewTicket? = nil
     @State private var provider = ReviewProvider.sources
     @State private var read = false
     @State private var draft = false
@@ -27,7 +28,7 @@ struct ApprovalSheet: View {
                     ForEach(ReviewProvider.allCases) { method in
                         Text(method.title).tag(method)
                     }
-                }.disabled(review.isActive)
+                }.disabled(review.isActive || scheduled != nil)
                 Text(tr("Only the exact text shown in the next step can be used. There is no network or automatic model switch."))
                     .font(.callout).foregroundStyle(.secondary)
                 ScrollView {
@@ -124,7 +125,7 @@ struct ApprovalSheet: View {
         reviewedRestoration = false
         draft = false
         issue = nil
-        do { try await review.prepare(inputs, in: session, using: provider) }
+        do { try await review.prepare(inputs, in: session, using: provider, request: scheduled) }
         catch is CancellationError { }
         catch { issue = userMessage(error) }
     }
@@ -161,6 +162,14 @@ struct RunSummary: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             LabeledContent(tr("State"), value: state?.title ?? tr("Unknown"))
+            if let parent = fields["parentID"].flatMap(UUID.init(uuidString:)) {
+                Button(tr("Open Review Group")) {
+                    workspace.open(Reference(library: record.library, object: parent), reason: tr("Review group"))
+                }
+            }
+            if let request = session.reminder.pending, request.id == record.id {
+                Button(tr("Review Request…")) { workspace.prompt = Prompt(.scheduled(request)) }
+            }
             if let model = fields["model"] { LabeledContent(tr("Method"), value: model) }
             if let budget = fields["maxBytes"] { LabeledContent(tr("Input byte limit"), value: budget) }
             if let actual = fields["bytes"] { LabeledContent(tr("Input bytes used"), value: actual) }

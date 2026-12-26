@@ -51,6 +51,7 @@ final class OpenLibrary {
     let store: Library
     var generation = 0
     var liveRuns = Set<UUID>()
+    let reminder = ReviewReminder()
     private let folder: FolderAccess
 
     var url: URL { folder.url }
