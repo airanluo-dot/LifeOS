@@ -108,7 +108,8 @@ extension Library {
             if next.space == .restricted || next.content.excluded { return false }
             let live = try fetch(next.ref.latest)
             if live.content.excluded || live.space == .restricted { return false }
-            var targets = next.content.targets
+            // Containment is an owner-side placement, never a grant to read the children.
+            var targets = next.kind == "folder" ? [] : next.content.targets
             try derivationSources(of: next.id) { _, target in targets.append(target) }
             for target in targets {
                 guard let revision = target.revision else { throw LibraryError.corrupt }
@@ -124,7 +125,7 @@ extension Library {
         case .owner: record = try fetch(ref)
         case let .selection(allowed):
             guard ref.revision != nil, allowed.contains(ref), let visible = try? fetch(ref),
-                (try? eligible(visible)) == true else { throw LibraryError.unavailable }
+                visible.kind != "folder", (try? eligible(visible)) == true else { throw LibraryError.unavailable }
             record = visible
         }
         if record.content.deleted { throw LibraryError.deleted }

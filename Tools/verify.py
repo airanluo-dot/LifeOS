@@ -26,6 +26,7 @@ UUID_TEXT = re.compile("[0-9A-F]{8}-(?:[0-9A-F]{4}-){3}[0-9A-F]{12}")
 KIND = re.compile("[a-zA-Z0-9_.-]{1,160}")
 LOCATION = struct.Struct(">III32s")  # manifest chunk index, byte offset, length, SHA-256
 SPACES = ("personal", "study", "work", "restricted")
+NONMEMBERS = ("relation", "approval", "org.lifeos.origin-map", "org.lifeos.erasure")
 
 
 class Invalid(ValueError):
@@ -227,6 +228,31 @@ class MemoryIndex:
         self.fragments = {}
         self.receipts = {}
         self.covered = set()
+        self.folders = {}
+
+    def add_folder(self, r):
+        children = r["content"]["links"]
+        for child in children:
+            item = self.records[child["revision"]]
+            require(item["kind"] not in NONMEMBERS and item["content"]["fields"].get("deleted") != "true",
+                    "folder-target")
+        self.folders[r["id"]] = [child["object"] for child in children]
+
+    def check_folders(self):
+        parents, visited = {}, {}
+        for parent, children in self.folders.items():
+            for child in children:
+                require(child not in parents, "folder-multiple-parents")
+                parents[child] = parent
+        for start in self.folders:
+            current = start
+            while current in parents:
+                prior = visited.get(current)
+                require(prior != start, "folder-cycle")
+                if prior is not None:
+                    break
+                visited[current] = start
+                current = parents[current]
 
     def add_record(self, r, ids, location):
         obj, rev = r["id"], r["revision"]
@@ -273,8 +299,49 @@ class DiskIndex:
                                schema INTEGER, recorded INTEGER) WITHOUT ROWID;
             CREATE TABLE parts(rev BLOB, part BLOB, PRIMARY KEY(rev, part)) WITHOUT ROWID;
             CREATE TABLE requests(id BLOB PRIMARY KEY, loc BLOB) WITHOUT ROWID;
+            CREATE TABLE deleted(rev BLOB PRIMARY KEY) WITHOUT ROWID;
+            CREATE TABLE placements(parent BLOB, child BLOB, mark BLOB, PRIMARY KEY(parent,child)) WITHOUT ROWID;
+            CREATE INDEX parentOf ON placements(child);
             BEGIN;
         """)
+
+    def add_folder(self, r):
+        # A single move can append the destination before detaching the previous parent.
+        # Compare the final heads, never a transient intermediate snapshot.
+        parent = binary(r["id"])
+        self.db.execute("DELETE FROM placements WHERE parent=?", (parent,))
+        for ref in r["content"]["links"]:
+            child, rev = binary(ref["object"]), binary(ref["revision"])
+            kind = self.db.execute("SELECT kind FROM heads WHERE obj=?", (child,)).fetchone()
+            require(kind and kind[0] not in NONMEMBERS and
+                    not self.db.execute("SELECT 1 FROM deleted WHERE rev=?", (rev,)).fetchone(),
+                    "folder-target")
+            self.db.execute("INSERT INTO placements VALUES(?,?,NULL)", (parent, child))
+
+    def check_folders(self):
+        require(not self.db.execute("SELECT 1 FROM placements GROUP BY child HAVING count(*) > 1 LIMIT 1").fetchone(),
+                "folder-multiple-parents")
+        # Mark ancestor paths on disk. No recursion and no in-memory set proportional to depth.
+        cursor = b""
+        while True:
+            rows = self.db.execute("""
+                SELECT DISTINCT parent FROM placements WHERE parent>? ORDER BY parent LIMIT 1024
+                """, (cursor,)).fetchall()
+            if not rows:
+                return
+            for (start,) in rows:
+                current = start
+                while True:
+                    step = self.db.execute("SELECT parent,mark FROM placements WHERE child=?",
+                                           (current,)).fetchone()
+                    if not step:
+                        break
+                    require(step[1] != start, "folder-cycle")
+                    if step[1] is not None:
+                        break
+                    self.db.execute("UPDATE placements SET mark=? WHERE child=?", (start, current))
+                    current = step[0]
+            cursor = rows[-1][0]
 
     def location(self, source):
         if self.order is None:
@@ -297,6 +364,8 @@ class DiskIndex:
         else:
             inserted = self.db.execute("INSERT OR IGNORE INTO heads VALUES(?,?,?,?,?,?)", metadata)
             require(inserted.rowcount == 1, "history-chain")
+        if r["content"]["fields"].get("deleted") == "true":
+            self.db.execute("INSERT INTO deleted VALUES(?)", (rev,))
         if ids:
             self.db.executemany("INSERT INTO parts VALUES(?,?)", ((rev, binary(f)) for f in ids))
         if self.order is not None:
@@ -386,6 +455,16 @@ def validate_content(r, originals, check_ref):
         require(base64.b64encode(payload).decode("ascii") == c["payload"], "payload")
     for ref in c["links"]:
         check_ref(ref)
+    if r["kind"] == "folder":
+        title = c["title"]
+        require(r["schema"] == 1 and title not in (".", "..") and "/" not in title and "\\" not in title
+                and len(title.encode("utf-8")) <= 1024
+                and all(unicodedata.category(ch) not in ("Cc", "Cf") for ch in title)
+                and not c["text"] and not c["fragments"] and "payload" not in c and "original" not in c
+                and (c["fields"].get("deleted") != "true" or not c["links"]), "folder-shape")
+        children = {ref["object"] for ref in c["links"]}
+        require(len(children) == len(c["links"]) and r["id"] not in children and
+                all("fragment" not in ref for ref in c["links"]), "folder-target")
     if r["kind"] == "selection" and c["fields"].get("selection") == "1":
         require(payload is not None, "selection-payload")
         snapshot = parse(payload)
@@ -444,6 +523,8 @@ def inspect(folder, index=None):
         if "previous" in r:
             identifier(r["previous"])
         ids = validate_content(r, m["originals"], check_ref)
+        if r["kind"] == "folder":
+            index.add_folder(r)
         index.add_record(r, ids, location)
         if "original" in r["content"]:
             files.add(r["content"]["original"])
@@ -452,6 +533,7 @@ def inspect(folder, index=None):
         fragment_count += len(ids)
         total_links += len(r["content"]["links"]) + 2 * ("edge" in r["content"])
     require(len(files) == len(m["originals"]) and versions == m["versions"], "inventory")
+    index.check_folders()
     receipts = covered = 0
     for receipt, location in lines(folder, m["receipts"]):
         keys(receipt, "id fingerprint versions")

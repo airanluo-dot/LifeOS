@@ -232,6 +232,7 @@ extension Library {
                 if let hash = record.content.original { originals.insert(hash) }
                 versions += 1
             }
+            _ = try folderHierarchy()
             guard versions == m.versions, originals == Set(m.originals.keys) else { throw LibraryError.corrupt }
             try db.run("INSERT INTO metadata(key,value) VALUES('restored','true')")
             if m.partial { try db.run("INSERT INTO metadata(key,value) VALUES('partial','true')") }

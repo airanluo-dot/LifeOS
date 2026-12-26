@@ -12,10 +12,11 @@ enum FilePanels {
         return await panel.begin() == .OK
     }
 
-    static func files(_ title: String, multiple: Bool = false, types: [UTType] = []) async -> [URL] {
+    static func files(_ title: String, multiple: Bool = false, types: [UTType] = [],
+                      includeFolders: Bool = false) async -> [URL] {
         let panel = NSOpenPanel()
         panel.message = title
-        panel.canChooseDirectories = false
+        panel.canChooseDirectories = includeFolders
         panel.canChooseFiles = true
         panel.allowsMultipleSelection = multiple
         panel.resolvesAliases = false
@@ -70,12 +71,18 @@ enum FilePanels {
 }
 
 extension Workspace {
-    func chooseImport() {
+    func chooseImport() { chooseImport(under: nil) }
+
+    func chooseImport(under parent: Reference?) {
         guard canSwitch else { return }
+        let copy = session?.location.id
         Task {
-            let urls = await FilePanels.files(tr("Select files. To attach timed captions, include a matching SRT or VTT file."),
-                                              multiple: true)
-            if !urls.isEmpty { stage(urls) }
+            let urls = await FilePanels.files(
+                tr("Select files or folders. Keep SRT or VTT captions beside their matching media."),
+                multiple: true, includeFolders: true)
+            guard canSwitch, !urls.isEmpty else { return }
+            guard copy == session?.location.id else { notice = Notice(WorkspaceError.stale); return }
+            stage(urls, under: parent)
         }
     }
 

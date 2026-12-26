@@ -10,41 +10,52 @@ struct ImportSheet: View {
     init(workspace: Workspace, batch: ImportBatch) {
         self.workspace = workspace
         self.batch = batch
-        _selected = State(initialValue: Set(batch.items.filter { !$0.duplicate }.map(\.id)))
+        _selected = State(initialValue: batch.initialSelection)
+        _space = State(initialValue: batch.target?.space ?? .personal)
     }
 
     var body: some View {
-        ActionSheetBody(tr("Import Files"), confirm: fmt("Import %lld", selected.count),
+        ActionSheetBody(batch.hasFolders ? tr("Import Files and Folders") : tr("Import Files"), confirm: fmt("Import %lld", selected.count),
                         enabled: !selected.isEmpty, width: 540) {
             try await workspace.importBatch(batch, selected: selected, into: space)
         } content: {
             HStack {
-                Text(fmt("%lld files · %@", batch.items.count,
+                Text(fmt("%lld items · %@", batch.items.count,
                          ByteCountFormatter.string(fromByteCount: Int64(batch.totalBytes), countStyle: .file)))
                 Spacer()
                 SpacePicker(space: $space).fixedSize()
             }
+            if let target = batch.target {
+                LabeledContent(tr("Destination"), value: target.content.title).lineLimit(1)
+            }
+            if batch.skippedHidden > 0 {
+                Label(fmt("Skipped %lld hidden files or directories.", batch.skippedHidden),
+                      systemImage: "eye.slash").font(.callout).foregroundStyle(.secondary)
+            }
             List(batch.items) { entry in
                 Toggle(isOn: Binding(get: { selected.contains(entry.id) }, set: { on in
-                    if on { selected.insert(entry.id) } else { selected.remove(entry.id) }
+                    selected = batch.toggling(entry, on: on, selection: selected)
                 })) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Label(entry.item.content.title, systemImage: Kind.symbol(entry.item.kind))
-                            .lineLimit(2)
-                        if let subtitle = entry.subtitle {
-                            Text(fmt("%@ · %lld timed excerpts", subtitle, entry.item.content.fragments.count))
+                        Label(entry.path, systemImage: entry.isFolder ? "folder" : Kind.symbol(entry.kind))
+                            .lineLimit(2).truncationMode(.middle)
+                        if entry.isFolder {
+                            Text(tr("Folder · Select or clear its whole branch."))
                                 .font(.callout).foregroundStyle(.secondary)
-                        } else if ["audio", "video"].contains(entry.item.kind) {
+                        } else if let subtitle = entry.subtitle, entry.companion.map(selected.contains) == true {
+                            Text(fmt("%@ · %lld timed excerpts", subtitle, entry.content.fragments.count))
+                                .font(.callout).foregroundStyle(.secondary)
+                        } else if ["audio", "video"].contains(entry.kind) {
                             Text(tr("No unique, readable timed transcript matched. Media only."))
                                 .font(.callout).foregroundStyle(.secondary)
-                        } else if !entry.item.content.text.isEmpty {
-                            Text(verbatim: String(entry.item.content.text.prefix(160)))
+                        } else if !entry.content.text.isEmpty {
+                            Text(verbatim: String(entry.content.text.prefix(160)))
                                 .lineLimit(2).font(.callout).foregroundStyle(.secondary)
                         } else {
                             Text(tr("Original file")).font(.callout).foregroundStyle(.secondary)
                         }
                         if entry.duplicate {
-                            Text(tr("Matching bytes found. Select to keep a separate copy."))
+                            Text(tr("Matching bytes found. Keeping this item creates a separate record."))
                                 .font(.callout).foregroundStyle(.secondary)
                         }
                     }
@@ -52,8 +63,8 @@ struct ImportSheet: View {
                 .toggleStyle(.checkbox)
                 .padding(.vertical, 5)
             }
-            .frame(height: 255).listStyle(.inset)
-            Text(tr("Files are copied into this library. Matching captions are also preserved inside the media record."))
+            .frame(height: batch.target != nil || batch.skippedHidden > 0 ? 212 : 255).listStyle(.inset)
+            Text(tr("Only checked items are copied. Folders keep their hierarchy. Selected captions are also attached to matching media."))
                 .font(.callout).foregroundStyle(.secondary)
         }
     }

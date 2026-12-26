@@ -53,35 +53,58 @@ public actor Library {
         let fingerprint = try digest(encode(RequestBody(changes: changes, files: files, author: author,
                                                       reason: reason, validating: validating)))
         return try db.transaction(write: true) {
-            let records: [Record]
-            let markers = try erasureMarkers()
-            guard !markers.contains(where: { $0.requests.contains(request) }) else { throw LibraryError.repeatedRequest }
-            if let prior = try db.run("SELECT fingerprint,versions FROM receipts WHERE id=?", [.id(request)]).first {
-                guard prior[0].text == fingerprint, let data = prior[1].data else { throw LibraryError.repeatedRequest }
-                let refs = try JSONDecoder().decode([Reference].self, from: data)
-                records = try refs.map { try fetch($0) }
-            } else {
-                for (hash, bytes) in zip(files, originals) {
-                    try db.run("INSERT OR IGNORE INTO originals VALUES(?,?)", [.text(hash), .data(bytes)])
-                }
-                records = try changes.map { change in
-                    let record = try make(change, author: author, reason: reason)
-                    guard record.kind != ErasureMarker.kind,
-                        !markers.contains(where: { $0.objects.contains(record.id) })
-                    else { throw LibraryError.deleted }
-                    try append(record)
-                    return record
-                }
-                guard Set(files).isSubset(of: Set(records.compactMap(\.content.original))) else {
-                    throw LibraryError.invalidCommand
-                }
-                try db.run("INSERT INTO receipts VALUES(?,?,?)",
-                           [.id(request), .text(fingerprint), .data(try encode(records.map(\.ref)))])
-            }
-            for ref in validating { _ = try project(ref, as: .selection(validating)) }
-            try beforeCommit?()
-            return records
+            try apply(changes, originals: originals, files: files, author: author, reason: reason,
+                      request: request, fingerprint: fingerprint, validating: validating, beforeCommit: beforeCommit)
         }
+    }
+
+    /// Membership reads and writes share the same cross-process lock as a normal command.
+    /// This guards an item that has no parent at the start of a move as well as the target.
+    func editFolders(reason: String, _ plan: () throws -> [Change]) throws -> [Record] {
+        try db.transaction(write: true) {
+            let changes = try plan()
+            guard !changes.isEmpty else { return [] }
+            let body = RequestBody(changes: changes, files: [], author: "user", reason: reason, validating: [])
+            return try apply(changes, originals: [], files: [], author: "user", reason: reason,
+                             request: UUID(), fingerprint: digest(try encode(body)), validating: [], beforeCommit: nil)
+        }
+    }
+
+    private func apply(_ changes: [Change], originals: [Data], files: [String], author: String,
+                       reason: String, request: UUID, fingerprint: String, validating: [Reference],
+                       beforeCommit: (@Sendable () throws -> Void)?) throws -> [Record] {
+        let records: [Record]
+        let markers = try erasureMarkers()
+        guard !markers.contains(where: { $0.requests.contains(request) }) else { throw LibraryError.repeatedRequest }
+        if let prior = try db.run("SELECT fingerprint,versions FROM receipts WHERE id=?", [.id(request)]).first {
+            guard prior[0].text == fingerprint, let data = prior[1].data else { throw LibraryError.repeatedRequest }
+            let refs = try JSONDecoder().decode([Reference].self, from: data)
+            records = try refs.map { try fetch($0) }
+        } else {
+            for (hash, bytes) in zip(files, originals) {
+                try db.run("INSERT OR IGNORE INTO originals VALUES(?,?)", [.text(hash), .data(bytes)])
+            }
+            records = try changes.map { change in
+                let record = try make(change, author: author, reason: reason)
+                if record.kind == "folder", author != "user" { throw LibraryError.unavailable }
+                guard record.kind != ErasureMarker.kind,
+                    !markers.contains(where: { $0.objects.contains(record.id) })
+                else { throw LibraryError.deleted }
+                try append(record)
+                return record
+            }
+            guard Set(files).isSubset(of: Set(records.compactMap(\.content.original))) else {
+                throw LibraryError.invalidCommand
+            }
+            if records.contains(where: { $0.kind == "folder" }) {
+                _ = try folderHierarchy()
+            }
+            try db.run("INSERT INTO receipts VALUES(?,?,?)",
+                       [.id(request), .text(fingerprint), .data(try encode(records.map(\.ref)))])
+        }
+        for ref in validating { _ = try project(ref, as: .selection(validating)) }
+        try beforeCommit?()
+        return records
     }
 
     private func make(_ change: Change, author: String, reason: String) throws -> Record {
@@ -97,6 +120,10 @@ public actor Library {
             guard base.fragment == nil, base.revision != nil else { throw LibraryError.invalidReference }
             let current = try fetch(base.latest)
             guard current.revision == base.revision else { throw LibraryError.conflict }
+            if current.kind == "folder" && content.deleted {
+                // A folder cannot silently hide or reparent its children on removal.
+                guard current.content.links.isEmpty, content.links.isEmpty else { throw LibraryError.invalidCommand }
+            }
             if current.content.fields["locked"] == "true" {
                 var unlocked = current.content
                 unlocked.fields["locked"] = nil
@@ -133,9 +160,13 @@ public actor Library {
             throw LibraryError.conflict
         }
         for fragment in c.fragments { try fragment.validate(in: c) }
+        if record.kind == "folder" { try validateFolder(record) }
         for link in Set(try record.archiveTargets()) {
             guard link.revision != nil, link.library == id else { throw LibraryError.invalidLink }
-            _ = try fetch(link)
+            let target = try fetch(link)
+            if record.kind == "folder" {
+                guard Self.isAtlasKind(target.kind), !target.content.deleted else { throw LibraryError.invalidLink }
+            }
         }
         if let hash = c.original {
             guard Self.validHash(hash), try db.scalar("SELECT 1 FROM originals WHERE hash=?", [.text(hash)]) != nil

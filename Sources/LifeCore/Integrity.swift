@@ -119,6 +119,9 @@ extension Library {
                     report.flag("index.orphan.glyphs")
                 }
             }
+            do { _ = try folderHierarchy() }
+            catch is CancellationError { throw CancellationError() }
+            catch { report.flag("folder.hierarchy") }
             var receipted = Set<UUID>()
             try db.each("SELECT fingerprint,versions FROM receipts") { row in
                 guard let hash = row[0].text, Self.validHash(hash), let data = row[1].data,

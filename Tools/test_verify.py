@@ -134,6 +134,40 @@ class VerifierTests(unittest.TestCase):
                 with self.assertRaises((ValueError, KeyError, TypeError, AttributeError, OSError)):
                     verify.verify(path, bounded=bounded)
 
+    def test_folder_shapes_targets_and_single_parent(self):
+        self.sample.partial = True
+        self.sample.records.append(record(5, 16, "folder", text="", links=[reference(1, 11)]))
+        self.sample.write(self.a)
+        self.assertTrue(self.both(self.a)["valid"])
+        for content in [{"text": "unexpected"}, {"links": [reference(1, 11, 100)]},
+                        {"title": ".."}, {"fields": {"deleted": "true"}},
+                        {"links": [reference(4, 14)]}, {"links": [reference(1, 11), reference(1, 15)]}]:
+            with self.subTest(content=content):
+                broken = copy.deepcopy(self.sample)
+                broken.records[-1]["content"].update(content)
+                broken.write(self.b)
+                self.invalid(self.b)
+        duplicate = record(6, 17, "folder", text="", links=[reference(1, 15)])
+        self.sample.records.append(duplicate)
+        self.sample.write(self.b)
+        self.invalid(self.b)
+        # The same batch can insert a new membership before removing the original one.
+        self.sample.records.append(dict(record(5, 18, "folder", text=""), previous=uid(16)))
+        self.sample.write(self.a)
+        self.assertTrue(self.both(self.a)["valid"])
+
+    def test_folder_cycle_validation_is_iterative(self):
+        self.sample.partial = True
+        for index in range(1200):
+            links = [] if index == 0 else [reference(1999 + index, 3999 + index)]
+            self.sample.records.append(record(2000 + index, 4000 + index, "folder", text="", links=links))
+        self.sample.write(self.a)
+        self.assertTrue(self.both(self.a)["valid"])
+        self.sample.records.append(dict(record(2000, 6000, "folder", text="", links=[reference(3199, 5199)]),
+                                        previous=uid(4000)))
+        self.sample.write(self.b)
+        self.invalid(self.b)
+
     def test_historical_sample(self):
         result = self.both(SAMPLE, SAMPLE)
         self.assertTrue(result["equivalent"])
