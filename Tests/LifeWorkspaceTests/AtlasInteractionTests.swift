@@ -329,4 +329,62 @@ struct AtlasInteractionTests {
             #expect(abs(reduced - 0.5) < 1e-8)
         }
     }
+
+    @Test func revisitingReusesOnlyTheMatchingSnapshotAndKeepsCamerasLocal() async throws {
+        let (root, workspace, session, first) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let audio = try #require(first.catalog?.world.items.first { $0.kind == "audio" })
+        let original = try #require(session.atlasMemo.value)
+        first.handle(.select(audio.ref, extending: false), workspace: workspace)
+        first.handle(.zoom(3.5, CGPoint(x: 72, y: 132)), workspace: workspace)
+        let secondWindow = Workspace(shelf: workspace.shelf)
+        secondWindow.activate(session)
+        secondWindow.changeDestination(.worldTree)
+        secondWindow.context.atlas = workspace.context.atlas
+        let second = AtlasModel()
+        second.size = first.size
+        await second.load(secondWindow, session: session)
+        second.refreshOrder(in: secondWindow)
+        #expect(session.atlasMemo.value === original)
+        #expect(first.state.tree != second.state.tree)
+        #expect(secondWindow.focus == nil)
+        #expect(workspace.focus == audio.ref)
+        secondWindow.context.atlas = AtlasState()
+        let expanded = AtlasModel()
+        expanded.size = first.size
+        await expanded.load(secondWindow, session: session)
+        #expect((expanded.layout?.nodes.count ?? 0) > (first.layout?.nodes.count ?? 0))
+        #expect(first.layout?.nodes.count == original.layout.nodes.count)
+
+        // No OpenLibrary.changed() call. The storage check must detect an external writer.
+        let other = try Library(at: session.url.appendingPathComponent("Library.sqlite"))
+        let added = try await other.createFolder(title: "Another writer")
+        let after = AtlasModel()
+        await after.load(secondWindow, session: session)
+        #expect(after.layout?.node(added.id)?.item?.ref == added.ref)
+        #expect(session.atlasMemo.value?.stamp != original.stamp)
+        session.changed()
+        #expect(session.atlasMemo.value == nil)
+    }
+
+    @Test func multiSelectionUsesTheVisibleOrderAndDoesNotEnumerateOtherReferences() async throws {
+        let (root, workspace, _, model) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let nodes = try #require(model.layout?.nodes.compactMap { $0.item?.ref })
+        let chosen = Set([nodes[3], nodes[2], nodes[4]])
+        for ref in chosen { model.handle(.select(ref, extending: true), workspace: workspace) }
+        #expect(workspace.activeSelection == nodes.filter(chosen.contains))
+        workspace.changeDestination(.superTimeline)
+        model.state.showFoldersInTime = true
+        model.refreshOrder(in: workspace)
+        let axis = try #require(model.catalog?.axis(for: model.state))
+        let expected = axis.items.map(\.ref).filter(chosen.contains)
+        #expect(workspace.activeSelection == expected)
+        model.handle(.reverse, workspace: workspace)
+        model.refreshOrder(in: workspace)
+        #expect(workspace.activeSelection == expected.reversed())
+        workspace.changeDestination(.library)
+        #expect(workspace.atlasOrder == nil)
+    }
+
 }

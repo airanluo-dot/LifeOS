@@ -37,6 +37,19 @@ struct FolderHierarchy {
     }
 }
 
+/// A process-local observation of one SQLite connection. Deliberately non-Codable:
+/// it can invalidate a derived view but cannot identify, authorize, or link to content.
+public struct AtlasStamp: Equatable, Sendable {
+    fileprivate let instance: UUID
+    fileprivate let localChanges: Int64
+    fileprivate let dataVersion: Int64
+}
+
+public struct AtlasSnapshot: Sendable {
+    public let stamp: AtlasStamp
+    public let items: [AtlasItem]
+}
+
 extension Library {
     /// Identifies kinds eligible for owner diagrams. Does not grant access to any record.
     public static func isAtlasKind(_ kind: String) -> Bool {
@@ -69,6 +82,19 @@ extension Library {
         }
         try tree.validate()
         return tree
+    }
+
+    /// Check the cache and read rows in the same transaction. SQLite's total_changes
+    /// observes this connection, while data_version observes other writers. Neither
+    /// number may be compared across different connections or library copies.
+    public func atlasSnapshot(ifChangedSince stamp: AtlasStamp?) throws -> AtlasSnapshot? {
+        try db.transaction {
+            guard let local = try db.scalar("SELECT total_changes()")?.int,
+                  let other = try db.scalar("PRAGMA data_version")?.int else { throw LibraryError.corrupt }
+            let current = AtlasStamp(instance: instance, localChanges: local, dataVersion: other)
+            guard stamp != current else { return nil }
+            return try AtlasSnapshot(stamp: current, items: atlasItems())
+        }
     }
 
     /// One read snapshot, lightweight metadata only, with no UI page limit.

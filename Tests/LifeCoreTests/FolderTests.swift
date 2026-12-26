@@ -4,6 +4,35 @@ import Testing
 
 @Suite("Folder identity and placement")
 struct FolderTests {
+
+    @Test func atlasStampsDetectWritersAndCannotBeReusedAcrossConnections() async throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        let initial = try #require(try await f.db.atlasSnapshot(ifChangedSince: nil))
+        #expect(initial.items.isEmpty)
+        #expect(try await f.db.atlasSnapshot(ifChangedSince: initial.stamp) == nil)
+        let entry = try await f.db.commit([.create(kind: "file", content: Content(title: "Document"))],
+                                          reason: "Add file")[0]
+        let revised = try #require(try await f.db.atlasSnapshot(ifChangedSince: initial.stamp))
+        #expect(revised.items.map(\.ref) == [entry.ref])
+        #expect(try await f.db.atlasSnapshot(ifChangedSince: revised.stamp) == nil)
+
+        let second = try Library(at: f.file)
+        let independent = try #require(try await second.atlasSnapshot(ifChangedSince: revised.stamp))
+        #expect(independent.stamp != revised.stamp)
+        #expect(independent.items == revised.items)
+        let before = try await f.db.atlasSnapshot(ifChangedSince: revised.stamp)?.stamp ?? revised.stamp
+        let folder = try await second.createFolder(title: "Shared", children: [entry.ref])
+        let moved = try #require(try await f.db.atlasSnapshot(ifChangedSince: before))
+        #expect(moved.items.map(\.ref) == [folder.ref, entry.ref])
+        #expect(moved.items.last?.parent == folder.id)
+        #expect(try await f.db.atlasSnapshot(ifChangedSince: moved.stamp) == nil)
+
+        try await f.db.rebuild()
+        let rebuilt = try #require(try await f.db.atlasSnapshot(ifChangedSince: moved.stamp))
+        #expect(rebuilt.items == moved.items)
+    }
+
     @Test func hierarchyIsUnpagedAndPointsToCurrentChildrenWithoutRewritingPins() async throws {
         let f = try Fixture()
         defer { f.cleanup() }

@@ -52,6 +52,7 @@ final class OpenLibrary {
     var generation = 0
     var liveRuns = Set<UUID>()
     let reminder = ReviewReminder()
+    let atlasMemo = AtlasMemo()
     private let folder: FolderAccess
 
     var url: URL { folder.url }
@@ -62,7 +63,10 @@ final class OpenLibrary {
         self.folder = folder
     }
 
-    func changed() { generation &+= 1 }
+    func changed() {
+        atlasMemo.clear()
+        generation &+= 1
+    }
 }
 
 private final class WeakLibrary {

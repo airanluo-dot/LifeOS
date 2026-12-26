@@ -42,7 +42,12 @@ final class Workspace {
     let shelf: LibraryShelf
     private(set) var window: UUID
     private(set) var session: OpenLibrary?
-    var context = WindowContext() { didSet { scheduleSave() } }
+    var context = WindowContext() {
+        didSet {
+            if !context.browsing.isSpatial, atlasOrder != nil { atlasOrder = nil }
+            scheduleSave()
+        }
+    }
     var notice: Notice?
     var prompt: Prompt?
     private(set) var activity: String?
@@ -50,6 +55,7 @@ final class Workspace {
     var pinnedSource: Reference?
     var playOnOpen: Reference?
     var localOrder: [Reference] = []
+    var atlasOrder: AtlasOrder?
     var findRequest = UUID()
     var atlasCommand: AtlasCommand?
     var importFolderRequest: Reference?
@@ -71,8 +77,10 @@ final class Workspace {
     var selection: [Reference] { context.basket.items }
     var focus: Reference? { context.focus }
     var activeSelection: [Reference] {
-        if context.browsing.isSpatial && context.listSelection.count <= 1 {
-            return context.listSelection.first.map { [$0] } ?? []
+        if context.browsing.isSpatial {
+            if context.listSelection.count <= 1 { return context.listSelection.first.map { [$0] } ?? [] }
+            guard let atlasOrder, atlasOrder.mode == context.browsing else { return [] }
+            return atlasOrder.sorted(context.listSelection)
         }
         if context.listSelection.count > 1 {
             return localOrder.filter(context.listSelection.contains)
@@ -113,6 +121,7 @@ final class Workspace {
         pinnedSource = nil
         playOnOpen = nil
         localOrder = []
+        atlasOrder = nil
         atlasCommand = nil
         importFolderRequest = nil
         session = library
@@ -207,6 +216,10 @@ final class Workspace {
         pinnedSource = nil
         playOnOpen = nil
         localOrder = []
+        atlasOrder = nil
+        atlasCommand = nil
+        importFolderRequest = nil
+        session?.atlasMemo.clear()
         var state = WindowContext()
         state.copy = session?.location.id
         context = state
@@ -266,7 +279,7 @@ final class Workspace {
         var chosen = extending ? context.listSelection : []
         let primary: Reference?
         if extending && chosen.remove(ref) != nil {
-            primary = localOrder.first(where: chosen.contains) ?? chosen.min {
+            primary = atlasOrder?.sorted(chosen).first ?? chosen.min {
                 $0.object.uuidString < $1.object.uuidString
             }
         } else {

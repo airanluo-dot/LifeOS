@@ -16,6 +16,8 @@ final class AtlasModel {
     var layoutVersion = 0
     private var started = false
     private var loadedGeneration: Int?
+    private var projectionStamp: AtlasStamp?
+    private var projectionGeneration: Int?
     private var generation = UUID()
     private var layoutToken = UUID()
     private var computingLayout = false
@@ -42,13 +44,24 @@ final class AtlasModel {
         issue = nil
         defer { if request == generation { loading = false } }
         do {
-            let store = session.store
-            let items = try await store.atlasItems()
+            let prior = session.atlasMemo.value
+            let snapshot = try await session.store.atlasSnapshot(ifChangedSince: prior?.stamp)
             try Task.checkCancellation()
-            let job = Task.detached(priority: .userInitiated) { try AtlasCatalog(items: items) }
-            let newCatalog = try await withTaskCancellationHandler(operation: { try await job.value },
-                                                                   onCancel: { job.cancel() })
-            guard request == generation, !Task.isCancelled, workspace.session === session else { return }
+            let newCatalog: AtlasCatalog
+            let stamp: AtlasStamp
+            if let snapshot {
+                let job = Task.detached(priority: .userInitiated) { try AtlasCatalog(items: snapshot.items) }
+                newCatalog = try await withTaskCancellationHandler(operation: { try await job.value },
+                                                                    onCancel: { job.cancel() })
+                stamp = snapshot.stamp
+            } else if let prior {
+                newCatalog = prior.catalog
+                stamp = prior.stamp
+            } else { throw LibraryError.corrupt }
+            guard request == generation, sourceGeneration == session.generation,
+                  !Task.isCancelled, workspace.session === session else { return }
+            projectionStamp = stamp
+            projectionGeneration = sourceGeneration
             catalog = newCatalog
             state.collapsed = state.collapsed.filter { newCatalog.world.item($0)?.kind == "folder" }
             if newCatalog.world.item(state.scope)?.kind != "folder" { state.scope = nil }
@@ -80,17 +93,27 @@ final class AtlasModel {
     private func rebuild(_ token: UUID) async throws {
         guard let catalog, token == layoutToken else { throw CancellationError() }
         let options = state
-        let job = Task.detached(priority: .userInitiated) {
-            try catalog.world.layout(scope: options.scope, collapsed: options.collapsed)
-        }
-        layoutWork = job
         defer {
             if layoutToken == token { computingLayout = false; layoutWork = nil }
         }
-        let next = try await withTaskCancellationHandler(operation: { try await job.value },
-                                                         onCancel: { job.cancel() })
-        guard token == layoutToken else { throw CancellationError() }
-        layout = next
+        if let previous = sourceSession?.atlasMemo.value, previous.stamp == projectionStamp,
+           previous.layout.scope == options.scope, previous.collapsed == options.collapsed {
+            layout = previous.layout
+        } else {
+            let job = Task.detached(priority: .userInitiated) {
+                try catalog.world.layout(scope: options.scope, collapsed: options.collapsed)
+            }
+            layoutWork = job
+            let next = try await withTaskCancellationHandler(operation: { try await job.value },
+                                                             onCancel: { job.cancel() })
+            try Task.checkCancellation()
+            guard token == layoutToken, let session = sourceSession,
+                  session.generation == projectionGeneration, let stamp = projectionStamp else {
+                throw CancellationError()
+            }
+            layout = next
+            session.atlasMemo.store(.init(stamp: stamp, catalog: catalog, layout: next, collapsed: options.collapsed))
+        }
         layoutVersion &+= 1
     }
 
@@ -153,14 +176,13 @@ final class AtlasModel {
         guard let catalog, loadedGeneration == workspace.session?.generation else { return }
         let mode = workspace.context.browsing
         guard mode.isSpatial, mode != .worldTree || (!computingLayout && layout?.scope == state.scope) else { return }
-        let order: [Reference]
+        let order: AtlasOrder
         if mode == .worldTree, let layout {
-            order = layout.nodes.compactMap { $0.item?.ref }
+            order = AtlasOrder(mode: mode, rank: layout.lookup, reversed: false)
         } else {
-            let sequence = catalog.axis(for: state).items
-            order = state.timeline.reversed ? sequence.reversed().map(\.ref) : sequence.map(\.ref)
+            order = AtlasOrder(mode: mode, rank: catalog.axis(for: state).position, reversed: state.timeline.reversed)
         }
-        workspace.localOrder = order
+        workspace.atlasOrder = order
         let before = workspace.context.listSelection
         let retained = before.filter { ref in
             if mode == .worldTree { return layout?.node(ref.object)?.item?.ref == ref }
@@ -168,7 +190,7 @@ final class AtlasModel {
         }
         if before != retained {
             if let active = workspace.context.navigation.current?.ref, !retained.contains(active),
-               let fallback = order.first(where: retained.contains) {
+               let fallback = order.sorted(retained).first {
                 workspace.context.navigate(to: fallback, reason: mode.title)
             }
             workspace.context.listSelection = retained
