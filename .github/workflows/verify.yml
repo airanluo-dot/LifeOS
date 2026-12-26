@@ -1,0 +1,46 @@
+name: LifeOS contracts and native build
+on:
+  pull_request:
+  push:
+    branches: [main, codex/lifeos-foundation]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev libssl-dev
+      - run: ./script/validate.sh
+
+  mac-build:
+    if: github.event_name != 'push' || github.ref_name == 'main'
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - name: Inspect toolchain and compile Apple-only code
+        shell: bash
+        run: |
+          set -euo pipefail
+          for app in /Applications/Xcode_27*.app; do
+            if [ -d "$app" ]; then export DEVELOPER_DIR="$app/Contents/Developer"; fi
+          done
+          xcodebuild -version
+          sdk="$(xcrun --sdk macosx --show-sdk-version)"
+          if [[ ${sdk%%.*} -ge 27 ]]; then
+            ./script/build_and_run.sh --build
+            CONFIGURATION=Release ./script/build_and_run.sh --build
+          else
+            echo "::warning::SDK $sdk provides only a compatibility compile, not macOS 27 certification."
+            xcodebuild -project LifeOS.xcodeproj -scheme LifeOS -configuration Debug \
+              -destination 'generic/platform=macOS' CODE_SIGNING_ALLOWED=NO build
+          fi
