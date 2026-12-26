@@ -45,6 +45,7 @@ struct FolderSheet: View {
                 if !isMove {
                     HStack {
                         TextField(tr("Folder name"), text: $title).textFieldStyle(.roundedBorder)
+                            .accessibilityIdentifier("folder.name")
                         if !isRename { SpacePicker(space: $space).fixedSize() }
                     }
                 }
@@ -156,8 +157,12 @@ struct FolderContents: View {
                 }.fixedSize()
             }
             Divider()
+            if !historical && children.count < record.content.links.count && issue == nil {
+                Label(tr("This folder has items in Trash. Restore and move them before removing the folder."),
+                      systemImage: "trash").font(.callout).foregroundStyle(.secondary)
+            }
             if let issue { InlineIssue(text: issue) }
-            else if children.isEmpty {
+            else if children.isEmpty && record.content.links.isEmpty {
                 Text(tr("This folder is empty.")).foregroundStyle(.secondary)
             } else {
                 Text(historical ? tr("Items at this version") : fmt("%lld items", children.count)).font(.headline)

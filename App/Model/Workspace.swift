@@ -71,6 +71,9 @@ final class Workspace {
     var selection: [Reference] { context.basket.items }
     var focus: Reference? { context.focus }
     var activeSelection: [Reference] {
+        if context.browsing.isSpatial && context.listSelection.count <= 1 {
+            return context.listSelection.first.map { [$0] } ?? []
+        }
         if context.listSelection.count > 1 {
             return localOrder.filter(context.listSelection.contains)
         }
@@ -210,10 +213,41 @@ final class Workspace {
         guard destination == .overview || context.destination != destination || !context.search.isEmpty else { return }
         openRequest = UUID()
         playOnOpen = nil
+        let prior = context.focus
+        let keep = context.browsing.isSpatial && destination.isSpatial
         context.destination = destination
         context.search = ""
         context.kind = nil
-        context.listSelection = []
+        if !keep {
+            if destination.isSpatial, let prior, prior.fragment == nil {
+                context.listSelection = [prior]
+            } else {
+                context.listSelection = []
+            }
+        }
+    }
+
+    /// Native diagrams receive resolved, owner-only, pinned entries from the active snapshot.
+    /// Local selection is synchronous so a second click can never act on the just-deselected item.
+    @discardableResult
+    func selectAtlasItem(_ ref: Reference, extending: Bool) -> UUID? {
+        guard let session, session.store.id == ref.library, ref.revision != nil, ref.fragment == nil,
+              context.browsing.isSpatial else { return nil }
+        openRequest = UUID()
+        playOnOpen = nil
+        var chosen = extending ? context.listSelection : []
+        let primary: Reference?
+        if extending && chosen.remove(ref) != nil {
+            primary = localOrder.first(where: chosen.contains) ?? chosen.min {
+                $0.object.uuidString < $1.object.uuidString
+            }
+        } else {
+            chosen.insert(ref)
+            primary = ref
+        }
+        if let primary { context.navigate(to: primary, reason: context.browsing.title) }
+        context.listSelection = chosen
+        return primary?.object
     }
 
     /// Resolve against the active physical copy before pinning. A pasted URL never changes authority.
@@ -226,7 +260,8 @@ final class Workspace {
         guard self.session === session, openRequest == request else { return }
         switch resolved {
         case .exact(let excerpt), .historical(let excerpt):
-            context.navigate(to: excerpt.ref, reason: reason, as: destination)
+            let reader = destination ?? (context.browsing.isSpatial ? .library : nil)
+            context.navigate(to: excerpt.ref, reason: reason, as: reader)
         case .offline: throw LibraryError.offline
         case .deleted: throw LibraryError.deleted
         case .wrongLibrary: throw LibraryError.wrongLibrary

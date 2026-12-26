@@ -230,13 +230,14 @@ private struct LibrarySidebar: View {
     }
 
     var body: some View {
-        List(selection: selection) {
-            group(tr("Library"), [.overview, .library, .timeline, .worldTree, .superTimeline, .projects, .boards, .connections])
-            group(tr("Research"), [.claims, .bookmarks, .selections, .trails])
-            group(tr("Agent"), [.agents, .reviews, .reports])
-        }
-        .listStyle(.sidebar)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        VStack(spacing: 0) {
+            List(selection: selection) {
+                group(tr("Library"), [.overview, .library, .timeline, .worldTree, .superTimeline, .projects, .boards, .connections])
+                group(tr("Research"), [.claims, .bookmarks, .selections, .trails])
+                group(tr("Agent"), [.agents, .reviews, .reports])
+            }
+            .listStyle(.sidebar)
+            Divider()
             Menu {
                 Button(tr("New Library")) { workspace.create() }
                 Button(tr("Open Library Folder…")) { workspace.chooseLibrary() }

@@ -32,15 +32,21 @@ private struct TimelineMoment: Codable, Equatable, Sendable {
     }
 
     func shifted(_ amount: Double) -> Self {
-        let delta = fraction + amount
-        if delta.isNaN { return self }
-        // UInt64.max as Double rounds up to the first out-of-range number.
-        guard abs(delta) < Double(UInt64.max) else { return Self(delta > 0 ? .max : .min) }
-        let integral = delta.rounded(.toNearestOrAwayFromZero)
+        if amount.isNaN { return self }
+        // A single pointer gesture can cover more than 2^53 ms. Split off the integer step
+        // *before* adding the remainder, or the low bits of the focal instant get rounded away.
+        guard abs(amount) < Double(UInt64.max) else { return Self(amount > 0 ? .max : .min) }
+        let integral = amount.rounded(.toNearestOrEven)
         let here = Self.ordinal(whole), step = UInt64(abs(integral))
-        let (next, overflow) = delta < 0 ? here.subtractingReportingOverflow(step) : here.addingReportingOverflow(step)
-        if overflow { return Self(delta > 0 ? .max : .min) }
-        return Self(Self.stamp(next), fraction: delta - integral)
+        let (next, overflow) = amount < 0 ? here.subtractingReportingOverflow(step) : here.addingReportingOverflow(step)
+        if overflow { return Self(amount > 0 ? .max : .min) }
+        let remainder = fraction + (amount - integral)
+        // Consistently round a half-millisecond toward the later instant, even across zero.
+        let carry: Double = remainder >= 0.5 ? 1 : remainder < -0.5 ? -1 : 0
+        if carry < 0, next == .min { return Self(.min) }
+        if carry > 0, next == .max { return Self(.max) }
+        let result = carry < 0 ? next - 1 : carry > 0 ? next + 1 : next
+        return Self(Self.stamp(result), fraction: remainder - carry)
     }
 }
 
@@ -106,30 +112,32 @@ struct ChronologyViewport: Codable, Equatable, Sendable {
         let current = geometry(in: size, axis: axis, card: card)
         let requested = min(current.maximumZoom, max(0, value))
         guard zoom != requested else { return }
-        // Follow the lateral movement of the specific leaf under the pointer while time
-        // expands. The date under the pointer stays fixed independently of branch layout.
+        // A gesture over a leaf pins its hit point; a gesture over the axis or
+        // empty space pins the date instead. Keyboard navigation explicitly tracks dates.
         let hovered: ChronologyNode?
         if let id {
             hovered = axis.node(for: id, in: size, viewport: self, card: card)
         } else if abs(Double(point.x) - current.axisX) >= current.gap {
-            hovered = axis.layout(in: size, viewport: self, card: card).node(at: point)
+            hovered = axis.layout(in: size, viewport: self, card: card, foldEdges: true).node(at: point)
         } else {
             hovered = nil
         }
         zoom = requested
         let target = geometry(in: size, axis: axis, card: card)
-        if id != nil, let hovered {
-            // When a slider or keyboard action follows an event, use its original integer
-            // timestamp. A single gesture may span days or over 2^53 milliseconds.
-            let delta = target.direction * (target.originY - Double(hovered.anchor.y)) / target.unit
-            moment = TimelineMoment(hovered.timestamp).shifted(delta)
-        } else {
-            let distance = current.direction * (Double(point.y) - current.originY)
-            moment = target.translated(by: distance * (1 / current.unit - 1 / target.unit))
-        }
         if let hovered {
             let next = axis.placement(at: hovered.index, geometry: target)
+            // Do not feed the displaced label position back into the time scale. Compensate
+            // the new displacement on every pinch tick, including at the Int64 extrema.
+            let vertical = id == nil
+                ? next.shift + target.direction * (target.originY - Double(hovered.rect.midY))
+                : target.direction * (target.originY - Double(hovered.anchor.y))
+            moment = TimelineMoment(hovered.timestamp).shifted(vertical / target.unit)
             offsetX = target.clampedX(Double(hovered.attach.x) - target.width / 2 - Double(next.side) * next.distance)
+        } else {
+            // Compute the old instant once and solve the inverse projection at the new
+            // scale. Subtracting two nearly equal scale factors would accumulate date drift.
+            let focal = current.instant(at: Double(point.y))
+            moment = focal.shifted(target.direction * (target.originY - Double(point.y)) / target.unit)
         }
         // An explicit fit resets the pan. Reaching the minimum via pinch must never snap a
         // panned timeline to the middle or lose the event under the pointer.
@@ -165,6 +173,19 @@ struct ChronologyGeometry: Sendable {
     private let center: TimelineMoment
     private let limitX: Double
 
+    static func spineGap(for width: Double) -> Double {
+        min(92, max(44, width * 0.075))
+    }
+
+    /// Fit two complete sets of leaves on each side whenever possible. Narrow windows
+    /// keep readable type and fold the next set, rather than drawing cut-off labels.
+    static func card(in size: CGSize) -> CGSize {
+        let width = max(1, size.width)
+        let available = (width / 2 - spineGap(for: width) - 80) / 2
+        return CGSize(width: min(184, max(132, available)),
+                      height: min(54, max(44, size.height / 11)))
+    }
+
     fileprivate init(size: CGSize, axis: Chronology, card: CGSize, viewport: ChronologyViewport, moment: TimelineMoment?) {
         func dimension(_ value: CGFloat) -> Double {
             value.isFinite ? min(1e12, max(1, Double(value))) : 1
@@ -176,10 +197,10 @@ struct ChronologyGeometry: Sendable {
         self.height = height
         self.cardHeight = cardHeight
         self.cardWidth = cardWidth
-        let pitch = cardHeight + 14
+        let pitch = cardHeight + min(14, max(10, cardHeight - 40))
         self.pitch = pitch
-        bow = 18
-        gap = min(92, max(34, width * 0.098))
+        bow = 12
+        gap = Self.spineGap(for: width)
         stride = cardWidth + bow + 40
         first = axis.times.first ?? 0
         last = axis.times.last ?? first
@@ -221,8 +242,10 @@ struct ChronologyGeometry: Sendable {
         originY + direction * center.distance(to: time) * unit
     }
 
-    func time(_ y: Double) -> Int64 {
-        if !y.isFinite { return center.whole }
-        return center.shifted(direction * (y - originY) / unit).whole
+    fileprivate func instant(at y: Double) -> TimelineMoment {
+        if !y.isFinite { return center }
+        return center.shifted(direction * (y - originY) / unit)
     }
+
+    func time(_ y: Double) -> Int64 { instant(at: y).whole }
 }

@@ -188,6 +188,7 @@ struct ChronologyTests {
                 if step == 0 { viewport.fit() }
                 let f = axis.layout(in: size, viewport: viewport)
                 checkFrame(f)
+                guard checkRoutes(f) else { return }
                 var expected = Set<UUID>()
                 for item in axis.items {
                     guard let node = axis.node(for: item.id, in: size, viewport: viewport) else {
@@ -286,5 +287,189 @@ struct ChronologyTests {
         timings.sort()
         #expect(seen == 101)
         print("Chronology Swift geometry: N=\(count), setup-ms=\(preparation), projection-ms P50=\(timings[49]), P95=\(timings[94])")
+    }
+
+    @Test func repeatedPinchPreservesDisplacedLeafAtTheActualHitPoint() throws {
+        let data: [[Int64]] = [
+            [0, 0, 0, 0, 0, 0, 10_000],
+            [.min, .min, .min, .min, .min, .min, .max],
+            (0..<24).map { Int64($0 * 1_000) }
+        ]
+        for times in data {
+            let rows = times.enumerated().map { entry($0, time: $1, recorded: Int64($0)) }
+            let axis = Chronology(items: rows)
+            for reverse in [false, true] {
+                var viewport = ChronologyViewport()
+                viewport.reversed = reverse
+                let frame = axis.layout(in: room, viewport: viewport)
+                let leaf = try #require(frame.nodes.first { $0.index == 4 })
+                let point = CGPoint(x: leaf.rect.midX + 13, y: leaf.rect.midY - 8)
+                #expect(frame.node(at: point)?.id == leaf.id)
+                for _ in 0..<50 {
+                    viewport.magnify(by: 1.035, at: point, in: room, on: axis)
+                    let next = try #require(axis.layout(in: room, viewport: viewport).node(at: point))
+                    #expect(next.id == leaf.id)
+                    #expect(abs(next.rect.midY - leaf.rect.midY) < 0.0001)
+                    #expect(abs(next.rect.midX - leaf.rect.midX) < 0.0001)
+                }
+            }
+        }
+    }
+
+    /// Every cubic lies in the convex hull of its four knots. Subdivide ambiguously
+    /// overlapping hulls so this checks the whole curve, not just isolated sample points.
+    private func avoids(_ box: CGRect, _ a: CGPoint, _ b: CGPoint, _ c: CGPoint,
+                        _ d: CGPoint, depth: Int = 10) -> Bool {
+        if min(a.x, b.x, c.x, d.x) > box.maxX || max(a.x, b.x, c.x, d.x) < box.minX ||
+            min(a.y, b.y, c.y, d.y) > box.maxY || max(a.y, b.y, c.y, d.y) < box.minY { return true }
+        if depth == 0 { return false }
+        func half(_ p: CGPoint, _ q: CGPoint) -> CGPoint {
+            CGPoint(x: (p.x + q.x) / 2, y: (p.y + q.y) / 2)
+        }
+        let ab = half(a, b), bc = half(b, c), cd = half(c, d)
+        let abc = half(ab, bc), bcd = half(bc, cd)
+        let center = half(abc, bcd)
+        return avoids(box, a, ab, abc, center, depth: depth - 1)
+            && avoids(box, center, bcd, cd, d, depth: depth - 1)
+    }
+
+    private func checkRoutes(_ frame: ChronologyFrame) -> Bool {
+        for link in frame.branches {
+            for other in frame.nodes where other.id != link.id && other.side == link.side {
+                guard avoids(other.rect.insetBy(dx: -2, dy: -2), link.start, link.control1, link.control2, link.end)
+                else {
+                    let from = frame.nodes.first { $0.id == link.id }?.index ?? -1
+                    Issue.record("Branch \(from) intersects card \(other.index) \(other.rect) via \(link)")
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
+    @Test func irregularAndEquidistantBundlesRouteAroundInnerCards() {
+        let data: [[Int64]] = [
+            (0..<24).map { Int64($0 * 1000) },
+            [0, 0, 0, 0, 0, 0, 5, 6, 7, 8, 9, 10, 12, 13, 14, 15, 16, 17, 18, 19, 20, 100],
+            (0..<24).map { _ in Int64(0) }
+        ]
+        for times in data {
+            let axis = Chronology(items: times.enumerated().map { entry($0, time: $1, recorded: Int64($0)) })
+            for reverse in [false, true] {
+                var viewport = ChronologyViewport()
+                viewport.reversed = reverse
+                for size in [room, CGSize(width: 3600, height: 590)] {
+                    for step in 0...60 {
+                        viewport.zoom = Double(step) / 20
+                        if !checkRoutes(axis.layout(in: size, viewport: viewport)) { return }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test func blankAndAxisPinchesHoldTheSameTimeAcrossBothDirectionsAndExtremes() {
+        let axis = Chronology(items: [entry(0, time: .min), entry(1, time: .max)])
+        for reversed in [false, true] {
+            for y in [145.0, 243, 347, 429.5] {
+                for x in [20.0, 470.0] {
+                    var view = ChronologyViewport()
+                    view.reversed = reversed
+                    let point = CGPoint(x: x, y: y)
+                    let initial = axis.layout(in: room, viewport: view)
+                    #expect(initial.node(at: point) == nil)
+                    let stamp = initial.time(atY: point.y)
+                    for _ in 0..<1200 {
+                        view.magnify(by: 1.035, at: point, in: room, on: axis)
+                    }
+                    let enlarged = axis.layout(in: room, viewport: view)
+                    #expect(enlarged.time(atY: point.y) == stamp)
+                    for _ in 0..<1200 {
+                        view.magnify(by: 1 / 1.035, at: point, in: room, on: axis)
+                    }
+                    let returned = axis.layout(in: room, viewport: view)
+                    #expect(returned.time(atY: point.y) == stamp)
+                    #expect(abs(returned.y(for: .min) - initial.y(for: .min)) < 0.00001)
+                }
+            }
+        }
+    }
+
+    @Test func shortWindowHasCompleteLabelsAndTheSparseTailReturnsToTheSpine() throws {
+        // A busy morning, then sparse dates and three records added months later.
+        let days: [Int64] = [0, 0, 0, 0, 0, 0, 1, 3, 7, 14, 25, 52, 87, 125, 178, 178, 178]
+        let axis = Chronology(items: days.enumerated().map { i, d in
+            entry(i, time: d * 86_400_000 + (i == 5 ? 3_600_000 : 0), recorded: Int64(i))
+        })
+        let size = CGSize(width: 834, height: 481)
+        let card = ChronologyGeometry.card(in: size)
+        var viewport = ChronologyViewport()
+        for reverse in [false, true] {
+            viewport.reversed = reverse
+            let frame = axis.layout(in: size, viewport: viewport, card: card, foldEdges: true)
+            checkFrame(frame)
+            #expect(checkRoutes(frame))
+            #expect(frame.nodes.count == days.count)
+            #expect(frame.folds.isEmpty)
+            let safe = CGRect(origin: .zero, size: size).insetBy(dx: 8, dy: 8)
+            #expect(frame.nodes.allSatisfy { safe.contains($0.rect) && frame.opacity(of: $0) == 1 })
+            #expect(frame.nodes.contains { $0.lane > 0 })
+        }
+    }
+
+    @Test func foldedRangesCountEveryLeafAndPanInBothDirections() throws {
+        let sequence = (0..<12_000).map { entry($0, time: 0, recorded: Int64($0)) }
+        let axis = Chronology(items: sequence)
+        for width in [415.0, 660, 834, 1_900] {
+            let size = CGSize(width: width, height: 481)
+            let card = ChronologyGeometry.card(in: size)
+            for onLeft in [true, false] {
+                var view = ChronologyViewport()
+                var seen = Set<Int>()
+                for _ in 0..<6 {
+                    let frame = axis.layout(in: size, viewport: view, card: card, foldEdges: true)
+                    checkFrame(frame)
+                    #expect(checkRoutes(frame))
+                    #expect(frame.folds.count <= 4)
+                    #expect(frame.foldMarks(on: axis).count <= 2)
+                    #expect(frame.nodes.allSatisfy { frame.opacity(of: $0) > 0 })
+                    var membership = Set(frame.nodes.map(\.index))
+                    for folded in frame.folds {
+                        for k in 0..<folded.count { membership.insert(folded.index(k)) }
+                    }
+                    #expect(membership.count == sequence.count)
+                    let before = seen.count
+                    seen.formUnion(frame.nodes.map(\.index))
+                    #expect(seen.count > before)
+                    let delta = try #require(frame.step(onLeft: onLeft, axis: axis))
+                    view.pan(by: delta, in: size, on: axis, card: card)
+                }
+
+                view.pan(by: CGSize(width: onLeft ? -1e9 : 1e9, height: 0), in: size, on: axis, card: card)
+                let beyond = axis.layout(in: size, viewport: view, card: card, foldEdges: true)
+                let step = try #require(beyond.step(onLeft: onLeft, axis: axis))
+                view.pan(by: step, in: size, on: axis, card: card)
+                let returned = axis.layout(in: size, viewport: view, card: card, foldEdges: true)
+                #expect(!returned.nodes.isEmpty)
+            }
+        }
+    }
+
+    @Test func foldedMarksStayAtTheirRealTimes() throws {
+        let axis = Chronology(items: (0..<120).map { entry($0, time: Int64($0 / 24) * 200) })
+        let size = CGSize(width: 600, height: 668)
+        let card = ChronologyGeometry.card(in: size)
+        for reverse in [false, true] {
+            var view = ChronologyViewport()
+            view.reversed = reverse
+            let frame = axis.layout(in: size, viewport: view, card: card, foldEdges: true)
+            let marks = frame.foldMarks(on: axis)
+            for i in 0..<5 {
+                let y = frame.y(for: Int64(i) * 200)
+                for side in [-1, 1] {
+                    #expect(marks.contains { $0.side == side && $0.y == y })
+                }
+            }
+        }
     }
 }

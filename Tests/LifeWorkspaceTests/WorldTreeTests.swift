@@ -82,6 +82,21 @@ struct WorldTreeTests {
         #expect(branch.edges(through: range).contains(4096))
     }
 
+    @Test func mixedWideFoldersNeverFlattenIntoASingleStrip() throws {
+        let parent = item("folder")
+        let rows = (0..<10_000).map { _ in item() }
+        let arranged = try WorldTree(rows + [parent, item(parent: parent.id)]).layout()
+        let room = CGSize(width: 940, height: 590)
+        var camera = TreeViewport()
+        let scale = camera.scale(in: room, for: arranged)
+        let full = camera.rect(in: room, on: arranged)
+        #expect(arranged.bounds.height * scale > 280)
+        #expect(arranged.visible(in: full, scale: scale).count == arranged.nodes.count)
+        #expect(Set(arranged.edges(through: full)).count == arranged.nodes.count - 1)
+        camera.reveal(arranged.nodes[0], in: room, on: arranged)
+        #expect(arranged.edges(through: camera.rect(in: room, on: arranged)).count < 512)
+    }
+
     @Test func arbitraryFractionalScaleKeepsThePointerOverTheSameContent() throws {
         let world = try WorldTree((0..<35).map { _ in item() })
         let layout = try world.layout()

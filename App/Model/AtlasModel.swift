@@ -13,14 +13,18 @@ final class AtlasModel {
     var loading = false
     var issue: String?
     var showIndex = false
-    var indexQuery = ""
+    var layoutVersion = 0
     private var started = false
+    private var loadedGeneration: Int?
     private var generation = UUID()
     private var layoutToken = UUID()
+    private var computingLayout = false
+    @ObservationIgnored private var layoutWork: Task<WorldTree.Layout, Error>?
     private var pending: AtlasAction?
 
     func load(_ workspace: Workspace, session: OpenLibrary) async {
         let request = UUID()
+        let sourceGeneration = session.generation
         generation = request
         if !started {
             state = workspace.context.atlas ?? AtlasState()
@@ -42,8 +46,13 @@ final class AtlasModel {
             state.collapsed = state.collapsed.filter { newCatalog.world.item($0)?.kind == "folder" }
             if newCatalog.world.item(state.scope)?.kind != "folder" { state.scope = nil }
             if newCatalog.world.item(selected) == nil { selected = nil }
-            try await rebuild()
-            guard generation == request, !Task.isCancelled else { return }
+            let token = beginLayout()
+            try await rebuild(token)
+            guard generation == request, sourceGeneration == session.generation, !Task.isCancelled else { return }
+            loadedGeneration = sourceGeneration
+            let current = workspace.context.listSelection.filter { newCatalog.world.item($0.object)?.ref == $0 }
+            if current != workspace.context.listSelection { workspace.context.listSelection = current }
+            selected = workspace.focus?.object
             if let action = pending ?? workspace.atlasCommand?.action {
                 pending = nil
                 workspace.atlasCommand = nil
@@ -53,23 +62,35 @@ final class AtlasModel {
         catch { if generation == request { issue = userMessage(error) } }
     }
 
-    private func rebuild() async throws {
-        guard let catalog else { return }
-        let token = UUID()
-        layoutToken = token
+    private func beginLayout() -> UUID {
+        layoutWork?.cancel()
+        layoutToken = UUID()
+        computingLayout = true
+        return layoutToken
+    }
+
+    private func rebuild(_ token: UUID) async throws {
+        guard let catalog, token == layoutToken else { throw CancellationError() }
         let options = state
         let job = Task.detached(priority: .userInitiated) {
             try catalog.world.layout(scope: options.scope, collapsed: options.collapsed)
         }
+        layoutWork = job
+        defer {
+            if layoutToken == token { computingLayout = false; layoutWork = nil }
+        }
         let next = try await withTaskCancellationHandler(operation: { try await job.value },
                                                          onCancel: { job.cancel() })
-        if token == layoutToken { layout = next }
+        guard token == layoutToken else { throw CancellationError() }
+        layout = next
+        layoutVersion &+= 1
     }
 
     private func relayout(reveal id: UUID? = nil) {
+        let token = beginLayout()
         Task {
             do {
-                try await rebuild()
+                try await rebuild(token)
                 if let id, let layout, let node = layout.node(id) {
                     state.tree.reveal(node, in: size, on: layout)
                 }
@@ -78,12 +99,64 @@ final class AtlasModel {
         }
     }
 
-    func axisCard() -> CGSize {
-        CGSize(width: min(184, max(124, size.width * 0.18)), height: 54)
+    func axisCard(in viewport: CGSize? = nil) -> CGSize {
+        ChronologyGeometry.card(in: viewport ?? size)
+    }
+
+    /// Recompute horizontal translation from a visible item's identity when a window or
+    /// inspector changes the packing width. Retaining a raw x offset can strand distant lanes.
+    func resize(to next: CGSize, mode: Destination) {
+        guard next.width > 0, next.height > 0, next.width.isFinite, next.height.isFinite else { return }
+        defer { size = next }
+        guard next != size, let catalog, size.width > 0, size.height > 0 else { return }
+        let axis = catalog.axis(for: state)
+        let old = axis.layout(in: size, viewport: state.timeline, card: axisCard(), foldEdges: true)
+        let pin = old.nodes.first(where: { $0.id == selected }) ?? old.nodes.min { a, b in
+            abs(a.rect.midX - size.width / 2) < abs(b.rect.midX - size.width / 2)
+        }
+        guard let pin, let moved = axis.node(for: pin.id, in: next, viewport: state.timeline, card: axisCard(in: next))
+        else { return }
+        let nextBounds = CGRect(origin: .zero, size: next)
+        if state.timeline.offsetX == 0, state.timeline.zoom == 0, nextBounds.intersects(moved.rect) { return }
+        let targetX = next.width * pin.rect.midX / size.width
+        let targetY = next.height * pin.rect.midY / size.height
+        let dx = state.timeline.offsetX != 0 || !nextBounds.intersects(moved.rect) ? targetX - moved.rect.midX : 0
+        let dy = state.timeline.zoom > 0 ? targetY - moved.rect.midY : 0
+        // The new geometry may already have clamped a very distant horizontal offset.
+        // Rebase before applying the delta measured in that geometry.
+        state.timeline.offsetX = Double(moved.anchor.x - next.width / 2)
+        state.timeline.pan(by: CGSize(width: dx, height: dy), in: next, on: axis, card: axisCard(in: next))
+    }
+
+    func refreshOrder(in workspace: Workspace) {
+        guard let catalog, loadedGeneration == workspace.session?.generation else { return }
+        let mode = workspace.context.browsing
+        guard mode.isSpatial, mode != .worldTree || (!computingLayout && layout?.scope == state.scope) else { return }
+        let order: [Reference]
+        if mode == .worldTree, let layout {
+            order = layout.nodes.compactMap { $0.item?.ref }
+        } else {
+            let sequence = catalog.axis(for: state).items
+            order = state.timeline.reversed ? sequence.reversed().map(\.ref) : sequence.map(\.ref)
+        }
+        workspace.localOrder = order
+        let before = workspace.context.listSelection
+        let retained = before.filter { ref in
+            if mode == .worldTree { return layout?.node(ref.object)?.item?.ref == ref }
+            return catalog.axis(for: state).item(id: ref.object)?.ref == ref
+        }
+        if before != retained {
+            if let active = workspace.context.navigation.current?.ref, !retained.contains(active),
+               let fallback = order.first(where: retained.contains) {
+                workspace.context.navigate(to: fallback, reason: mode.title)
+            }
+            workspace.context.listSelection = retained
+        }
+        selected = workspace.focus?.object
     }
 
     func timeFrame() -> ChronologyFrame? {
-        catalog?.axis(for: state).layout(in: size, viewport: state.timeline, card: axisCard())
+        catalog?.axis(for: state).layout(in: size, viewport: state.timeline, card: axisCard(), foldEdges: true)
     }
 
     func items(for mode: Destination) -> [AtlasItem] {
@@ -149,7 +222,7 @@ final class AtlasModel {
             state.tree.magnify(by: factor, at: anchor ?? onScreen ?? center, in: size, on: layout)
         } else {
             let axis = catalog.axis(for: state)
-            let frame = axis.layout(in: size, viewport: state.timeline, card: axisCard())
+            let frame = axis.layout(in: size, viewport: state.timeline, card: axisCard(), foldEdges: true)
             let current = frame.nodes.first(where: { $0.id == selected })
             let nearest = frame.nodes.min { abs($0.anchor.y - center.y) < abs($1.anchor.y - center.y) }
             let pivot = anchor ?? current?.anchor ?? nearest?.anchor ?? center
@@ -161,7 +234,10 @@ final class AtlasModel {
     func handle(_ action: AtlasAction, workspace: Workspace) {
         let mode = workspace.context.browsing
         guard mode.isSpatial else { return }
-        guard let catalog, let layout else { pending = action; return }
+        guard let catalog, let layout, loadedGeneration == workspace.session?.generation else {
+            pending = action
+            return
+        }
         let isTree = mode == .worldTree
         let world = catalog.world, axis = catalog.axis(for: state)
         switch action {
@@ -199,20 +275,21 @@ final class AtlasModel {
             guard world.item(id)?.kind == "folder" else { return }
             state.treeList = false
             state.focus(id, in: world)
-            selected = id
+            if let item = world.item(id) { selected = workspace.selectAtlasItem(item.ref, extending: false) }
             relayout()
         case .fold(let id):
+            if let item = world.item(id) {
+                selected = workspace.selectAtlasItem(item.ref, extending: false)
+            }
             state.toggle(id, in: world)
             state.tree.fit()
             relayout()
         case let .select(id, extending):
             guard let item = world.item(id) else { return }
-            selected = id
-            workspace.selectAtlasItem(item.ref, extending: extending)
+            selected = workspace.selectAtlasItem(item.ref, extending: extending)
         case let .open(id):
             guard let item = world.item(id) else { return }
             if item.kind == "folder" && isTree {
-                workspace.selectAtlasItem(item.ref, extending: false)
                 handle(.focus(id), workspace: workspace)
             } else {
                 workspace.context.atlas = state
@@ -234,9 +311,10 @@ final class AtlasModel {
         case let .next(step):
             if isTree {
                 let count = layout.nodes.count
-                guard count > 1 else { return }
-                let start = selected.flatMap { layout.lookup[$0] } ?? (step > 0 ? 0 : count)
-                if let id = layout.nodes[max(1, min(count - 1, start + step))].item?.id {
+                let lower = layout.scope == nil ? 1 : 0
+                guard count > lower else { return }
+                let start = selected.flatMap { layout.lookup[$0] } ?? (step > 0 ? lower - 1 : count)
+                if let id = layout.nodes[max(lower, min(count - 1, start + step))].item?.id {
                     handle(.reveal(id), workspace: workspace)
                 }
             } else {

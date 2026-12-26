@@ -105,7 +105,7 @@ struct RecordEditor: View {
         _text = State(initialValue: record?.content.text ?? "")
         _space = State(initialValue: record?.space ?? .personal)
         _scope = State(initialValue: record?.content.fields["scope"] ?? "")
-        _hasDate = State(initialValue: record?.content.occurredMS != nil || kind == "event")
+        _hasDate = State(initialValue: EventDateEditor.hasDate(record?.content, kind: kind))
         _occurrence = State(initialValue: record?.content.occurredMS?.instant ?? .now)
         _disallowMemory = State(initialValue: record?.content.fields["memory"] == "excluded")
     }
@@ -168,12 +168,7 @@ struct RecordEditor: View {
         if !["quarantined", "lockedOut"].contains(body.fields["memory"]) {
             body.fields["memory"] = disallowMemory ? "excluded" : nil
         }
-        if !hasDate { body.occurredMS = nil; body.timeZone = nil }
-        else if body.occurredMS?.instant != occurrence {
-            body.occurredMS = Int64((occurrence.timeIntervalSince1970 * 1_000).rounded())
-            body.timeZone = TimeZone.current.identifier
-            body.precision = "minute"
-        }
+        try EventDateEditor.apply(hasDate ? occurrence : nil, to: &body)
         if let record {
             try await workspace.write(.revise(base: record.ref, content: body), reason: reason, request: request)
         } else {

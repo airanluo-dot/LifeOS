@@ -43,7 +43,7 @@ struct Chronology: Sendable {
 
     /// Within a group, take the midpoint between forward and backward minimum-spacing passes.
     /// Only relative differences enter the extrema, preserving nearby instants at enormous zoom.
-    private func displacement(at index: Int, unit: Double, pitch: Double) -> Double {
+    func displacement(at index: Int, unit: Double, pitch: Double) -> Double {
         let first = (index / 6) * 6 + index % 2
         let end = min(first + 6, times.count)
         var down = 0.0, up = 0.0
@@ -147,7 +147,7 @@ struct ChronologyRuns: Sendable {
     /// agree at both endpoints. Under compression every colliding pair is at least one lane apart.
     func multiplier(_ index: Int, threshold: Double) -> Double {
         if index == 0 { return 0 }
-        let t = min(1, max(0, (maxima[base + index] / threshold - 1) / 0.65))
+        let t = min(1, max(0, (maxima[base + index] / threshold - 1) / 0.40))
         return min(1, (1 - t) * (1 - t) * (1 + 2 * t))
     }
 

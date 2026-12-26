@@ -66,6 +66,7 @@ struct WorldTree: Sendable {
         let folded: Bool
         let reach: CGFloat
         let spineX: CGFloat?
+        let continuationY: CGFloat?
         var width: CGFloat { item == nil ? 192 : (item?.kind == "folder" ? 162 : 154) }
         var height: CGFloat { item == nil ? 54 : (item?.kind == "folder" ? 46 : 42) }
         var rect: CGRect { CGRect(x: center.x - width * 0.5, y: center.y - height * 0.5, width: width, height: height) }
@@ -79,18 +80,20 @@ struct WorldTree: Sendable {
         // Spatial lanes are sorted by x. Neither camera movement nor gestures rebuild the hierarchy.
         let stripes: [Int: [Int]]
         let edgeStripes: [Int: [Int]]
+        let longEdges: [Int]
         private static let stripe: CGFloat = 120
 
         fileprivate init(nodes: [Node], lookup: [UUID: Int], bounds: CGRect, scope: UUID?) {
             var rows: [Int: [Int]] = [:], edges: [Int: [Int]] = [:]
+            var longEdges = [Int]()
             for i in nodes.indices {
                 let n = nodes[i]
                 let line = Int(floor(n.center.y / Self.stripe))
                 rows[line, default: []].append(i)
                 if let parent = n.parent {
-                    // Very tall stems are shared; index the tip and the initial junction, not each intervening row.
-                    let top = Int(floor(nodes[parent].center.y / Self.stripe))
-                    for j in line...min(line + 2, top) { edges[j, default: []].append(i) }
+                    let top = Int(floor((n.continuationY ?? nodes[parent].center.y) / Self.stripe))
+                    if top - line > 3 { longEdges.append(i) }
+                    else { for j in line...top { edges[j, default: []].append(i) } }
                 }
             }
             for key in rows.keys { rows[key]?.sort { nodes[$0].center.x < nodes[$1].center.x } }
@@ -100,6 +103,7 @@ struct WorldTree: Sendable {
             self.scope = scope
             self.stripes = rows
             self.edgeStripes = edges
+            self.longEdges = longEdges
         }
 
         func edges(through viewport: CGRect) -> [Int] {
@@ -112,12 +116,17 @@ struct WorldTree: Sendable {
                     let node = nodes[index]
                     guard let parent = node.parent else { continue }
                     let x = node.spineX ?? node.center.x
-                    let a = node.spineX != nil && nodes[parent].center.y - node.center.y >= 180
-                        ? x : nodes[parent].center.x
+                    let a = node.continuationY == nil ? nodes[parent].center.x : x
                     if min(a, x, node.center.x) <= region.maxX && max(a, x, node.center.x) >= region.minX {
                         result.append(index)
                     }
                 }
+            }
+            for index in longEdges {
+                let node = nodes[index]
+                guard let x = node.spineX, let y = node.continuationY else { continue }
+                if min(x, node.center.x) <= region.maxX, max(x, node.center.x) >= region.minX,
+                   node.center.y <= region.maxY, y >= region.minY { result.append(index) }
             }
             return result
         }
@@ -128,28 +137,27 @@ struct WorldTree: Sendable {
             let r = rect.insetBy(dx: -102, dy: -48).intersection(bounds.insetBy(dx: -120, dy: -120))
             guard !r.isNull, scale.isFinite, scale > 0 else { return [] }
             var result: [Int] = []
-            var nextY = -CGFloat.infinity
+            // Density sampling is two-dimensional. An occupied strip on the left must
+            // never erase an unrelated branch on the right of an adjacent strip.
+            struct Bucket: Hashable { let x: Int; let y: Int }
+            var bins = Set<Bucket>()
             let sample = scale < 0.03 ? 3.5 / scale : 0
             for line in Int(floor(r.minY / Self.stripe))...Int(floor(r.maxY / Self.stripe)) {
-                guard let row = stripes[line], CGFloat(line) * Self.stripe >= nextY else { continue }
+                guard let row = stripes[line] else { continue }
                 var lower = 0, upper = row.count
                 while lower < upper {
                     let mid = (lower + upper) / 2
                     if nodes[row[mid]].center.x < r.minX { lower = mid + 1 } else { upper = mid }
                 }
-                var nextX = -CGFloat.infinity
-                var added = false
                 while lower < row.count {
                     let index = row[lower], x = nodes[index].center.x
                     if x > r.maxX { break }
-                    if x >= nextX {
-                        result.append(index)
-                        nextX = x + sample
-                        added = true
-                    }
+                    if sample == 0 || index == 0 || bins.insert(Bucket(
+                        x: Int(floor(x / sample)),
+                        y: Int(floor(nodes[index].center.y / sample))
+                    )).inserted { result.append(index) }
                     lower += 1
                 }
-                if added { nextY = CGFloat(line) * Self.stripe + sample }
             }
             return result
         }
@@ -183,12 +191,22 @@ struct WorldTree: Sendable {
                 spans[id] = Measure(width: breadth, height: 0, columns: 0, leaves: 1)
                 continue
             }
-            let terminal = kids.count > 6 && kids.allSatisfy { spans[$0]?.height == 0 }
-            if terminal {
+            if kids.count > 6 {
+                // Pack complete subtrees. A single deep folder among thousands of files must
+                // not turn the whole library into one unmanageably wide row.
                 let cols = max(2, Int(ceil(sqrt(Double(kids.count) * 0.64))))
-                let rows = (kids.count + cols - 1) / cols
-                spans[id] = Measure(width: CGFloat(cols) * 216,
-                    height: row + CGFloat(rows - 1) * 82, columns: cols, leaves: kids.count)
+                var widths = Array(repeating: CGFloat.zero, count: cols)
+                var heights = Array(repeating: CGFloat.zero, count: cols)
+                var leaves = 0
+                for (i, child) in kids.enumerated() {
+                    guard let branch = spans[child] else { throw LibraryError.corrupt }
+                    let col = i % cols
+                    widths[col] = max(widths[col], branch.width + 44)
+                    heights[col] += branch.height + 88
+                    leaves += branch.leaves
+                }
+                spans[id] = Measure(width: widths.reduce(0, +),
+                    height: row + (heights.max() ?? 88) - 88 + 15, columns: cols, leaves: leaves)
             } else {
                 var width: CGFloat = 0, height: CGFloat = 0, leaves = 0
                 for child in kids {
@@ -198,47 +216,68 @@ struct WorldTree: Sendable {
                     leaves += m.leaves
                 }
                 spans[id] = Measure(width: width + CGFloat(kids.count - 1) * gap,
-                                    height: height + row, columns: 0, leaves: leaves)
+                                    height: height + row + 31, columns: 0, leaves: leaves)
             }
         }
 
         var nodes = [Node](), lookup = [UUID: Int]()
         var hull = CGRect(x: -105, y: -27, width: 210, height: 119)
-        var stack: [(UUID?, Int?, CGFloat, CGFloat, Int, Int, CGFloat?)] = [(scope, nil, 0, 0, 0, 0, nil)]
+        var stack: [(UUID?, Int?, CGFloat, CGFloat, Int, Int, CGFloat?, CGFloat?)] = [(scope, nil, 0, 0, 0, 0, nil, nil)]
         while !stack.isEmpty {
             if nodes.count.isMultiple(of: 512) { try Task.checkCancellation() }
-            let (id, parent, x, y, depth, color, sideStem) = stack.removeLast()
+            let (id, parent, x, y, depth, color, sideStem, continuation) = stack.removeLast()
             guard let size = spans[id] else { throw LibraryError.corrupt }
             let index = nodes.count
             let isFold = id != scope && id.map(collapsed.contains) == true
             let node = Node(item: item(id), parent: parent, center: CGPoint(x: x, y: y), depth: depth, color: color,
                             descendants: id.flatMap { descendants[$0] } ?? (id == nil ? items.count : 0),
-                            folded: isFold, reach: sqrt(CGFloat(size.leaves)), spineX: sideStem)
+                            folded: isFold, reach: sqrt(CGFloat(size.leaves)), spineX: sideStem, continuationY: continuation)
             if let id { lookup[id] = index }
             nodes.append(node)
             hull = hull.union(node.rect.insetBy(dx: -9, dy: -20))
             guard !isFold, let branch = children[id] else { continue }
-            var cursor = x + size.width / 2
-            for k in branch.indices.reversed() {
-                guard let measure = spans[branch[k]] else { throw LibraryError.corrupt }
-                let cx: CGFloat, cy: CGFloat, stem: CGFloat?
+            var cursor = x - size.width / 2
+            var widths = Array(repeating: CGFloat.zero, count: size.columns)
+            var columnX = widths
+            var heights = widths
+            var previous = [CGFloat?](repeating: nil, count: size.columns)
+            if size.columns > 0 {
+                for (k, child) in branch.enumerated() {
+                    let col = k % size.columns
+                    widths[col] = max(widths[col], (spans[child]?.width ?? breadth) + 44)
+                }
+                for col in widths.indices {
+                    columnX[col] = cursor + widths[col] / 2
+                    cursor += widths[col]
+                }
+            }
+            let pushed = stack.count
+            for (k, child) in branch.enumerated() {
+                if k.isMultiple(of: 1024) { try Task.checkCancellation() }
+                guard let measure = spans[child] else { throw LibraryError.corrupt }
+                let cx: CGFloat, cy: CGFloat, stem: CGFloat?, from: CGFloat?
                 if size.columns > 0 {
-                    let col = k % size.columns, tier = k / size.columns
-                    let base = x - size.width / 2 + 108 + CGFloat(col) * 216
+                    let col = k % size.columns
+                    let base = columnX[col]
                     let sign: CGFloat = base < x ? -1 : 1
-                    cx = base + sign * 14
-                    cy = y - row - CGFloat(tier) * 82 - (col.isMultiple(of: 2) ? 0 : 15)
-                    stem = base - sign * 89
+                    cx = base + sign * 16
+                    cy = y - row - heights[col] - (col.isMultiple(of: 2) ? 0 : 15)
+                    stem = base - sign * (widths[col] / 2 - 15)
+                    from = previous[col]
+                    previous[col] = cy + 37
+                    heights[col] += measure.height + 88
                 } else {
-                    cx = cursor - measure.width / 2
-                    cursor -= measure.width + gap
+                    cx = cursor + measure.width / 2
+                    cursor += measure.width + gap
                     let distance = abs(cx - x) / max(1, size.width * 0.5)
                     let bias = branch.count == 1 ? 0 : 31 * (1 - distance)
                     cy = y - row - bias
                     stem = nil
+                    from = nil
                 }
-                stack.append((branch[k], index, cx, cy, depth + 1, depth == 0 ? k % 6 : color, stem))
+                stack.append((child, index, cx, cy, depth + 1, depth == 0 ? k % 6 : color, stem, from))
             }
+            stack[pushed...].reverse()
         }
         return Layout(nodes: nodes, lookup: lookup, bounds: hull, scope: scope)
     }
@@ -280,7 +319,7 @@ struct TreeViewport: Codable, Equatable, Sendable {
     }
 
     mutating func magnify(by factor: Double, at point: CGPoint, in size: CGSize, on layout: WorldTree.Layout) {
-        guard factor.isFinite, factor > 0 else { return }
+        guard factor.isFinite, factor > 0, point.x.isFinite, point.y.isFinite else { return }
         let anchor = document(point, in: size, on: layout)
         let span = max(1, abs(anchor.x), abs(anchor.y))
         // Numerical resolution of an actual screen pixel, not preset camera stops.

@@ -25,6 +25,7 @@ final class SpatialUITests: XCTestCase {
         do {
             try exerciseTree(in: app)
             try exerciseTimeline(in: app)
+            try createAndFindFolder(in: app)
         } catch {
             diagnose(app, step: String(describing: error))
             throw error
@@ -79,6 +80,7 @@ final class SpatialUITests: XCTestCase {
         try click("atlas.focusBranch", in: app)
         _ = try find("atlas.root", in: app)
         let before = try value("atlas.zoomValue", in: app)
+        try capture(app, as: "19a-world-tree-focused")
         try click("atlas.zoomIn", in: app)
         let enlarged = try changed("atlas.zoomValue", from: before, in: app)
         try capture(app, as: "19-world-tree-branch-detail")
@@ -90,10 +92,17 @@ final class SpatialUITests: XCTestCase {
         try click("atlas.selected.collect", in: app)
         _ = try find("selection.entry.waveform", in: app)
         try capture(app, as: "20-world-tree-collected")
-        try click("atlas.selected.open", in: app)
+        // Reveal centers the leaf in the actual viewport at any window size.
+        // Hit the drawing itself, independently of the footer action used for PDFs below.
+        let zoom = try value("atlas.zoomValue", in: app)
+        let drawing = try find("atlas.canvas", in: app)
+        drawing.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleClick()
         _ = try find("reader.title.audio", in: app)
         app.typeKey("[", modifierFlags: .command)
         _ = try find("atlas.canvas", in: app)
+        guard try value("atlas.zoomValue", in: app) == zoom else {
+            throw Failure.unexpectedState("World tree camera was reset on Back")
+        }
         _ = try find("atlas.newFolder", in: app)
         _ = try find("selection.entry.waveform", in: app)
     }
@@ -107,8 +116,9 @@ final class SpatialUITests: XCTestCase {
         if try find("atlas.fit", in: app).isEnabled { try click("atlas.fit", in: app) }
         let compressed = try value("atlas.zoomValue", in: app)
         try capture(app, as: "21-super-timeline-compressed")
-        // Anchor zoom at an actual event. The new library can span months of empty calendar time.
+        // Zoom from the fitted span using a real date as the initial anchor.
         try jump("audio", in: app)
+        try click("atlas.fit", in: app)
         var scale = try value("atlas.zoomValue", in: app)
         var scales = [scale]
         for _ in 0..<4 {
@@ -146,6 +156,42 @@ final class SpatialUITests: XCTestCase {
         _ = try find("atlas.reverse", in: app)
         _ = try find("selection.entry.waveform", in: app)
         _ = try find("selection.entry.doc.richtext", in: app)
+    }
+
+    @MainActor
+    private func createAndFindFolder(in app: XCUIApplication) throws {
+        // This happens only in the new example and never changes any pre-existing library.
+        // The name is ASCII so it can be typed independently of the host input method.
+        let name = "Cedar"
+        try click("sidebar.worldTree", in: app)
+        try click("atlas.newFolder", in: app)
+        let field = try find("folder.name", in: app)
+        field.click()
+        field.typeText(name)
+        let save = try find("sheet.confirm", in: app)
+        try click("sheet.confirm", in: app)
+        guard save.waitForNonExistence(timeout: 10) else {
+            throw Failure.unexpectedState("Folder sheet remained open")
+        }
+
+        try click("atlas.index", in: app)
+        let filter = try find("atlas.filter", in: app)
+        filter.click()
+        filter.typeText(name)
+        try click("atlas.jump.folder", in: app)
+        guard filter.waitForNonExistence(timeout: 6) else {
+            throw Failure.unexpectedState("Folder search did not dismiss")
+        }
+        try click("atlas.selected.open", in: app)
+        let heading = try find("reader.title.folder", in: app)
+        let title = [heading.title, heading.label, heading.value as? String ?? ""]
+        guard title.contains(name) else { throw Failure.unexpectedState("Opened the wrong folder") }
+        app.typeKey("[", modifierFlags: .command)
+        _ = try find("atlas.canvas", in: app)
+        _ = try find("atlas.newFolder", in: app)
+        _ = try find("selection.entry.waveform", in: app)
+        _ = try find("selection.entry.doc.richtext", in: app)
+        try capture(app, as: "26-world-tree-new-folder")
     }
 
     @MainActor
@@ -196,7 +242,7 @@ final class SpatialUITests: XCTestCase {
     @MainActor
     private func find(_ id: String, in app: XCUIApplication) throws -> XCUIElement {
         let target = element(id, in: app)
-        guard app.state == .runningForeground, target.waitForExistence(timeout: 10) else {
+        guard app.state == .runningForeground, target.exists || target.waitForExistence(timeout: 10) else {
             throw Failure.unavailable(id)
         }
         return target
@@ -209,8 +255,8 @@ final class SpatialUITests: XCTestCase {
             target = app.descendants(matching: .any).matching(identifier: id)
                 .allElementsBoundByIndex.first(where: { $0.isHittable }) ?? target
         }
-        guard target.wait(for: \.isEnabled, toEqual: true, timeout: 6),
-              target.wait(for: \.isHittable, toEqual: true, timeout: 6)
+        guard target.isEnabled || target.wait(for: \.isEnabled, toEqual: true, timeout: 6),
+              target.isHittable || target.wait(for: \.isHittable, toEqual: true, timeout: 6)
         else { throw Failure.unavailable(id + " disabled or obscured") }
         target.click()
     }

@@ -7,7 +7,7 @@ struct AtlasPlot {
     let layout: WorldTree.Layout
     let camera: TreeViewport
     let time: ChronologyFrame?
-    let reversed: Bool
+    let foldMarks: [ChronologyFoldMark]
     let title: String
     let selected: Set<UUID>
     let collected: Set<Reference>
@@ -40,7 +40,8 @@ struct AtlasSurface: NSViewRepresentable {
         view.plot = plot
         view.perform = perform
         view.setAccessibilityLabel(plot.mode.title)
-        view.setAccessibilityValue(fmt("%lld items", plot.time?.totalCount ?? max(0, plot.layout.nodes.count - 1)))
+        let visibleCount = plot.layout.nodes.count - (plot.layout.scope == nil ? 1 : 0)
+        view.setAccessibilityValue(fmt("%lld items", plot.time?.totalCount ?? max(0, visibleCount)))
         view.needsDisplay = true
     }
 }

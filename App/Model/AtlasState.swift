@@ -136,20 +136,12 @@ extension Workspace {
         Task { @MainActor in
             do {
                 if scene.isSpatial, context.navigation.current?.ref != ref || context.navigation.current?.view != scene.rawValue {
-                    try await visit(ref, reason: scene.title)
+                    try await visit(ref, reason: scene.title, as: scene)
                 }
                 guard self.session === session else { return }
                 try await visit(ref, reason: tr("Open"), as: .library)
             } catch { notice = Notice(error) }
         }
-    }
-
-    func selectAtlasItem(_ ref: Reference, extending: Bool) {
-        if extending {
-            if !context.listSelection.insert(ref).inserted { context.listSelection.remove(ref) }
-            return
-        }
-        open(ref, reason: context.browsing.title)
     }
 
     func commitFolder(_ intent: FolderIntent, title: String, target: Reference?, space: Space,

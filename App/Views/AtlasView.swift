@@ -20,8 +20,9 @@ struct AtlasView: View {
     private var asList: Bool { model.isList(mode) }
 
     var body: some View {
+        let frame = isTree || asList ? nil : model.timeFrame()
         VStack(spacing: 0) {
-            AtlasHeader(workspace: workspace, session: session, model: model)
+            AtlasHeader(workspace: workspace, session: session, model: model, time: frame)
             Divider()
             GeometryReader { geometry in
                 ZStack {
@@ -38,13 +39,13 @@ struct AtlasView: View {
                         else if asList {
                             AtlasIndex(workspace: workspace, model: model, mode: mode, compact: false)
                         } else {
-                            diagram(catalog: catalog, layout: layout, size: geometry.size)
+                            diagram(catalog: catalog, layout: layout, time: frame, size: geometry.size)
                         }
                     } else { ProgressView(tr("Preparing view…")) }
                 }
                 .frame(width: geometry.size.width, height: geometry.size.height)
                 .clipped()
-                .onChange(of: geometry.size, initial: true) { _, size in model.size = size }
+                .onChange(of: geometry.size, initial: true) { _, size in model.resize(to: size, mode: mode) }
             }
             Divider()
             AtlasFooter(workspace: workspace, session: session, model: model)
@@ -52,18 +53,16 @@ struct AtlasView: View {
         .task(id: source) { await model.load(workspace, session: session) }
         .onChange(of: mode) { _, _ in
             model.showIndex = false
-            model.indexQuery = ""
             model.selected = workspace.focus?.object
             refreshOrder()
         }
         .onChange(of: model.state.timeline.reversed) { refreshOrder() }
         .onChange(of: model.state.recorded) { refreshOrder() }
         .onChange(of: model.state.showFoldersInTime) { refreshOrder() }
+        .onChange(of: model.layoutVersion) { refreshOrder() }
         .onChange(of: model.loading) { if !model.loading { refreshOrder() } }
         .onChange(of: workspace.focus) { _, ref in
-            if let ref, ref.library == session.store.id {
-                model.selected = ref.object
-            }
+            model.selected = ref.flatMap { $0.library == session.store.id ? $0.object : nil }
         }
         .onChange(of: workspace.atlasCommand) { _, command in
             guard let command else { return }
@@ -91,16 +90,17 @@ struct AtlasView: View {
 
     private func refreshOrder() {
         guard model.catalog != nil, workspace.session === session else { return }
-        workspace.localOrder = model.items(for: mode).map(\.ref)
+        model.refreshOrder(in: workspace)
     }
 
-    @ViewBuilder private func diagram(catalog: AtlasCatalog, layout: WorldTree.Layout, size: CGSize) -> some View {
+    @ViewBuilder private func diagram(catalog: AtlasCatalog, layout: WorldTree.Layout,
+                                      time: ChronologyFrame?, size: CGSize) -> some View {
         let state = model.state
-        let time = isTree ? nil : catalog.axis(for: state).layout(in: size, viewport: state.timeline, card: model.axisCard())
+        let marks = time?.foldMarks(on: catalog.axis(for: state)) ?? []
         let selections = workspace.context.listSelection
         let ids = selections.count > 1 ? Set(selections.map(\.object)) : Set([picked?.id].compactMap { $0 })
         let plot = AtlasPlot(mode: mode, layout: layout, camera: state.tree, time: time,
-                             reversed: state.timeline.reversed, title: session.location.name,
+                             foldMarks: marks, title: session.location.name,
                              selected: ids, collected: Set(workspace.selection), highContrast: contrast == .increased,
                              dark: scheme == .dark, size: size)
         AtlasSurface(plot: plot) { action in model.handle(action, workspace: workspace) }
@@ -139,11 +139,9 @@ private struct TimeEdges: View {
     /// Counts describe only material outside this viewport. They never change the frozen selection.
     var body: some View {
         ZStack {
-            if frame.hiddenLeft > 0 { lateral(.leading, count: frame.hiddenLeft) }
-            if frame.hiddenRight > 0 { lateral(.trailing, count: frame.hiddenRight) }
             if frame.nodes.isEmpty {
                 VStack(spacing: 10) {
-                    Text(tr("Between events")).font(.headline)
+                    Text(frame.folds.isEmpty ? tr("Between events") : tr("Branches outside this window")).font(.headline)
                     Button(tr("Find Nearest Event")) {
                         guard let axis = model.catalog?.axis(for: model.state), !axis.items.isEmpty else { return }
                         let stamp = frame.time(atY: model.size.height / 2)
@@ -163,23 +161,5 @@ private struct TimeEdges: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private func lateral(_ edge: HorizontalEdge, count: Int) -> some View {
-        Button {
-            let sign: CGFloat = edge == .leading ? 1 : -1
-            model.handle(.pan(CGSize(width: sign * (model.axisCard().width + 58), height: 0)), workspace: workspace)
-        } label: {
-            HStack(spacing: 3) {
-                if edge == .leading { Image(systemName: "chevron.left") }
-                Text(verbatim: "+\(count)").monospacedDigit()
-                if edge == .trailing { Image(systemName: "chevron.right") }
-            }
-        }
-        .controlSize(.small)
-        .accessibilityLabel(fmt("Show %lld further items", count))
-        .help(tr("Pan to branches outside this window"))
-        .padding(6)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: edge == .leading ? .leading : .trailing)
     }
 }

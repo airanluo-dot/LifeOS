@@ -70,13 +70,13 @@ extension AtlasPainter {
             let y = next.y + 37
             let start = CGPoint(x: spine, y: y)
             let end = CGPoint(x: next.x - sign * node.width / 2, y: next.y)
-            if origin.y - next.y < 180 {
+            if node.continuationY == nil {
                 let junction = CGPoint(x: spine, y: y)
                 let h = (origin.y - y) * 0.44
                 taper(from: origin, via: CGPoint(x: origin.x, y: origin.y - h),
                       through: CGPoint(x: spine, y: y + h * 0.75), to: junction, width: width, tip: 4.5, color: stroke)
             } else {
-                line(from: start, to: CGPoint(x: spine, y: y + 82), max(2.6, 0.8 / scale), stroke)
+                line(from: start, to: CGPoint(x: spine, y: node.continuationY ?? y), max(2.6, 0.8 / scale), stroke)
             }
             cg.setStrokeColor(stroke.cgColor)
             cg.setLineWidth(max(2.2, 0.85 / scale))

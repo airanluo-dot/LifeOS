@@ -695,3 +695,5 @@
 "World Tree" = "世界树";
 "Zoom In" = "放大";
 "Zoom Out" = "缩小";
+"This folder has items in Trash. Restore and move them before removing the folder." = "部分成员已移入回收站。要删除这个文件夹，请先恢复这些成员并移出。";
+"Branches outside this window" = "分支在窗口外";

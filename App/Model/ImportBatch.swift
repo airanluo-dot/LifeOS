@@ -348,8 +348,9 @@ extension Workspace {
         if session == nil { activate(destination) }
         destination.changed()
         if let first = records.first {
-            let graph = ["worldTree", "superTimeline"].contains(context.destination.rawValue)
-            try await visit(first.ref, reason: tr("Import"), as: graph ? nil : .library)
+            let mode = context.browsing
+            try await visit(first.ref, reason: tr("Import"), as: mode.isSpatial ? mode : .library)
+            if mode.isSpatial { atlasCommand = AtlasCommand(.reveal(first.id)) }
         }
     }
 }

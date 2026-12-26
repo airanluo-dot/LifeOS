@@ -6,7 +6,7 @@ private enum AtlasDates {
     private static var formats = [String: DateFormatter]()
     static func label(_ time: Int64, template: String) -> String {
         // The storage domain exceeds Foundation's representable calendar. Never round an outlier into another era.
-        guard (-62_135_596_800_000...253_402_300_799_999).contains(time) else { return String(time) }
+        guard ChronologyRuler.civilRange.contains(time) else { return String(time) }
         let cacheKey = template + Locale.current.identifier + TimeZone.current.identifier
         let formatter: DateFormatter
         if let cached = formats[cacheKey] { formatter = cached }
@@ -35,13 +35,26 @@ extension AtlasPainter {
             line(from: CGPoint(x: axis, y: top), to: CGPoint(x: axis, y: bottom), 4, core.withAlphaComponent(0.09))
             line(from: CGPoint(x: axis, y: top), to: CGPoint(x: axis, y: bottom), stronger ? 2 : 1.35, core)
             drawTicks(frame)
+            for mark in plot.foldMarks {
+                let sign = CGFloat(mark.side)
+                let color = mark.side < 0 ? tint(0) : tint(1)
+                let head = CGPoint(x: axis + sign * 19, y: mark.y)
+                let root = CGPoint(x: axis, y: mark.y)
+                line(from: root, to: head, 1.5, color)
+                for offset: CGFloat in [-3.5, 3.5] {
+                    line(from: CGPoint(x: head.x - sign * 4, y: head.y + offset), to: head, 1.5, color)
+                }
+                circle(root, 3.5, color)
+            }
         }
         let highlight = plot.selected
+        let opacity = Dictionary(uniqueKeysWithValues: frame.nodes.map { ($0.id, frame.opacity(of: $0)) })
         for tracing in [false, true] {
             for branch in frame.branches {
                 let picked = highlight.contains(branch.id) || branch.id == hover
                 if tracing != picked { continue }
                 let color = branch.side < 0 ? tint(0) : tint(1)
+                cg.setAlpha(opacity[branch.id] ?? 1)
                 cg.beginPath()
                 cg.move(to: branch.start)
                 cg.addCurve(to: branch.end, control1: branch.control1, control2: branch.control2)
@@ -50,6 +63,7 @@ extension AtlasPainter {
                 cg.strokePath()
             }
         }
+        cg.setAlpha(1)
         for node in frame.nodes {
             let active = highlight.contains(node.id)
             if onAxis {
@@ -59,36 +73,23 @@ extension AtlasPainter {
             }
             if node.lane > 0 { circle(node.junction, 2.2, (node.side < 0 ? tint(0) : tint(1))) }
         }
-        for node in frame.nodes { drawTimeNode(node, unit: frame.unit) }
+        for node in frame.nodes {
+            cg.setAlpha(opacity[node.id] ?? 1)
+            drawTimeNode(node, unit: frame.unit)
+        }
+        cg.setAlpha(1)
     }
 
     private func drawTicks(_ frame: ChronologyFrame) {
         let x = frame.axisX
-        let target = 78 / frame.unit
-        let candidates: [Int64] = [
-            1, 2, 5, 10, 20, 50, 100, 200, 500, 1_000, 2_000, 5_000, 10_000, 15_000, 30_000,
-            60_000, 120_000, 300_000, 600_000, 900_000, 1_800_000, 3_600_000, 7_200_000,
-            10_800_000, 21_600_000, 43_200_000, 86_400_000, 172_800_000, 604_800_000, 1_209_600_000,
-            2_592_000_000, 5_184_000_000, 7_776_000_000, 15_552_000_000, 31_536_000_000, 63_072_000_000,
-            157_680_000_000, 315_360_000_000, 1_576_800_000_000, 3_153_600_000_000, 31_536_000_000_000
-        ]
-        let step = candidates.first(where: { Double($0) >= target }) ?? candidates.last!
-        let start = min(frame.time(atY: 0), frame.time(atY: plot.size.height))
-        let template: String
-        switch step {
-        case 0..<1_000: template = "!ss.SSS"
-        case 1_000..<60_000: template = "!HH:mm:ss"
-        case 60_000..<86_400_000: template = "!HH:mm"
-        case 86_400_000..<2_592_000_000: template = "MMMd"
-        case 2_592_000_000..<31_536_000_000: template = "MMMy"
-        default: template = "y"
-        }
-        let first = start - (start % step)
+        let top = frame.time(atY: 0), bottom = frame.time(atY: plot.size.height)
+        let marks = ChronologyRuler.marks(start: min(top,bottom), end: max(top,bottom), unit: frame.unit)
         let labelWidth = min(88, max(58, 0.168 * plot.size.width))
-        func tick(_ stamp: Int64) {
+        func tick(_ stamp: Int64, template: String) {
             let y = frame.y(for: stamp)
             guard y >= 12 && y < plot.size.height - 12,
-                  !frame.nodes.contains(where: { abs($0.anchor.y - y) <= 16 }) else { return }
+                  !frame.nodes.contains(where: { abs($0.anchor.y - y) <= 16 }),
+                  !plot.foldMarks.contains(where: { abs($0.y - y) <= 16 }) else { return }
             line(from: CGPoint(x: 0, y: y), to: CGPoint(x: plot.size.width, y: y),
                  0.6, rule.withAlphaComponent(stronger ? 0.75 : 0.34))
             let pill = CGRect(x: x - labelWidth / 2, y: y - 10, width: labelWidth, height: 20)
@@ -96,14 +97,7 @@ extension AtlasPainter {
             text(AtlasDates.label(stamp, template: template), in: pill, size: 11, weight: .medium,
                  color: muted, alignment: .center, monospaced: true)
         }
-        var stamp = first
-        let count = min(256, Int(plot.size.height / 24) + 8)
-        for _ in 0..<count {
-            tick(stamp)
-            let addition = stamp.addingReportingOverflow(step)
-            if addition.overflow { break }
-            stamp = addition.partialValue
-        }
+        for mark in marks { tick(mark.time, template: mark.template) }
     }
 
     private func drawTimeNode(_ node: ChronologyNode, unit: Double) {
@@ -117,17 +111,18 @@ extension AtlasPainter {
             box(r.insetBy(dx: -3, dy: -3), radius: 15, fill: NSColor.controlAccentColor.withAlphaComponent(0.15))
         }
         box(r, radius: 12, fill: surface, border: border, line: active ? 2 : 0.95)
-        let icon = CGRect(x: r.minX + 9, y: r.midY - 14, width: 28, height: 28)
-        box(icon, radius: 9, fill: accent.withAlphaComponent(0.105))
-        symbol(Kind.symbol(item.kind), in: icon.insetBy(dx: 5, dy: 5), color: accent)
-        let label = CGRect(x: r.minX + 45, y: r.minY + 6, width: r.width - 52, height: 20)
+        let side = min(28, max(22, r.width * 0.17))
+        let icon = CGRect(x: r.minX + 8, y: r.midY - side / 2, width: side, height: side)
+        box(icon, radius: 8, fill: accent.withAlphaComponent(0.105))
+        symbol(Kind.symbol(item.kind), in: icon.insetBy(dx: 4, dy: 4), color: accent)
+        let label = CGRect(x: icon.maxX + 6, y: r.midY - 19, width: r.maxX - icon.maxX - 13, height: 20)
         text(item.title, in: label, size: 13, weight: .semibold, color: ink)
-        let date = itemDate(node.timestamp, unit: unit, width: label.width)
-        var time = label.offsetBy(dx: 0, dy: 19)
+        var time = label.offsetBy(dx: 0, dy: 18)
         if node.usesRecordedFallback {
             symbol("clock", in: CGRect(x: time.minX, y: time.midY - 5, width: 11, height: 11), color: muted)
             time = CGRect(x: time.minX + 14, y: time.minY, width: time.width - 14, height: time.height)
         }
+        let date = itemDate(node.timestamp, unit: unit, width: time.width)
         text(date, in: time, size: 11, weight: .regular, color: muted, monospaced: true)
         if plot.collected.contains(item.ref) { badge(at: CGPoint(x: r.maxX - 3, y: r.minY + 3), color: .controlAccentColor) }
         if item.space == .restricted {

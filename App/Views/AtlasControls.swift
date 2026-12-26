@@ -5,6 +5,7 @@ struct AtlasHeader: View {
     @Bindable var workspace: Workspace
     let session: OpenLibrary
     @Bindable var model: AtlasModel
+    let time: ChronologyFrame?
 
     private var mode: Destination { workspace.context.browsing }
     private var isTree: Bool { mode == .worldTree }
@@ -51,6 +52,15 @@ struct AtlasHeader: View {
                 } label: { Label(tr("Branches"), systemImage: "point.3.connected.trianglepath.dotted") }
                     .labelStyle(.iconOnly).fixedSize().help(tr("Branches"))
             } else {
+                if let time, let catalog = model.catalog, !time.folds.isEmpty {
+                    let axis = catalog.axis(for: model.state)
+                    HStack(spacing: 5) {
+                        if time.hiddenLeft > 0 { lateral(time, axis: axis, onLeft: true) }
+                        if time.hiddenRight > 0 { lateral(time, axis: axis, onLeft: false) }
+                    }
+                    .controlSize(.small)
+                    .fixedSize()
+                }
                 Menu {
                     Button {
                         model.state.recorded = false
@@ -65,8 +75,10 @@ struct AtlasHeader: View {
                         Label(tr("Recorded time"), systemImage: model.state.recorded ? "checkmark" : "clock")
                     }
                     Divider()
-                    Toggle(tr("Include Folders"), isOn: $model.state.showFoldersInTime)
-                        .onChange(of: model.state.showFoldersInTime) { model.state.timeline.fit() }
+                    Toggle(tr("Include Folders"), isOn: Binding(
+                        get: { model.state.showFoldersInTime },
+                        set: { model.state.showFoldersInTime = $0; model.state.timeline.fit() }
+                    ))
                 } label: {
                     Label(model.state.recorded ? tr("Recorded time") : tr("Event time"),
                           systemImage: model.state.recorded ? "clock" : "calendar")
@@ -83,7 +95,6 @@ struct AtlasHeader: View {
             }
             Divider().frame(height: 17)
             Button {
-                model.indexQuery = ""
                 model.showIndex = true
             } label: { Label(tr("Locate an Item"), systemImage: "scope") }
                 .accessibilityIdentifier("atlas.index")
@@ -103,6 +114,28 @@ struct AtlasHeader: View {
         .padding(.horizontal, 16)
         .frame(height: 49)
         .controlSize(.regular)
+    }
+
+    /// Keep counters outside the drawing. Even a full window of simultaneous leaves
+    /// never has a button covering a title, date, branch junction, or selection.
+    private func lateral(_ frame: ChronologyFrame, axis: Chronology, onLeft: Bool) -> some View {
+        let count = onLeft ? frame.hiddenLeft : frame.hiddenRight
+        return Button {
+            if let delta = frame.step(onLeft: onLeft, axis: axis) {
+                model.handle(.pan(delta), workspace: workspace)
+            }
+        } label: {
+            HStack(spacing: 3) {
+                if onLeft { Image(systemName: "chevron.left") }
+                if model.size.width >= 600 {
+                    Text(verbatim: "+" + count.formatted(.number.notation(.compactName))).monospacedDigit()
+                }
+                if !onLeft { Image(systemName: "chevron.right") }
+            }
+        }
+        .accessibilityLabel(fmt("Show %lld further items", count))
+        .accessibilityIdentifier(onLeft ? "atlas.left" : "atlas.right")
+        .help(tr("Pan to branches outside this window") + " · " + fmt("%lld items", count))
     }
 }
 
@@ -234,49 +267,99 @@ struct AtlasIndex: View {
     let compact: Bool
     @State private var query = ""
 
-    private var items: [AtlasItem] {
-        let all: [AtlasItem]
-        if compact, let catalog = model.catalog {
-            all = catalog.world.items.filter { mode == .worldTree || model.state.showFoldersInTime || $0.kind != "folder" }
-        } else { all = model.items(for: mode) }
-        guard !query.isEmpty else { return all }
-        return all.filter { $0.title.localizedCaseInsensitiveContains(query) }
+    private struct Filter: Hashable {
+        let query: String
+        let mode: Destination
+        let generation: Int
+        let recorded: Bool
+        let reversed: Bool
+        let folders: Bool
+    }
+
+    @State private var items: [AtlasItem] = []
+    @State private var searching = true
+    @State private var limit = 100
+    private var filter: Filter {
+        Filter(query: query, mode: mode, generation: model.layoutVersion,
+               recorded: model.state.recorded, reversed: model.state.timeline.reversed,
+               folders: model.state.showFoldersInTime)
+    }
+
+    private func find(_ input: Filter) async {
+        guard let catalog = model.catalog else { return }
+        searching = true
+        defer { if filter == input { searching = false } }
+        let settings = model.state, popover = compact
+        let job = Task.detached(priority: .userInitiated) { () throws -> [AtlasItem] in
+            let material: [AtlasItem]
+            if input.mode == .worldTree || popover { material = catalog.world.items }
+            else { material = catalog.axis(for: settings).items }
+            let folderFilter = input.mode == .superTimeline && !input.folders
+            var output = [AtlasItem]()
+            if input.query.isEmpty && !folderFilter { output = material }
+            else {
+                for (i, item) in material.enumerated() {
+                    if i.isMultiple(of: 128) { try Task.checkCancellation() }
+                    if folderFilter && item.kind == "folder" { continue }
+                    if input.query.isEmpty || item.title.localizedCaseInsensitiveContains(input.query) {
+                        output.append(item)
+                    }
+                }
+            }
+            if !popover && input.mode == .superTimeline && input.reversed { output.reverse() }
+            return output
+        }
+        let matches = try? await withTaskCancellationHandler(operation: { try await job.value },
+                                                             onCancel: { job.cancel() })
+        if let matches, input == filter, !Task.isCancelled { items = matches; limit = 100 }
     }
 
     var body: some View {
         VStack(spacing: 0) {
             TextField(tr("Filter by title"), text: $query)
+                .accessibilityIdentifier("atlas.filter")
                 .textFieldStyle(.roundedBorder).padding(10)
             Divider()
-            List(items) { item in
-                HStack(spacing: 10) {
-                    Button {
-                        model.handle(.reveal(item.id), workspace: workspace)
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: Kind.symbol(item.kind))
-                                .foregroundStyle(.tint).frame(width: 20)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(verbatim: item.title).font(.body).lineLimit(1)
-                                subtitle(item).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                            }
-                            Spacer()
-                            Image(systemName: "scope").foregroundStyle(.secondary)
-                        }
-                        .padding(.vertical, 3)
-                        .contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                    .accessibilityIdentifier("atlas.jump.\(item.kind)")
-                    .accessibilityHint(tr("Center on Item"))
-                    if !compact {
-                        Button(tr("Open")) { workspace.openAtlasItem(item.ref) }
-                        Button(tr("Add to Selection")) { workspace.collect([item.ref]) }
-                            .disabled(workspace.selection.contains(item.ref))
-                    }
+            List {
+                ForEach(items.prefix(limit)) { item in
+                    row(item)
                 }
+                if items.count > limit { Button(tr("Load more")) { limit += 100 } }
             }
             .listStyle(.inset)
-            .overlay { if items.isEmpty { ContentUnavailableView.search(text: query) } }
+            .disabled(searching)
+            .overlay {
+                if searching { ProgressView().controlSize(.small) }
+                else if items.isEmpty { ContentUnavailableView.search(text: query) }
+            }
+        }.task(id: filter) { await find(filter) }
+    }
+
+    private func row(_ item: AtlasItem) -> some View {
+        HStack(spacing: 10) {
+            Button {
+                model.handle(.reveal(item.id), workspace: workspace)
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: Kind.symbol(item.kind))
+                        .foregroundStyle(.tint).frame(width: 20)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(verbatim: item.title).font(.body).lineLimit(1)
+                        subtitle(item).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer()
+                    Image(systemName: "scope").foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 3)
+                .contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            .accessibilityIdentifier("atlas.jump.\(item.kind)")
+            .accessibilityHint(tr("Center on Item"))
+            if !compact {
+                Button(tr("Open")) { workspace.openAtlasItem(item.ref) }
+                Button(tr("Add to Selection")) { workspace.collect([item.ref]) }
+                    .disabled(workspace.selection.contains(item.ref))
+            }
         }
     }
 
@@ -288,6 +371,9 @@ struct AtlasIndex: View {
         }
         let axis = catalog.axis(for: model.state)
         let prefix = !axis.recorded && item.occurredMS == nil ? tr("Recorded time") + " · " : ""
-        return Text(verbatim: prefix + axis.timestamp(of: item).instant.formatted(date: .abbreviated, time: .standard))
+        let stamp = axis.timestamp(of: item)
+        let display = ChronologyRuler.civilRange.contains(stamp) ?
+            stamp.instant.formatted(date: .abbreviated, time: .standard) : String(stamp)
+        return Text(verbatim: prefix + display)
     }
 }
