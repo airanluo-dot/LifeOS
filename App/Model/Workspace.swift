@@ -1,0 +1,244 @@
+import Foundation
+import LifeCore
+import Observation
+
+struct Prompt: Identifiable {
+    enum Content {
+        case importFiles(ImportBatch)
+        case edit(Record?, String)
+        case transcript(Record)
+        case addRegion(Record, Anchor, String)
+        case relate(Reference, Reference?)
+        case save(Capture)
+        case compare(Record, Record)
+        case handoff([Reference])
+        case pasteLink
+        case chooseCopy(Reference, [UUID])
+        case extensions
+        case exportLibrary
+        case restoreLibrary(URL)
+    }
+
+    let id = UUID()
+    let content: Content
+    init(_ content: Content) { self.content = content }
+}
+
+@MainActor
+@Observable
+final class Workspace {
+    let shelf: LibraryShelf
+    private(set) var window: UUID
+    private(set) var session: OpenLibrary?
+    var context = WindowContext() { didSet { scheduleSave() } }
+    var notice: Notice?
+    var prompt: Prompt?
+    private(set) var activity: String?
+    private(set) var started = false
+    var pinnedSource: Reference?
+    let review = ReviewSession()
+    @ObservationIgnored private var saveTask: Task<Void, Never>?
+    @ObservationIgnored private var activeTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingLink: URL?
+    @ObservationIgnored private var openRequest = UUID()
+
+    init(shelf: LibraryShelf, window: UUID = UUID()) {
+        self.shelf = shelf
+        self.window = window
+    }
+
+    var busy: Bool { activity != nil }
+    var canSwitch: Bool { !busy && !review.isActive && prompt == nil }
+    var query: BrowserQuery { BrowserQuery(context, generation: session?.generation ?? 0) }
+    var selection: [Reference] { context.basket.items }
+    var focus: Reference? { context.focus }
+
+    func start(seed: WindowSeed? = nil, restoredWindow: UUID? = nil) async {
+        guard !started, !busy else { return }
+        window = restoredWindow ?? seed?.window ?? window
+        activity = tr("Opening library…")
+        defer {
+            activity = nil
+            started = true
+            if let link = pendingLink { pendingLink = nil; receive(link) }
+        }
+        if let issue = shelf.startupIssue { notice = issue; return }
+        do {
+            let previous = restoredWindow ?? seed?.window ?? shelf.lastWindow
+            if let previous, let saved = try await shelf.windows.load(window: previous),
+               let copy = saved.copy, seed == nil || seed?.copy == copy {
+                let library = try await shelf.reopen(copy)
+                activate(library, restoring: saved)
+            } else if let seed {
+                let library = try await shelf.reopen(seed.copy)
+                activate(library)
+                if let focus = seed.focus { try await visit(focus, reason: tr("New window")) }
+            } else if let location = shelf.locations.first {
+                let library = try await shelf.reopen(location.id)
+                activate(library)
+            }
+        } catch { notice = Notice(error) }
+    }
+
+    func activate(_ library: OpenLibrary, restoring saved: WindowContext? = nil) {
+        guard !review.isActive else { notice = Notice(WorkspaceError.stale); return }
+        openRequest = UUID()
+        pinnedSource = nil
+        session = library
+        var state = saved ?? WindowContext()
+        state.copy = library.location.id
+        context = state
+        prompt = nil
+        persistSoon()
+    }
+
+    func closeLibrary() {
+        guard canSwitch else { return }
+        persistSoon()
+        session = nil
+        pinnedSource = nil
+        context = WindowContext()
+    }
+
+    func create(sample: Bool = false) {
+        guard canSwitch else { return }
+        run(sample ? tr("Preparing example…") : tr("Creating library…")) { workspace in
+            let name = sample ? tr("Example Library") : tr("My Library")
+            let library = try await workspace.shelf.create(name: name, sample: sample)
+            workspace.activate(library)
+            if sample, let claim = try await library.store.list(kind: "claim", limit: 1).first {
+                workspace.context.inspector = true
+                workspace.context.pane = .outgoing
+                try await workspace.visit(claim.ref, reason: tr("Example Library"), as: .library)
+            }
+        }
+    }
+
+    func reopen(_ token: UUID, following ref: Reference? = nil) {
+        run(tr("Opening library…")) { workspace in
+            let library = try await workspace.shelf.reopen(token)
+            workspace.activate(library)
+            if let ref { try await workspace.visit(ref, reason: tr("Open link")) }
+        }
+    }
+
+    func restore(from archive: URL) async throws {
+        let library = try await shelf.create(name: tr("Restored Library"), restoring: archive)
+        activate(library)
+    }
+
+    func run(_ title: String, operation: @escaping @MainActor (Workspace) async throws -> Void) {
+        guard activeTask == nil, !busy else { return }
+        activity = title
+        activeTask = Task { [weak self] in
+            guard let self else { return }
+            defer { activity = nil; activeTask = nil }
+            do { try await operation(self) }
+            catch is CancellationError { }
+            catch { notice = Notice(error) }
+        }
+    }
+
+    private func scheduleSave() {
+        guard session != nil else { return }
+        saveTask?.cancel()
+        saveTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+            self?.persistSoon()
+        }
+    }
+
+    func persistSoon() {
+        guard session != nil else { return }
+        let snapshot = context, id = window, revision = shelf.reserveSave()
+        let storage = shelf.windows
+        do { try shelf.remember(id) } catch { notice = Notice(error) }
+        Task { [weak self] in
+            do { try await storage.save(snapshot, window: id, revision: revision) }
+            catch { self?.notice = Notice(error) }
+        }
+    }
+
+    func changeDestination(_ destination: Destination) {
+        guard context.destination != destination || !context.search.isEmpty else { return }
+        context.destination = destination
+        context.search = ""
+        context.kind = nil
+        context.listSelection = []
+    }
+
+    /// Resolve against the active physical copy before pinning. A pasted URL never changes authority.
+    func visit(_ ref: Reference, reason: String, as destination: Destination? = nil) async throws {
+        guard let session else { throw WorkspaceError.missingLibrary }
+        let request = UUID()
+        openRequest = request
+        let resolved = await session.store.resolve(ref)
+        guard self.session === session, openRequest == request else { return }
+        switch resolved {
+        case .exact(let excerpt), .historical(let excerpt):
+            context.navigate(to: excerpt.ref, reason: reason, as: destination)
+        case .offline: throw LibraryError.offline
+        case .deleted: throw LibraryError.deleted
+        case .wrongLibrary: throw LibraryError.wrongLibrary
+        case .invalid: throw LibraryError.invalidReference
+        case .unavailable: throw LibraryError.unavailable
+        }
+    }
+
+    func open(_ ref: Reference, reason: String, as destination: Destination? = nil) {
+        Task {
+            do { try await visit(ref, reason: reason, as: destination) }
+            catch { notice = Notice(error) }
+        }
+    }
+
+    func receive(_ url: URL) {
+        guard started else { pendingLink = url; return }
+        guard canSwitch else { notice = Notice(WorkspaceError.stale); return }
+        do {
+            let ref = try Reference(url: url)
+            let copies = shelf.copies(of: ref.library)
+            if copies.count > 1 {
+                prompt = Prompt(.chooseCopy(ref, copies.map(\.location.id)))
+            } else if session?.store.id == ref.library {
+                open(ref, reason: tr("Open link"))
+            } else {
+                throw LibraryError.wrongLibrary
+            }
+        } catch { notice = Notice(error) }
+    }
+
+    func back() {
+        openRequest = UUID()
+        if let visit = context.navigation.back() { context.restore(visit) }
+    }
+
+    func forward(branch: Int? = nil) {
+        openRequest = UUID()
+        if let visit = context.navigation.forward(branch: branch) { context.restore(visit) }
+    }
+
+    func collect(_ refs: [Reference]) {
+        guard let store = session?.store else { return }
+        for ref in refs where ref.library == store.id && ref.revision != nil {
+            context.basket.add(ref)
+        }
+    }
+
+    func requestReview(_ refs: [Reference]? = nil) {
+        let inputs = refs ?? selection
+        guard !inputs.isEmpty, !review.isActive else { return }
+        prompt = Prompt(.handoff(inputs))
+    }
+
+    func label(for ref: Reference) async -> ReferenceLabel {
+        do {
+            guard let session else { throw WorkspaceError.missingLibrary }
+            let record = try await session.store.read(ref)
+            guard record.content.fields["deleted"] != "true" else { throw LibraryError.deleted }
+            return ReferenceLabel(record, ref: ref)
+        } catch {
+            return ReferenceLabel(unavailable: error)
+        }
+    }
+}
