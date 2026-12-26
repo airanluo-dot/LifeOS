@@ -99,8 +99,29 @@ struct Chronology: Sendable {
         return (top, bottom)
     }
 
+    /// A leaf can leave its column only if the gap to the preceding leaf exceeds a
+    /// pitch. A shorter time span therefore guarantees a rigid run. Bisect longer
+    /// runs at one pitch, without maintaining another per-event index.
+    func compactEnd(from start: Int, to end: Int, parity: Int, threshold: Double) -> Int {
+        let first = times[start * 6 + parity]
+        let last = (times.count - 1 - parity) / 2 * 2 + parity
+        func compact(through group: Int) -> Bool {
+            gap(first, times[min(last, group * 6 + parity + 4)]) <= threshold
+        }
+        if compact(through: end - 1) { return end }
+        if !compact(through: start) { return start }
+        var low = start + 1, high = end - 1
+        while low < high {
+            let mid = low + (high - low) / 2
+            if compact(through: mid) { low = mid + 1 }
+            else { high = mid }
+        }
+        return low
+    }
+
     struct Placement {
         let side: Int
+        let lane: Double
         let distance: Double
         let shift: Double
     }
@@ -108,9 +129,24 @@ struct Chronology: Sendable {
     func placement(at index: Int, geometry: ChronologyGeometry, lane supplied: Double? = nil) -> Placement {
         let parity = index % 2
         let side = parity == 0 ? -1 : 1
-        let lane = supplied ?? sides[parity].lane(at: index / 6, threshold: geometry.pitch / geometry.unit)
+        let threshold = geometry.pitch / geometry.unit
+        var lane = supplied ?? sides[parity].lane(at: index / 6, threshold: threshold)
         let shift = displacement(at: index, unit: geometry.unit, pitch: geometry.pitch)
         let first = index / 6 * 6 + parity
+        // Let an isolated later leaf return to the spine even when the first
+        // leaf is still blocked. The entire path (anchor and shifted row) must
+        // clear both the preceding row and the previous bundle's terminal row.
+        if lane > 0, first >= 6, index > first, gap(times[index - 2], times[index]) > threshold {
+            func clearance(after earlier: Int) -> Double {
+                let prior = displacement(at: earlier, unit: geometry.unit, pitch: geometry.pitch)
+                return gap(times[earlier], times[index]) * geometry.unit + min(0, shift) - max(0, prior)
+            }
+            let room = min(clearance(after: index - 2), clearance(after: first - 2))
+            let hold = ChronologyRuns.attenuation(room / geometry.pitch)
+            // Interpolate in lane / (1 + lane) so a very distant leaf still
+            // moves smoothly through the last few visible columns.
+            lane *= hold / (1 + lane * (1 - hold))
+        }
         let finish = min(first + 4, first + (times.count - 1 - first) / 2 * 2)
         let spacing = min(
             index == first ? .infinity : gap(times[index - 2], times[index]) * geometry.unit,
@@ -118,7 +154,7 @@ struct Chronology: Sendable {
         )
         let pressure = max(0, 1 - spacing / geometry.pitch)
         let curve = geometry.bow * pressure * (1 - abs(shift) / geometry.pitch)
-        return Placement(side: side, distance: geometry.gap + lane * geometry.stride + curve, shift: shift)
+        return Placement(side: side, lane: lane, distance: geometry.gap + lane * geometry.stride + curve, shift: shift)
     }
 }
 
@@ -175,7 +211,11 @@ struct ChronologyRuns: Sendable {
     /// agree at both endpoints. Under compression every colliding pair is at least one lane apart.
     func multiplier(_ index: Int, threshold: Double) -> Double {
         if index == 0 { return 0 }
-        let t = min(1, max(0, (maxima[base + index] / threshold - 1) / 0.40))
+        return Self.attenuation(maxima[base + index] / threshold)
+    }
+
+    fileprivate static func attenuation(_ ratio: Double) -> Double {
+        let t = min(1, max(0, (ratio - 1) / 0.40))
         return min(1, (1 - t) * (1 - t) * (1 + 2 * t))
     }
 

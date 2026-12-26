@@ -422,12 +422,16 @@ struct ChronologyTests {
         }
     }
 
-    @Test func shortWindowHasCompleteLabelsAndTheSparseTailReturnsToTheSpine() throws {
+    private func sampleTimeline() -> Chronology {
         // A busy morning, then sparse dates and three records added months later.
         let days: [Int64] = [0, 0, 0, 0, 0, 0, 1, 3, 7, 14, 25, 52, 87, 125, 178, 178, 178]
-        let axis = Chronology(items: days.enumerated().map { i, d in
+        return Chronology(items: days.enumerated().map { i, d in
             entry(i, time: d * 86_400_000 + (i == 5 ? 3_600_000 : 0), recorded: Int64(i))
         })
+    }
+
+    @Test func shortWindowHasCompleteLabelsAndTheSparseTailReturnsToTheSpine() {
+        let axis = sampleTimeline()
         let size = CGSize(width: 834, height: 481)
         let card = ChronologyGeometry.card(in: size)
         var viewport = ChronologyViewport()
@@ -436,11 +440,93 @@ struct ChronologyTests {
             let frame = axis.layout(in: size, viewport: viewport, card: card, foldEdges: true)
             checkFrame(frame)
             #expect(checkRoutes(frame))
-            #expect(frame.nodes.count == days.count)
+            #expect(frame.nodes.count == axis.items.count)
             #expect(frame.folds.isEmpty)
             let safe = CGRect(origin: .zero, size: size).insetBy(dx: 8, dy: 8)
             #expect(frame.nodes.allSatisfy { safe.contains($0.rect) && frame.opacity(of: $0) == 1 })
             #expect(frame.nodes.contains { $0.lane > 0 })
+        }
+    }
+
+    @Test func isolatedDatesReturnEvenWhenTheHeadOfTheirBundleIsFolded() throws {
+        let axis = sampleTimeline()
+        let size = CGSize(width: 640, height: 481)
+        let card = ChronologyGeometry.card(in: size)
+        var view = ChronologyViewport()
+        let pin = try #require(axis.node(for: axis.items[0].id, in: size, viewport: view, card: card))
+        for _ in 0..<4 {
+            view.magnify(by: sqrt(2), at: pin.anchor, in: size, on: axis, card: card, tracking: pin.id)
+        }
+        for reversed in [false, true] {
+            view.reversed = reversed
+            let frame = axis.layout(in: size, viewport: view, card: card, foldEdges: true)
+            checkFrame(frame)
+            #expect(checkRoutes(frame))
+            let hidden = Set(frame.folds.flatMap { fold in (0..<fold.count).map { fold.index($0) } })
+            #expect(hidden.contains(6) && hidden.contains(7))
+            for index in [10, 11] {
+                let leaf = try #require(frame.nodes.first { $0.index == index })
+                #expect(leaf.lane == 0)
+                #expect(abs(leaf.rect.midY - leaf.anchor.y) < 0.00001)
+                #expect(frame.opacity(of: leaf) == 1)
+                #expect(!hidden.contains(index))
+                #expect(leaf == axis.node(for: leaf.id, in: size, viewport: view, card: card))
+                #expect(leaf.rect.intersects(CGRect(origin: .zero, size: size)))
+            }
+        }
+    }
+
+    @Test func aDistantIsolatedDateMovesThroughVisibleColumnsWithoutJumping() throws {
+        // The penultimate pair would otherwise remain two thousand lanes away.
+        let axis = Chronology(items: (0..<12_005).map { i in
+            entry(i, time: i < 12_002 ? 0 : i < 12_004 ? 1_000 : 10_000, recorded: Int64(i))
+        })
+        let size = CGSize(width: 640, height: 481)
+        let card = ChronologyGeometry.card(in: size)
+        let id = axis.items[12_002].id
+        var view = ChronologyViewport()
+        view.seek(to: 1_000)
+        let fit = view.geometry(in: size, axis: axis, card: card)
+        func zoom(at step: Int) -> Double {
+            // A simultaneous bundle's last row is one pitch below the common anchor.
+            let scale = 2 + 0.4 * Double(step) / 128
+            return log2(scale * fit.pitch / (1_000 * fit.unit))
+        }
+
+        var positions = [CGFloat]()
+        for step in 0...128 {
+            view.zoom = zoom(at: step)
+            let node = try #require(axis.node(for: id, in: size, viewport: view, card: card))
+            let frame = axis.layout(in: size, viewport: view, card: card, foldEdges: true)
+            checkFrame(frame)
+            #expect(checkRoutes(frame))
+            #expect(frame.folds.count <= 12)
+            #expect(frame.nodes.contains(where: { $0.id == id }) == (frame.opacity(of: node) > 0))
+            if let previous = positions.last {
+                #expect(node.rect.midX + 0.00001 >= previous)
+                if node.rect.midX >= 0 { #expect(node.rect.midX - previous < 16) }
+            }
+            positions.append(node.rect.midX)
+        }
+        #expect(positions[0] < -300_000)
+        #expect(positions[128] > 180)
+        #expect(positions.filter { $0 > 0 }.count > 40)
+        for step in (0...128).reversed() {
+            view.zoom = zoom(at: step)
+            let node = try #require(axis.node(for: id, in: size, viewport: view, card: card))
+            #expect(node.rect.midX == positions[step])
+        }
+
+        view.center(on: id, in: size, axis: axis, card: card)
+        let pin = try #require(axis.node(for: id, in: size, viewport: view, card: card))
+        let point = CGPoint(x: pin.rect.midX + 15, y: pin.rect.midY - 4)
+        for step in 1...128 {
+            view.setZoom(zoom(at: step), at: point, in: size, on: axis, card: card)
+            let frame = axis.layout(in: size, viewport: view, card: card, foldEdges: true)
+            let moved = try #require(frame.node(at: point))
+            #expect(moved.id == id)
+            #expect(abs(moved.rect.midX - pin.rect.midX) < 0.00001)
+            #expect(abs(moved.rect.midY - pin.rect.midY) < 0.00001)
         }
     }
 
@@ -515,6 +601,8 @@ struct ChronologyTests {
             (irregular, CGSize(width: 410, height: 760), 1.3),
             (irregular, CGSize(width: 320, height: 250), 1.8),
             ((0..<96).map { Int64($0 * 1_000) }, CGSize(width: 320, height: 360), 1.8),
+            // At this scale a single bundle can fold on opposite edges of the window.
+            ((0..<96).map { Int64($0 * 1_000) }, CGSize(width: 250, height: 760), 2.7),
             (Array(repeating: 10, count: 96), CGSize(width: 250, height: 420), 0)
         ]
         for (stamps, size, zoom) in samples {

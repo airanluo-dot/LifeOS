@@ -242,13 +242,18 @@ extension Chronology {
             let end = cuts[cuts.count - 1]
             while group < end {
                 let cut = cuts.first { $0 > group } ?? end
-                let next = min(cut, index.nextBreak(after: group, threshold: threshold))
+                let runEnd = min(cut, index.nextBreak(after: group, threshold: threshold))
+                // A sparse trailing row can be visible even when its original column is not.
+                // Inspect such a bundle individually. Rigid runs keep analytic horizontal bounds.
+                let compact = compactEnd(from: group, to: runEnd, parity: parity, threshold: threshold)
+                let individual = compact == group
+                let next = individual ? group + 1 : compact
                 let length = Double(next - group)
                 let rows = spans.indices.reduce(0) { mask, slot in
                     spans[slot].contains(group) ? mask | (1 << slot) : mask
                 }
-                let a = group + Int(min(length, max(0, (earliest - lane).rounded(.up))))
-                let b = group + Int(min(length, max(0, (latest - lane).rounded(.down) + 1)))
+                let a = individual ? group : group + Int(min(length, max(0, (earliest - lane).rounded(.up))))
+                let b = individual ? next : group + Int(min(length, max(0, (latest - lane).rounded(.down) + 1)))
                 result.conceal(group..<a, rows: rows, parity: parity, onLeft: !left, firstLane: lane, axis: self)
                 for g in a..<b {
                     let x = lane + Double(g - group)
@@ -261,8 +266,18 @@ extension Chronology {
                             else { hiddenRight |= 1 << slot }
                         } else { result.add(node) }
                     }
-                    result.conceal(g..<(g + 1), rows: hiddenLeft, parity: parity, onLeft: true, firstLane: x, axis: self)
-                    result.conceal(g..<(g + 1), rows: hiddenRight, parity: parity, onLeft: false, firstLane: x, axis: self)
+                    // After a leaf moves inward the same bundle can straddle both edges.
+                    // Keep folded rows in time order for the mark iterator's binary search.
+                    let hidden = hiddenLeft | hiddenRight
+                    if hiddenLeft != 0 && hiddenRight != 0 {
+                        for slot in 0..<3 where hidden & (1 << slot) != 0 {
+                            result.conceal(g..<(g + 1), rows: 1 << slot, parity: parity,
+                                           onLeft: hiddenLeft & (1 << slot) != 0, firstLane: x, axis: self)
+                        }
+                    } else {
+                        result.conceal(g..<(g + 1), rows: hidden, parity: parity, onLeft: hiddenLeft != 0,
+                                       firstLane: x, axis: self)
+                    }
                 }
                 result.conceal(b..<next, rows: rows, parity: parity, onLeft: left,
                                firstLane: lane + Double(b - group), axis: self)
@@ -292,7 +307,7 @@ extension Chronology {
         let attachX = geometry.axisX + sign * info.distance
         // Keep the turn in the 40 pt gap between outward columns, including their convex bows.
         let stem = min(24, geometry.gap * 0.6)
-        let splitX = geometry.axisX + sign * (geometry.gap + lane * geometry.stride - stem)
+        let splitX = geometry.axisX + sign * (geometry.gap + info.lane * geometry.stride - stem)
         // Full bundles have monotone terminal rows (the max of monotone time bounds).
         // Route outside the latest of these rows, mirror for descending time, and approach
         // the leaf in the lane gap. Only one predecessor is needed, even for a distant item.
@@ -308,7 +323,7 @@ extension Chronology {
         return ChronologyNode(
             item: item, rect: bounds, anchor: CGPoint(x: geometry.axisX, y: anchorY),
             attach: CGPoint(x: attachX, y: rowY), junction: CGPoint(x: splitX, y: busY),
-            side: info.side, lane: Int(lane.rounded()),
+            side: info.side, lane: Int(info.lane.rounded()),
             usesRecordedFallback: !recorded && item.occurredMS == nil, timestamp: times[index], index: index
         )
     }
