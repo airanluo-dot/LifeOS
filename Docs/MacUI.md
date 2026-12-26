@@ -48,3 +48,19 @@
 - `App/Model` 是窗口运行时实际调用的纯 Swift 服务，由 Xcode 应用与 SwiftPM 的 `LifeWorkspace` 目标共享源码。`swift test --filter LifeWorkspaceTests` 和 `swift test -c release --filter LifeWorkspaceTests` 可以在没有图形环境时运行。它们验证固定位置、受限交接、重复导入、并发冲突、画布数据、引用文本、历史路径与恢复，无法观察 SwiftUI、AVKit 或 PDFKit 的真实显示。
 - `App/Views` 负责窗口、资料阅读、选择、审批、检查器与弹窗。`App/Platform` 仅在系统面板、原生文本、PDF 与媒体等需要平台功能时桥接 AppKit。命令通过活动窗口的聚焦值分发。UI 写入通过 LifeCore 命令接口。
 - 在目标机分别运行 `CONFIGURATION=Debug ./script/build_and_run.sh --verify` 与 `CONFIGURATION=Release ./script/build_and_run.sh --verify`。进程出现只是启动检查。按上文走完完整路径，执行 [逐屏检查单](Apple.md)，保留构建号、系统版本、截图、失败与复测结果。尤其检查中文输入法回车、同句不同时间、PDF 裁切偏移与旋转、双窗口冲突、高对比度、仅键盘、VoiceOver、网络关闭及模型不可用。
+
+## 原生界面自动化
+
+在一次性的 macOS 27 测试账号中执行。请勿使用已有个人资料的登录环境。测试会打开合成示例，失败时还会把当前窗口截图和辅助功能树写入本地测试结果。重跑时若上一份示例仍打开，测试从资料库菜单创建另一个隔离示例。
+
+```sh
+results="$(mktemp -d)"
+xcodebuild test -project LifeOS.xcodeproj -scheme LifeOS \
+  -configuration Debug -destination 'platform=macOS,arch=arm64' \
+  -only-testing:LifeOSUITests/LifeOSUITests/testEvidenceReview \
+  -resultBundlePath "$results/LifeOS.xcresult"
+xcrun xcresulttool export attachments --path "$results/LifeOS.xcresult" \
+  --output-path "$results/attachments"
+```
+
+[原生测试](../Tests/MacUITests/LifeOSUITests.swift)通过 `XCUIApplication` 启动已打包应用。界面固定为英文和美国地区，示例资料保持中文。测试检查第二句的播放区间、PDF 第 2 页、三项收集顺序、逐项批准、本地草稿和从引用返回原音。窗口附件按操作顺序命名。它检查播放器已就绪和所选时间显示，无法替代人工监听音频、核对高亮矩形、输入法、VoiceOver 或真实模型复核。只有通过的测试结果和实际导出的附件可作为运行证据。
