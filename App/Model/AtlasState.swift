@@ -37,6 +37,7 @@ enum AtlasAction: Equatable, Sendable {
     case pan(CGSize)
     case reveal(UUID), locate(Reference), crossReference(Reference), focus(UUID), fold(UUID)
     case select(Reference, extending: Bool), open(Reference), collect(Reference)
+    case newEvent(Int64), newNote(Reference?)
     case newFolder(Reference?), rename(Reference), move(Reference), importInto(Reference)
     case moveTo(Reference, Reference), next(Int), clear
 
@@ -47,7 +48,7 @@ enum AtlasAction: Equatable, Sendable {
         case .locate(let ref), .crossReference(let ref), .select(let ref, _), .open(let ref),
              .collect(let ref), .rename(let ref), .move(let ref), .importInto(let ref): [ref]
         case .moveTo(let source, let target): [source, target]
-        case .newFolder(let parent): parent.map { [$0] } ?? []
+        case .newFolder(let parent), .newNote(let parent): parent.map { [$0] } ?? []
         default: []
         }
     }

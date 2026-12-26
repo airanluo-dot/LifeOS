@@ -197,7 +197,7 @@ extension Record {
     }
 
     var agentExcluded: Bool {
-        space == .restricted || content.fields["deleted"] == "true" ||
+        space == .restricted || content.deleted ||
         ["excluded", "quarantined", "lockedOut"].contains(content.fields["memory"])
     }
 

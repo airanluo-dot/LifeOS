@@ -10,6 +10,8 @@ struct WorkspaceSheet: View {
         case let .organize(intent): FolderSheet(workspace: workspace, intent: intent)
         case let .importFiles(batch): ImportSheet(workspace: workspace, batch: batch)
         case let .edit(record, kind): RecordEditor(workspace: workspace, record: record, kind: kind)
+        case let .atlasDraft(draft):
+            RecordEditor(workspace: workspace, record: nil, kind: draft.kind, draft: draft)
         case let .transcript(record): TranscriptEditor(workspace: workspace, record: record)
         case let .addRegion(record, anchor, quote):
             RegionEditor(workspace: workspace, record: record, anchor: anchor, quote: quote)

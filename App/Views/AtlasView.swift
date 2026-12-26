@@ -108,7 +108,7 @@ struct AtlasView: View {
         let plot = AtlasPlot(mode: mode, layout: layout, camera: state.tree, time: time,
                              foldMarks: marks, title: session.location.name,
                              selected: ids, primary: picked?.ref, collected: Set(workspace.selection), highContrast: contrast == .increased,
-                             dark: scheme == .dark, size: size)
+                             dark: scheme == .dark, size: size, usesRecordedTime: state.recorded)
         AtlasSurface(plot: plot) { action in model.handle(action, workspace: workspace) }
             .frame(width: size.width, height: size.height)
             .overlay {
@@ -129,9 +129,14 @@ struct AtlasView: View {
                  : tr("Add a record or show folders. Items without event dates use their recorded time."))
         } actions: {
             Button(tr("Import Files…")) { workspace.chooseImport() }
-            if isTree { Button(tr("New Folder…")) { workspace.requestFolder() } }
-            else if !model.state.showFoldersInTime {
-                Button(tr("Include Folders")) { model.state.showFoldersInTime = true }
+            if isTree {
+                Button(tr("New Folder…")) { workspace.requestFolder() }
+                Button(tr("New Note…")) { workspace.requestRecord("note") }
+            } else {
+                Button(tr("New Event…")) { workspace.requestRecord("event") }
+                if !model.state.showFoldersInTime && (model.catalog?.folders ?? 0) > 0 {
+                    Button(tr("Include Folders")) { model.state.showFoldersInTime = true }
+                }
             }
         }
     }

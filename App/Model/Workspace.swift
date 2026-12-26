@@ -8,6 +8,7 @@ struct Prompt: Identifiable {
         case importFiles(ImportBatch)
         case organize(FolderIntent)
         case edit(Record?, String)
+        case atlasDraft(AtlasDraft)
         case transcript(Record)
         case addRegion(Record, Anchor, String)
         case relate(Reference, Reference?)
@@ -378,7 +379,7 @@ final class Workspace {
         do {
             guard let session else { throw WorkspaceError.missingLibrary }
             let record = try await session.store.read(ref)
-            guard record.content.fields["deleted"] != "true" else { throw LibraryError.deleted }
+            guard !record.content.deleted else { throw LibraryError.deleted }
             return ReferenceLabel(record, ref: ref)
         } catch {
             return ReferenceLabel(unavailable: error)

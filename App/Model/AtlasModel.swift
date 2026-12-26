@@ -200,6 +200,19 @@ final class AtlasModel {
         catalog?.axis(for: state).layout(in: size, viewport: state.timeline, card: axisCard(), foldEdges: true)
     }
 
+    func hasContent(_ mode: Destination) -> Bool {
+        guard let catalog, layout != nil, issue == nil else { return false }
+        if mode == .worldTree { return !catalog.world.items.isEmpty }
+        return !catalog.axis(for: state).items.isEmpty
+    }
+
+    func canZoom(_ mode: Destination, inward: Bool) -> Bool {
+        guard hasContent(mode), !isList(mode) else { return false }
+        let limits = zoomRange(mode)
+        let value = currentZoom(mode)
+        return inward ? value < limits.upperBound : value > limits.lowerBound
+    }
+
     func isList(_ mode: Destination) -> Bool {
         mode == .worldTree ? state.treeList : state.timeList
     }
@@ -342,6 +355,13 @@ final class AtlasModel {
             return
         }
         let isTree = mode == .worldTree
+        if isList(mode) {
+            switch action {
+            case .fit, .zoomIn, .zoomOut:
+                if isTree { state.treeList = false } else { state.timeList = false }
+            default: break
+            }
+        }
         let world = catalog.world, axis = catalog.axis(for: state)
         switch action {
         case .zoomIn: nudge(0.5, at: nil, mode: mode); return
@@ -407,6 +427,12 @@ final class AtlasModel {
             }
         case .collect(let ref):
             workspace.collect([ref])
+        case .newEvent(let time):
+            guard !isTree, !state.recorded else { return }
+            workspace.requestRecord("event", at: time)
+        case .newNote(let ref):
+            guard isTree else { return }
+            workspace.requestRecord("note", under: world.item(ref?.object))
         case .newFolder(let ref):
             workspace.requestFolder(under: ref)
         case .rename(let ref):

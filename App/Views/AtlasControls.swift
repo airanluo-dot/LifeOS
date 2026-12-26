@@ -35,6 +35,7 @@ struct AtlasHeader: View {
                 }
                 .labelStyle(.iconOnly)
                 .help(tr("New Folder…")).accessibilityIdentifier("atlas.newFolder")
+                .disabled(model.loading || model.catalog == nil)
                 Menu {
                     Button(tr("Expand All")) {
                         model.state.collapsed.removeAll()
@@ -52,6 +53,7 @@ struct AtlasHeader: View {
                 } label: { Label(tr("Branches"), systemImage: "point.3.connected.trianglepath.dotted") }
                     .labelStyle(.iconOnly).fixedSize().help(tr("Branches"))
                     .accessibilityIdentifier("atlas.branches")
+                    .disabled(model.loading || model.catalog == nil)
             } else {
                 if let time, let catalog = model.catalog, !time.folds.isEmpty {
                     let axis = catalog.axis(for: model.state)
@@ -104,6 +106,7 @@ struct AtlasHeader: View {
                 model.showIndex = true
             } label: { Label(tr("Locate an Item"), systemImage: "scope") }
                 .accessibilityIdentifier("atlas.index")
+                .disabled(!model.hasContent(mode))
                 .labelStyle(.iconOnly)
                 .help(tr("Locate an Item"))
                 .popover(isPresented: $model.showIndex, arrowEdge: .bottom) {
@@ -115,6 +118,7 @@ struct AtlasHeader: View {
             }
             .labelStyle(.iconOnly)
             .accessibilityIdentifier("atlas.list")
+            .disabled(!isList && !model.hasContent(mode))
             .help(isList ? tr("Show Diagram") : tr("Show as List"))
         }
         .padding(.horizontal, 16)
@@ -159,13 +163,13 @@ struct AtlasFooter: View {
         HStack(spacing: 8) {
             if let selected {
                 actions(selected)
-            } else {
+            } else if model.hasContent(mode) && !model.isList(mode) {
                 Label(tr("Drag to pan · Pinch to zoom"), systemImage: "hand.draw")
                     .font(.callout).foregroundStyle(.secondary).lineLimit(1)
                     .layoutPriority(-2)
             }
             Spacer(minLength: 0)
-            if !model.isList(mode) { zoomControls }
+            if !model.isList(mode) && model.hasContent(mode) { zoomControls }
         }
         .controlSize(.small)
         .padding(.horizontal, 14)
@@ -245,7 +249,7 @@ struct AtlasFooter: View {
         Button { model.handle(.zoomOut, workspace: workspace) } label: {
             Label(tr("Zoom Out"), systemImage: "minus")
         }
-        .disabled(!isTree && model.state.timeline.zoom <= 0)
+        .disabled(!model.canZoom(mode, inward: false))
         .accessibilityIdentifier("atlas.zoomOut").help(tr("Zoom Out")).labelStyle(.iconOnly)
         Slider(value: Binding(
             get: { model.sliderPosition(mode) },
@@ -258,6 +262,7 @@ struct AtlasFooter: View {
         Button { model.handle(.zoomIn, workspace: workspace) } label: {
             Label(tr("Zoom In"), systemImage: "plus")
         }
+        .disabled(!model.canZoom(mode, inward: true))
         .accessibilityIdentifier("atlas.zoomIn").help(tr("Zoom In")).labelStyle(.iconOnly)
         Text(verbatim: label).monospacedDigit().font(.callout)
             .lineLimit(1).minimumScaleFactor(0.7)

@@ -86,6 +86,8 @@ struct RecordEditor: View {
     let workspace: Workspace
     let record: Record?
     let kind: String
+    let draft: AtlasDraft?
+    @State private var keepPosition = true
     @State private var title: String
     @State private var text: String
     @State private var space: Space
@@ -97,16 +99,17 @@ struct RecordEditor: View {
     @State private var disallowMemory: Bool
     @State private var request = UUID()
 
-    init(workspace: Workspace, record: Record?, kind: String) {
+    init(workspace: Workspace, record: Record?, kind: String, draft: AtlasDraft? = nil) {
         self.workspace = workspace
+        self.draft = draft
         self.record = record
         self.kind = kind
         _title = State(initialValue: record?.content.title ?? "")
         _text = State(initialValue: record?.content.text ?? "")
-        _space = State(initialValue: record?.space ?? .personal)
+        _space = State(initialValue: record?.space ?? draft?.parent?.space ?? .personal)
         _scope = State(initialValue: record?.content.fields["scope"] ?? "")
         _hasDate = State(initialValue: EventDateEditor.hasDate(record?.content, kind: kind))
-        _occurrence = State(initialValue: record?.content.occurredMS?.instant ?? .now)
+        _occurrence = State(initialValue: record?.content.occurredMS?.instant ?? draft?.sourceMS?.instant ?? .now)
         _disallowMemory = State(initialValue: record?.content.fields["memory"] == "excluded")
     }
 
@@ -119,7 +122,11 @@ struct RecordEditor: View {
     var body: some View {
         ActionSheetBody(record == nil ? fmt("New %@", Kind.name(kind)) : fmt("Edit %@", Kind.name(kind)),
                         enabled: valid, width: 575, submit: save) {
+            if let folder = draft?.parent {
+                LabeledContent(tr("Destination")) { Text(verbatim: folder.title).lineLimit(1) }
+            }
             TextField(tr("Title"), text: $title).textFieldStyle(.roundedBorder)
+                .accessibilityIdentifier("editor.title")
             if kind == "claim" {
                 TextField(tr("Scope, such as a course or project"), text: $scope)
                     .textFieldStyle(.roundedBorder)
@@ -144,7 +151,18 @@ struct RecordEditor: View {
             }
             HStack {
                 Toggle(tr("Event time"), isOn: $hasDate)
-                if hasDate { DatePicker(tr("Event time"), selection: $occurrence).labelsHidden() }
+                if hasDate {
+                    if let stamp = draft?.sourceMS, keepPosition {
+                        Text(verbatim: AtlasDates.label(stamp, template: "!yyyy-MM-dd HH:mm:ss.SSS zzz"))
+                            .monospacedDigit().accessibilityIdentifier("editor.timelinePosition")
+                        Button(tr("Edit Time…")) { keepPosition = false }
+                    } else {
+                        DatePicker(tr("Event time"), selection: $occurrence).labelsHidden()
+                        if draft?.sourceMS != nil {
+                            Button(tr("Use Timeline Position")) { keepPosition = true }
+                        }
+                    }
+                }
             }
             if record == nil && ["project", "canvas"].contains(kind) && !workspace.selection.isEmpty {
                 Toggle(fmt("Include all %lld collected items", workspace.selection.count), isOn: $includeSelection)
@@ -167,6 +185,12 @@ struct RecordEditor: View {
         if kind == "claim" { body.fields["scope"] = scope.isEmpty ? nil : scope }
         if !["quarantined", "lockedOut"].contains(body.fields["memory"]) {
             body.fields["memory"] = disallowMemory ? "excluded" : nil
+        }
+        if let draft {
+            if includeSelection { body.links = workspace.selection }
+            try draft.applyTime(to: &body, date: hasDate ? occurrence : nil, exact: keepPosition)
+            try await workspace.commitDraft(draft, body: body, space: space)
+            return
         }
         try EventDateEditor.apply(hasDate ? occurrence : nil, to: &body)
         if let record {

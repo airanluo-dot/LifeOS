@@ -27,6 +27,7 @@ final class SpatialUITests: XCTestCase {
             try exerciseTimeline(in: app)
             try createAndFindFolder(in: app)
             try dragFileIntoNewBranch(in: app)
+            try createInFocusedBranch(in: app)
         } catch {
             diagnose(app, step: String(describing: error))
             throw error
@@ -77,6 +78,7 @@ final class SpatialUITests: XCTestCase {
             try click("atlas.fit", in: app)
             try jump("audio", in: app)
             try testZoomExtremes(app, title: "Super timeline")
+            try createAtPointedTime(in: app)
             if startingWidth > window.frame.width {
                 let edge = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
                     .withOffset(CGVector(dx: -1, dy: 0))
@@ -316,6 +318,49 @@ final class SpatialUITests: XCTestCase {
         ).firstMatch
         guard pdf.waitForNonExistence(timeout: 4) else { throw Failure.unexpectedState("Unrelated PDF moved") }
         try capture(app, as: "30-world-tree-after-move")
+    }
+
+
+    @MainActor
+    private func submitTitle(_ title: String, in app: XCUIApplication) throws {
+        let input = try find("editor.title", in: app)
+        input.click()
+        input.typeText(title)
+        let confirmation = try find("sheet.confirm", in: app)
+        try click("sheet.confirm", in: app)
+        guard confirmation.waitForNonExistence(timeout: 12) else {
+            throw Failure.unexpectedState("Creation sheet did not close")
+        }
+    }
+
+    @MainActor
+    private func createAtPointedTime(in app: XCUIApplication) throws {
+        let canvas = try find("atlas.canvas", in: app)
+        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.51)).rightClick()
+        let command = app.menuItems.matching(NSPredicate(
+            format: "title IN %@", ["在此时刻新建事件…", "New Event at This Time…"] as NSArray
+        )).firstMatch
+        guard command.waitForExistence(timeout: 8) else { throw Failure.unavailable("Create at pointed time") }
+        command.click()
+        _ = try find("editor.timelinePosition", in: app)
+        try capture(app, as: "31-super-timeline-event-editor")
+        try submitTitle("Maple", in: app)
+        _ = try card("event", title: "Maple", in: app)
+        _ = try find("atlas.reverse", in: app)
+        try capture(app, as: "32-super-timeline-new-event")
+    }
+
+    @MainActor
+    private func createInFocusedBranch(in app: XCUIApplication) throws {
+        _ = try find("atlas.root", in: app)
+        app.typeKey("n", modifierFlags: [.command, .shift])
+        try submitTitle("Oak", in: app)
+        _ = try card("note", title: "Oak", in: app)
+        _ = try find("atlas.root", in: app)
+        try click("atlas.fit", in: app)
+        _ = try card("audio", title: "课程讨论.m4a", in: app)
+        _ = try card("note", title: "Oak", in: app)
+        try capture(app, as: "33-world-tree-new-note")
     }
 
     @MainActor

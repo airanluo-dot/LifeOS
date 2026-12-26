@@ -195,7 +195,7 @@ public struct Content: Codable, Equatable, Sendable {
     }
 
     var targets: [Reference] { links + (edge.map { [$0.from, $0.to] } ?? []) }
-    var deleted: Bool { fields["deleted"] == "true" }
+    public var deleted: Bool { fields["deleted"] == "true" }
     var excluded: Bool { deleted || ["excluded", "quarantined", "lockedOut"].contains(fields["memory"]) }
 }
 

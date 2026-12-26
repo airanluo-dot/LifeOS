@@ -15,6 +15,7 @@ struct AtlasPlot {
     let highContrast: Bool
     let dark: Bool
     let size: CGSize
+    var usesRecordedTime = false
 
     func hit(_ point: CGPoint) -> (item: AtlasItem, disclosure: Bool)? {
         if let time { return time.node(at: point).map { ($0.item, false) } }
@@ -262,6 +263,7 @@ final class AtlasDocumentView: NSView {
                 if let node = plot.layout.node(id), node.descendants > 0, node.parent != nil {
                     add(node.folded ? tr("Expand Branch") : tr("Collapse Branch"), .fold(id))
                 }
+                add(tr("New Note Here…"), .newNote(hit.item.ref))
                 add(tr("New Folder…"), .newFolder(hit.item.ref))
                 add(tr("Import Here…"), .importInto(hit.item.ref))
                 add(tr("Rename Folder…"), .rename(hit.item.ref))
@@ -271,7 +273,16 @@ final class AtlasDocumentView: NSView {
             add(tr("Move to Folder…"), .move(hit.item.ref))
             menu.addItem(.separator())
         } else if plot.mode == .worldTree {
+            add(tr("New Note Here…"), .newNote(plot.layout.nodes.first?.item?.ref))
             add(tr("New Folder…"), .newFolder(plot.layout.nodes.first?.item?.ref))
+        }
+        if let frame = plot.time, !plot.usesRecordedTime {
+            let point = position(event)
+            let stamp = frame.node(at: point)?.timestamp ?? frame.time(atY: point.y)
+            if ChronologyRuler.civilRange.contains(stamp) {
+                add(tr("New Event at This Time…"), .newEvent(stamp))
+                menu.addItem(.separator())
+            }
         }
         add(tr("Fit to Window"), .fit)
         add(tr("Show as List"), .toggleList)

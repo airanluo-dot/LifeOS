@@ -249,7 +249,7 @@ struct ImportBatch: Sendable, Identifiable {
         if let parent {
             guard let library, parent.fragment == nil, parent.revision != nil else { throw LibraryError.invalidReference }
             let item = try await library.latest(parent)
-            guard item.ref == parent, item.kind == "folder", item.content.fields["deleted"] != "true"
+            guard item.ref == parent, item.kind == "folder", !item.content.deleted
             else { throw LibraryError.conflict }
             target = item
         } else { target = nil }

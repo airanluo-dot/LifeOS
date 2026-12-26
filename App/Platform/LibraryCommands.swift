@@ -36,10 +36,10 @@ struct LibraryCommands: Commands {
             Button(tr("Restore from Archive…")) { workspace?.chooseArchive() }
                 .disabled(!ready)
             Divider()
-            Button(tr("New Folder…")) { workspace?.requestFolder() }
+            Button(tr("New Folder…")) { workspace?.requestFolder(under: workspace?.focusedFolder?.ref) }
                 .keyboardShortcut("n", modifiers: [.command, .option, .shift])
                 .disabled(!opened)
-            Button(tr("New Note…")) { workspace?.prompt = Prompt(.edit(nil, "note")) }
+            Button(tr("New Note…")) { workspace?.requestRecord("note") }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
                 .disabled(!opened)
             Button(tr("Import Files…")) { workspace?.chooseImport() }
@@ -165,13 +165,13 @@ struct NewItemMenu: View {
         Menu {
             ForEach(Kind.writable, id: \.self) { kind in
                 Button {
-                    workspace.prompt = Prompt(.edit(nil, kind))
+                    workspace.requestRecord(kind)
                 } label: {
                     Label(Kind.name(kind), systemImage: Kind.symbol(kind))
                 }
             }
             Divider()
-            Button { workspace.requestFolder() } label: {
+            Button { workspace.requestFolder(under: workspace.focusedFolder?.ref) } label: {
                 Label(tr("New Folder…"), systemImage: "folder.badge.plus")
             }
             Button { workspace.chooseImport() } label: {
