@@ -211,3 +211,19 @@ struct FolderTests {
         #expect(rows.last?.title == "Folder 0")
     }
 }
+
+@Test func inaccessibleFolderCannotLeakAsARelationEndpointOrEvidenceRoot() async throws {
+    let f = try Fixture()
+    defer { f.cleanup() }
+    let note = try await f.db.commit([.create(kind: "note", content: Content(title: "E", text: "event"))],
+                                     reason: "seed")[0]
+    let folder = try await f.db.createFolder(title: "F")
+    let edge = try await f.db.commit([.create(kind: "relation", content:
+        Content(title: "R", edge: Edge(from: note.ref, to: folder.ref, kind: "cites")))], reason: "link")[0]
+    let scope = Access.selection([note.ref, folder.ref, edge.ref])
+    #expect(await f.db.resolve(folder.ref, as: scope) == .unavailable)
+    #expect(try await f.db.neighbors(note.ref, as: scope).isEmpty)
+    #expect(try await f.db.explore(GraphQuery(start: note.ref), as: scope).hops.isEmpty)
+    #expect(try await !f.db.evidence(for: note.ref, as: scope).roots.contains(folder.ref))
+    #expect(try await f.db.neighbors(note.ref).map(\.ref) == [edge.ref])
+}

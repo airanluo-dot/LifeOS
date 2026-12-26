@@ -253,7 +253,9 @@ extension Library {
         guard link.fragment == nil, link.revision != nil, grants.contains(link),
               let relation = try? fetch(link), let edge = relation.content.edge,
               relation.content.targets.allSatisfy(grants.contains),
-              (try? eligible(relation)) == true, grants.contains(edge.from), grants.contains(edge.to)
+              (try? eligible(relation)) == true,
+              (try? project(edge.from, as: .selection(grants))) != nil,
+              (try? project(edge.to, as: .selection(grants))) != nil
         else { return nil }
         return relation
     }
