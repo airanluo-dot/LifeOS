@@ -216,4 +216,28 @@ struct WorldTreeTests {
         #expect(!visible.contains(key))
         #expect(layout.overviewEdges(in: slice, visible: visible, active: []).contains(key))
     }
+
+    @Test func samplingUsesTheSameRepresentativeOnPanAndHit() throws {
+        let material = (0..<14_000).map { _ in item() }
+        let layout = try WorldTree(material).layout()
+        let full = layout.bounds
+        for scale in [0.029, 0.013, 0.004, 0.001] {
+            let points = layout.visible(in: full, scale: scale)
+            let part = full.insetBy(dx: full.width * 0.3, dy: full.height * 0.2)
+            let inner = layout.visible(in: part, scale: scale)
+            #expect(Set(inner).isSubset(of: Set(points)))
+            for i in inner.prefix(32) {
+                guard let item = layout.nodes[i].item else { continue }
+                let hit = layout.hit(layout.nodes[i].center, scale: scale, selected: [])
+                try #require(hit?.item.ref == item.ref)
+                #expect(hit?.disclosure == false)
+            }
+            let missing = Set(layout.nodes.indices).subtracting(points)
+            if let j = missing.first, let item = layout.nodes[j].item {
+                let center = layout.nodes[j].center
+                #expect(layout.hit(center, scale: scale, selected: [])?.item.id != item.id)
+                #expect(layout.hit(center, scale: scale, selected: [item.id])?.item.id == item.id)
+            }
+        }
+    }
 }

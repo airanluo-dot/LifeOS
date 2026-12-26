@@ -85,7 +85,66 @@ struct WorldTree: Sendable {
         let longEdges: [Int]
         private static let stripe: CGFloat = 120
 
-        fileprivate init(nodes: [Node], lookup: [UUID: Int], bounds: CGRect, scope: UUID?) {
+        /// A hierarchy of representatives is derived from the fixed world origin.
+        /// Moving the camera cannot change which item represents an occupied cell.
+        /// Levels store real node indices, never copies of records or raster tiles.
+        private struct Overview: Sendable {
+            struct Cell: Hashable {
+                let x: Int
+                let y: Int
+            }
+            struct Entry: Sendable {
+                let center: CGPoint
+                let index: Int
+            }
+            let spacing: CGFloat
+            let entries: [Entry]
+
+            static func build(_ nodes: [Node]) throws -> [Self] {
+                guard nodes.count > 4096 else { return [] }
+                var levels = [Self]()
+                var pitch: CGFloat = 192
+                var indices = Array(nodes.indices)
+                while indices.count > 32 {
+                    var next = [Int]()
+                    var cells = Set<Cell>()
+                    var points = [Entry]()
+                    for (i, index) in indices.enumerated() {
+                        if i.isMultiple(of: 1024) { try Task.checkCancellation() }
+                        let center = nodes[index].center
+                        let bin = Cell(x: Int(floor(center.x / pitch)), y: Int(floor(center.y / pitch)))
+                        guard cells.insert(bin).inserted else { continue }
+                        next.append(index)
+                        points.append(Entry(center: center, index: index))
+                    }
+                    points.sort { $0.center.y < $1.center.y }
+                    levels.append(Self(spacing: pitch, entries: points))
+                    indices = next
+                    pitch *= 2
+                }
+                return levels
+            }
+
+            func visible(in rect: CGRect) -> [Int] {
+                var low = 0, high = entries.count
+                while low < high {
+                    let mid = (low + high) / 2
+                    if entries[mid].center.y < rect.minY { low = mid + 1 }
+                    else { high = mid }
+                }
+                var result = [Int]()
+                let left = rect.minX, right = rect.maxX, bottom = rect.maxY
+                for item in entries[low...] {
+                    if item.center.y > bottom { break }
+                    if item.center.x >= left && item.center.x <= right { result.append(item.index) }
+                }
+                return result
+            }
+        }
+        private let overviews: [Overview]
+
+        fileprivate init(nodes: [Node], lookup: [UUID: Int], bounds: CGRect, scope: UUID?) throws {
+            overviews = try Overview.build(nodes)
             var rows: [Int: [Int]] = [:], edges: [Int: [Int]] = [:]
             var longEdges = [Int]()
             for i in nodes.indices {
@@ -136,6 +195,12 @@ struct WorldTree: Sendable {
         /// A long stem can cross an entire viewport with both ends outside it.
         /// Preserve those crossings and the selected path during density sampling.
         func overviewEdges(in viewport: CGRect, visible: [Int], active: Set<Int>) -> [Int] {
+            if longEdges.isEmpty && active.count < 8 {
+                var result = visible
+                for index in active where viewport.insetBy(dx: -100, dy: -192).contains(nodes[index].center)
+                    && !visible.contains(index) { result.append(index) }
+                return result
+            }
             var result = visible
             var seen = Set(visible)
             let bounds = viewport.insetBy(dx: -30, dy: -50)
@@ -197,6 +262,9 @@ struct WorldTree: Sendable {
         func visible(in rect: CGRect, scale: CGFloat) -> [Int] {
             let r = rect.insetBy(dx: -102, dy: -48).intersection(bounds.insetBy(dx: -120, dy: -120))
             guard !r.isNull, scale.isFinite, scale > 0 else { return [] }
+            if scale < 0.03, let level = overviews.last(where: { $0.spacing * scale <= 7 }) {
+                return level.visible(in: r)
+            }
             var result: [Int] = []
             // Density sampling is two-dimensional. An occupied strip on the left must
             // never erase an unrelated branch on the right of an adjacent strip.
@@ -344,7 +412,7 @@ struct WorldTree: Sendable {
             }
             stack[pushed...].reverse()
         }
-        return Layout(nodes: nodes, lookup: lookup, bounds: hull, scope: scope)
+        return try Layout(nodes: nodes, lookup: lookup, bounds: hull, scope: scope)
     }
 }
 
@@ -359,8 +427,21 @@ struct TreeViewport: Codable, Equatable, Sendable {
                              max(1, size.height - 58) / layout.bounds.height))
     }
 
+    /// Keep the document above a subpixel at the small end. At the large end
+    /// require eight floating-point subdivisions per logical screen point.
+    func range(in size: CGSize, for layout: WorldTree.Layout) -> ClosedRange<Double> {
+        let bounds = layout.bounds
+        let span = max(1, abs(bounds.minX), abs(bounds.maxX), abs(bounds.minY), abs(bounds.maxY))
+        let base = Double(fitScale(in: size, for: layout))
+        let floor = -log2(max(2, Double(max(bounds.width, bounds.height)) * base))
+        let ceiling = log2(1 / (Double(span).ulp * 8 * base))
+        return floor...max(0, ceiling)
+    }
+
     func scale(in size: CGSize, for layout: WorldTree.Layout) -> CGFloat {
-        fitScale(in: size, for: layout) * CGFloat(exp2(exponent))
+        let allowed = range(in: size, for: layout)
+        let value = exponent.isFinite ? max(allowed.lowerBound, min(allowed.upperBound, exponent)) : 0
+        return fitScale(in: size, for: layout) * CGFloat(exp2(value))
     }
 
     func origin(in layout: WorldTree.Layout) -> CGPoint {
@@ -386,11 +467,9 @@ struct TreeViewport: Codable, Equatable, Sendable {
     mutating func magnify(by factor: Double, at point: CGPoint, in size: CGSize, on layout: WorldTree.Layout) {
         guard factor.isFinite, factor > 0, point.x.isFinite, point.y.isFinite else { return }
         let anchor = document(point, in: size, on: layout)
-        let span = max(1, abs(anchor.x), abs(anchor.y))
-        // Numerical resolution of an actual screen pixel, not preset camera stops.
-        let base = fitScale(in: size, for: layout)
-        let upper = log2(1 / (Double(span).ulp * 8 * Double(base)))
-        exponent = max(-log2(max(2, Double(max(size.width, size.height)))), min(upper, exponent + log2(factor)))
+        let bounds = range(in: size, for: layout)
+        let before = min(bounds.upperBound, max(bounds.lowerBound, exponent))
+        exponent = min(bounds.upperBound, max(bounds.lowerBound, before + log2(factor)))
         let unit = scale(in: size, for: layout)
         center = CGPoint(x: anchor.x - (point.x - size.width / 2) / unit,
                          y: anchor.y - (point.y - size.height / 2) / unit)

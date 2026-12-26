@@ -287,4 +287,46 @@ struct AtlasInteractionTests {
         #expect(model.state.collapsed.contains(first))
         #expect(workspace.focus?.object == sibling)
     }
+
+    @Test func everySliderPositionIsContinuousAcrossFitAndWheelZoomCanBeInterrupted() async throws {
+        let (root, workspace, _, model) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let item = try #require(model.catalog?.world.items.first { $0.kind == "audio" })
+        for mode in [Destination.worldTree, .superTimeline] {
+            workspace.changeDestination(mode)
+            model.handle(.fit, workspace: workspace)
+            model.handle(.select(item.ref, extending: false), workspace: workspace)
+            let atFit = model.sliderPosition(mode)
+            if mode == .worldTree { #expect(atFit > 0 && atFit < 1) }
+            else { #expect(atFit == 0) }
+            var last = -Double.infinity
+            for i in 0...128 {
+                let p = Double(i) / 128
+                model.setSlider(p, workspace: workspace)
+                let value = mode == .worldTree ? model.state.tree.exponent : model.state.timeline.zoom
+                try #require(abs(model.sliderPosition(mode) - p) < 1e-9)
+                try #require(value > last && value.isFinite)
+                last = value
+            }
+            model.handle(.fit, workspace: workspace)
+            model.animatesZoom = true
+            model.handle(.zoomIn, workspace: workspace)
+            model.handle(.zoomIn, workspace: workspace)
+            await model.zoomTask?.value
+            #expect(model.zoomTask == nil)
+            let actual = mode == .worldTree ? model.state.tree.exponent : model.state.timeline.zoom
+            #expect(abs(actual - 1) < 1e-9)
+            model.handle(.wheelZoom(2.1, CGPoint(x: 100, y: 80)), workspace: workspace)
+            let pending = model.zoomTask
+            model.setSlider(atFit, workspace: workspace)
+            await pending?.value
+            #expect(model.zoomTask == nil)
+            #expect(abs(model.sliderPosition(mode) - atFit) < 1e-9)
+            model.animatesZoom = false
+            model.handle(.zoomIn, workspace: workspace)
+            #expect(model.zoomTask == nil)
+            let reduced = mode == .worldTree ? model.state.tree.exponent : model.state.timeline.zoom
+            #expect(abs(reduced - 0.5) < 1e-8)
+        }
+    }
 }

@@ -23,8 +23,12 @@ final class AtlasModel {
     private var pending: AtlasAction?
     private var queuedSteps = [Int]()
     @ObservationIgnored private weak var sourceSession: OpenLibrary?
+    @ObservationIgnored var animatesZoom = false
+    @ObservationIgnored private(set) var zoomTask: Task<Void, Never>?
+    @ObservationIgnored private var zoomTarget: Double?
 
     func load(_ workspace: Workspace, session: OpenLibrary) async {
+        stopZoom()
         let request = UUID()
         let sourceGeneration = session.generation
         generation = request
@@ -190,7 +194,7 @@ final class AtlasModel {
     }
 
     func zoomLabel(_ mode: Destination) -> String {
-        let exponent = mode == .worldTree ? state.tree.exponent : state.timeline.zoom
+        let exponent = currentZoom(mode)
         let percent = exp2(exponent) * 100
         if percent >= 1_000_000 { return String(format: "%.3g×", exp2(exponent)) }
         if percent < 10 { return String(format: "%.2f%%", percent) }
@@ -198,28 +202,80 @@ final class AtlasModel {
         return String(format: "%.1f%%", percent)
     }
 
-    /// Allocate more physical slider travel near fit, while retaining a continuous, high-range lens.
-    func sliderPosition(_ mode: Destination) -> Double {
-        let z = mode == .worldTree ? state.tree.exponent : state.timeline.zoom
-        let start = mode == .worldTree ? -3.0 : 0.0
-        return max(0, min(1, log1p(max(0, z - start)) / log1p(maximum(mode) - start)))
+    private func zoomRange(_ mode: Destination) -> ClosedRange<Double> {
+        if mode == .worldTree, let layout { return state.tree.range(in: size, for: layout) }
+        guard let catalog else { return 0...40 }
+        let geometry = state.timeline.geometry(in: size, axis: catalog.axis(for: state), card: axisCard())
+        return 0...max(1, geometry.maximumZoom)
     }
 
-    private func maximum(_ mode: Destination) -> Double {
-        if mode == .worldTree, let layout {
-            let span = max(1, abs(layout.bounds.minX), abs(layout.bounds.minY), abs(layout.bounds.maxX))
-            return max(8, log2(1 / (Double(span).ulp * 8 * Double(state.tree.fitScale(in: size, for: layout)))))
-        }
-        guard let catalog else { return 40 }
-        return max(1, state.timeline.geometry(in: size, axis: catalog.axis(for: state), card: axisCard()).maximumZoom)
+    private func currentZoom(_ mode: Destination) -> Double {
+        let bounds = zoomRange(mode)
+        let value = mode == .worldTree ? state.tree.exponent : state.timeline.zoom
+        return max(bounds.lowerBound, min(bounds.upperBound, value))
+    }
+
+    /// A signed logarithmic mapping reserves more travel around fit while keeping
+    /// every scale reachable with both the slider and direct manipulation.
+    private func sliderRange(_ mode: Destination) -> ClosedRange<Double> {
+        let allowed = zoomRange(mode)
+        return (-log1p(-allowed.lowerBound))...log1p(allowed.upperBound)
+    }
+
+    func sliderPosition(_ mode: Destination) -> Double {
+        let z = currentZoom(mode)
+        let range = sliderRange(mode)
+        let coordinate = z < 0 ? -log1p(-z) : log1p(z)
+        return max(0, min(1, (coordinate - range.lowerBound) / (range.upperBound - range.lowerBound)))
     }
 
     func setSlider(_ value: Double, workspace: Workspace) {
         let mode = workspace.context.browsing
-        let start = mode == .worldTree ? -3.0 : 0.0
-        let target = start + expm1(value * log1p(maximum(mode) - start))
-        let previous = mode == .worldTree ? state.tree.exponent : state.timeline.zoom
-        zoom(by: exp2(target - previous), at: nil, mode: mode)
+        guard value.isFinite, mode.isSpatial else { return }
+        stopZoom()
+        let range = sliderRange(mode)
+        let coordinate = range.lowerBound + min(1, max(0, value)) * (range.upperBound - range.lowerBound)
+        let target = coordinate < 0 ? -expm1(-coordinate) : expm1(coordinate)
+        zoom(by: exp2(target - currentZoom(mode)), at: nil, mode: mode)
+    }
+
+    func stopZoom() {
+        zoomTask?.cancel()
+        zoomTask = nil
+        zoomTarget = nil
+    }
+
+    /// A notched wheel or a key sends separated impulses. Interpolate magnification
+    /// in log space, accumulating rapid repetitions. Pinches and sliders never wait
+    /// for an animation. Respect the system Reduce Motion preference.
+    private func nudge(_ step: Double, at point: CGPoint?, mode: Destination) {
+        guard step.isFinite else { return }
+        let start = currentZoom(mode), range = zoomRange(mode)
+        let target = min(range.upperBound, max(range.lowerBound, (zoomTarget ?? start) + step))
+        stopZoom()
+        guard animatesZoom, abs(target - start) > 1e-6 else {
+            zoom(by: exp2(target - start), at: point, mode: mode)
+            return
+        }
+        zoomTarget = target
+        let duration = point == nil ? 0.16 : 0.095
+        let begin = ContinuousClock.now
+        zoomTask = Task { [weak self] in
+            while !Task.isCancelled {
+                let elapsed = begin.duration(to: .now).components
+                let t = min(1, (Double(elapsed.seconds) + Double(elapsed.attoseconds) * 1e-18) / duration)
+                let remainder = 1 - t
+                let goal = target - (target - start) * remainder * remainder * remainder
+                guard let self else { return }
+                self.zoom(by: exp2(goal - self.currentZoom(mode)), at: point, mode: mode)
+                if t >= 1 {
+                    self.zoomTarget = nil
+                    self.zoomTask = nil
+                    return
+                }
+                do { try await Task.sleep(for: .milliseconds(8)) } catch { return }
+            }
+        }
     }
 
     private func zoom(by factor: Double, at anchor: CGPoint?, mode: Destination) {
@@ -256,7 +312,7 @@ final class AtlasModel {
             switch action {
             case .locate, .reveal, .focus, .root, .fit, .reverse, .toggleList, .zoomIn, .zoomOut:
                 pending = action
-            case .pan, .zoom, .next: break
+            case .pan, .zoom, .wheelZoom, .next: break
             default: workspace.notice = Notice(WorkspaceError.stale)
             }
             return
@@ -268,10 +324,15 @@ final class AtlasModel {
         let isTree = mode == .worldTree
         let world = catalog.world, axis = catalog.axis(for: state)
         switch action {
+        case .zoomIn: nudge(0.5, at: nil, mode: mode); return
+        case .zoomOut: nudge(-0.5, at: nil, mode: mode); return
+        case let .wheelZoom(factor, point): nudge(log2(factor), at: point, mode: mode); return
+        default: stopZoom()
+        }
+        switch action {
         case .fit:
             if isTree { state.tree.fit() } else { state.timeline.fit() }
-        case .zoomIn: zoom(by: sqrt(2), at: nil, mode: mode)
-        case .zoomOut: zoom(by: 1 / sqrt(2), at: nil, mode: mode)
+        case .zoomIn, .zoomOut, .wheelZoom: break
         case let .zoom(factor, point): zoom(by: factor, at: point, mode: mode)
         case let .pan(delta):
             if isTree { state.tree.pan(by: delta, in: size, on: layout) }

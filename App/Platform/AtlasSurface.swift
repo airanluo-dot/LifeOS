@@ -112,7 +112,10 @@ final class AtlasDocumentView: NSView {
             flags.contains(.command) || flags.contains(.option) {
             let sensitivity: Double = event.hasPreciseScrollingDeltas ? 0.008 : 0.095
             let travel = max(-3, min(3, Double(y) * sensitivity))
-            if travel != 0 { perform?(.zoom(exp(travel), position(event))) }
+            if travel != 0 {
+                let point = position(event)
+                perform?(event.hasPreciseScrollingDeltas ? .zoom(exp(travel), point) : .wheelZoom(exp(travel), point))
+            }
         } else {
             let multiplier: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 36
             if flags.contains(.shift), abs(y) > abs(x) {

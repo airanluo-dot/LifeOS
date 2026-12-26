@@ -33,7 +33,7 @@ struct AtlasState: Codable, Equatable, Sendable {
 
 enum AtlasAction: Equatable, Sendable {
     case zoomIn, zoomOut, fit, root, reverse, toggleList
-    case zoom(Double, CGPoint)
+    case zoom(Double, CGPoint), wheelZoom(Double, CGPoint)
     case pan(CGSize)
     case reveal(UUID), locate(Reference), crossReference(Reference), focus(UUID), fold(UUID)
     case select(Reference, extending: Bool), open(Reference), collect(Reference)

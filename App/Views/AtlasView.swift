@@ -10,6 +10,7 @@ struct AtlasView: View {
     @Bindable var workspace: Workspace
     let session: OpenLibrary
     @State private var model = AtlasModel()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -51,14 +52,19 @@ struct AtlasView: View {
             AtlasFooter(workspace: workspace, session: session, model: model)
         }
         .task(id: source) { await model.load(workspace, session: session) }
+        .onChange(of: reduceMotion, initial: true) {
+            if reduceMotion { model.stopZoom() }
+            model.animatesZoom = !reduceMotion
+        }
         .onChange(of: mode) { _, _ in
+            model.stopZoom()
             model.showIndex = false
             model.selected = workspace.focus?.object
             refreshOrder()
         }
         .onChange(of: model.state.timeline.reversed) { refreshOrder() }
-        .onChange(of: model.state.recorded) { refreshOrder() }
-        .onChange(of: model.state.showFoldersInTime) { refreshOrder() }
+        .onChange(of: model.state.recorded) { model.stopZoom(); refreshOrder() }
+        .onChange(of: model.state.showFoldersInTime) { model.stopZoom(); refreshOrder() }
         .onChange(of: model.layoutVersion) { refreshOrder() }
         .onChange(of: model.loading) { if !model.loading { refreshOrder() } }
         .onChange(of: workspace.focus) { _, ref in
@@ -80,7 +86,7 @@ struct AtlasView: View {
                 save()
             } catch { }
         }
-        .onDisappear { save() }
+        .onDisappear { model.stopZoom(); save() }
     }
 
     private func save() {
