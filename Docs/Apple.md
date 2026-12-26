@@ -2,7 +2,7 @@
 
 调研日期为 2026-12-26。对象为 Apple Silicon 上的 macOS 27。这里记录开发前核对的 Apple 公开资料，以及据此提出的设计与验收条件。HIG 是持续更新的在线指南，具体到 27 的变化同时查阅 WWDC26 和发行说明。下列“设计”“验收”均为 LifeOS 的取舍和测试目标，不代表 Apple 要求，也不表示功能已交付。
 
-**实机观察为零。** 本次调研所在工作区为 Debian 13、Linux x86_64。未连接 Mac，未安装 Xcode 或 macOS SDK，无法观察六款应用的运行画面，无法用这里的编译或单元测试证明 Mac 交互、签名、模型或辅助功能可用。
+**六款参考应用均依据官方资料研究。** 开发前的工作区为 Debian 13、Linux x86_64，当时没有 Mac 或 Apple SDK。后续通过 GitHub 的 xcode-27 Apple Silicon 运行器构建并操作 LifeOS，记录见[目标系统验收](../Reports/Acceptance.md)。这些截图只证明 LifeOS 自身的对应交互。
 
 ## 平台基线
 
