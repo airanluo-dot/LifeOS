@@ -116,6 +116,9 @@ extension Library {
     }
 
     private func finishComposition() throws {
+        try db.transaction(write: true) {
+            _ = try db.run("INSERT INTO metadata(key,value) VALUES('restored','true')")
+        }
         let report = try check()
         guard report.issueCount == 0, try db.scalar("PRAGMA wal_checkpoint(TRUNCATE)")?.int == 0
         else { throw LibraryError.corrupt }

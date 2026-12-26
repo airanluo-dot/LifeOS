@@ -160,6 +160,8 @@ struct RestoreSheet: View {
                 LabeledContent(tr("Original bytes"),
                                value: ByteCountFormatter.string(fromByteCount: preview.bytes, countStyle: .file))
             }
+            Text(tr("Later exclusions in accessible local copies will be carried forward. Review changes made on other devices before approving any task."))
+                .font(.callout)
             Text(tr("Restoration creates a separate copy. The current library is kept. Credentials and live approvals are not restored."))
                 .font(.callout).foregroundStyle(.secondary)
         }

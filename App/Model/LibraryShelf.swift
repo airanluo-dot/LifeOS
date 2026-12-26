@@ -181,7 +181,7 @@ final class LibraryShelf {
 
     /// Restoration always uses a fresh private directory, never the current store.
     func create(name: String, sample: Bool = false, restoring archive: URL? = nil,
-                password: String? = nil) async throws -> OpenLibrary {
+                password: String? = nil, composing archives: [URL] = []) async throws -> OpenLibrary {
         let token = UUID()
         let url = folder(for: token)
         let manager = FileManager.default
@@ -194,8 +194,14 @@ final class LibraryShelf {
         let access = FolderAccess(url)
         let destination = url.appendingPathComponent(Self.storeName)
         let source = archive.map(FolderAccess.init)
+        let sources = archives.map(FolderAccess.init)
+        guard sources.isEmpty || (!sample && archive == nil && password == nil) else { throw LibraryError.invalidCommand }
         let library = try await Task.detached(priority: .userInitiated) {
             try Task.checkCancellation()
+            if !sources.isEmpty {
+                defer { withExtendedLifetime(sources) {} }
+                return try await Library.compose(from: sources.map(\.url), to: destination)
+            }
             if let source {
                 defer { withExtendedLifetime(source) {} }
                 if let password {
@@ -205,6 +211,20 @@ final class LibraryShelf {
             }
             return try Library(at: destination)
         }.value
+        if source != nil {
+            // Reconcile later local exclusions without opening unrelated external folders.
+            var restrictions: [MemoryRestrictions] = []
+            for place in locations where place.libraryID == library.id {
+                if let active = open[place.id]?.value {
+                    restrictions.append(try await active.store.memoryRestrictions())
+                } else if place.bookmark == nil {
+                    let file = folder(for: place.id).appendingPathComponent(Self.storeName)
+                    guard manager.fileExists(atPath: file.path) else { continue }
+                    restrictions.append(try await Library(inspecting: file).memoryRestrictions())
+                }
+            }
+            try await library.carryForward(restrictions)
+        }
         if sample { _ = try await SampleLibrary.populate(library) }
         let result = try register(library, access: access, token: token, name: name, sample: sample, bookmark: nil)
         registered = true

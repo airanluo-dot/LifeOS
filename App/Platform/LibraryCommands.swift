@@ -24,6 +24,8 @@ struct LibraryCommands: Commands {
                 .disabled(!opened)
             Button(tr("Restore Encrypted Backup…")) { workspace?.chooseBackup() }
                 .disabled(!ready)
+            Button(tr("Fork or Combine Libraries…")) { workspace?.chooseArchives() }
+                .disabled(!ready)
             Button(tr("Restore from Archive…")) { workspace?.chooseArchive() }
                 .disabled(!ready)
             Divider()

@@ -19,6 +19,7 @@ private struct SelectableDocument: NSViewRepresentable {
         view.allowsUndo = false
         view.drawsBackground = false
         scroll.drawsBackground = false
+        scroll.autohidesScrollers = true
         view.textContainerInset = NSSize(width: 0, height: 6)
         view.textContainer?.lineFragmentPadding = 0
         view.font = NSFont.preferredFont(forTextStyle: .body)
@@ -73,8 +74,8 @@ struct TextReader: View {
     }
 
     private var proposedHeight: CGFloat {
-        let lines = min(17, max(3, record.content.text.utf16.count / 45 + 3,
-                                record.content.text.prefix(2_048).filter(\.isNewline).count + 2))
+        let lines = min(17, max(2, record.content.text.utf16.count / 45 + 2,
+                                record.content.text.prefix(2_048).filter(\.isNewline).count + 1))
         return CGFloat(lines * 21 + 12)
     }
 

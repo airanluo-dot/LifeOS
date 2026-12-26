@@ -18,6 +18,8 @@ struct WorkspaceSheet: View {
         case let .compare(original, latest):
             CompareSheet(workspace: workspace, original: original, latest: latest)
         case let .handoff(inputs): ApprovalSheet(workspace: workspace, inputs: inputs)
+        case let .compose(sources): CompositionSheet(workspace: workspace, sources: sources)
+        case let .migrated(candidates): MigrationChoices(workspace: workspace, candidates: candidates)
         case .pasteLink: PasteLinkSheet(workspace: workspace)
         case let .chooseCopy(ref, copies): CopyPicker(workspace: workspace, ref: ref, copies: copies)
         case .extensions: ExtensionsSheet(workspace: workspace)
@@ -98,6 +100,8 @@ struct InlineIssue: View {
 private struct PasteLinkSheet: View {
     let workspace: Workspace
     @State private var link = ""
+    @State private var migrated: [Reference] = []
+    @State private var chosen: Reference?
 
     var body: some View {
         ActionSheetBody(tr("Open LifeOS Link"), confirm: tr("Open"), enabled: !link.isEmpty) {
@@ -105,11 +109,35 @@ private struct PasteLinkSheet: View {
                 throw LibraryError.invalidReference
             }
             let ref = try Reference(url: url)
-            guard ref.library == workspace.session?.store.id else { throw LibraryError.wrongLibrary }
-            try await workspace.visit(ref, reason: tr("Open link"))
+            if ref.library == workspace.session?.store.id {
+                try await workspace.visit(ref, reason: tr("Open link"))
+            } else {
+                guard let chosen, let store = workspace.session?.store,
+                      try await store.migrationCandidates(for: ref).contains(chosen) else {
+                    throw LibraryError.wrongLibrary
+                }
+                try await workspace.visit(chosen, reason: tr("Migrated link"))
+            }
         } content: {
             TextField(tr("Paste a LifeOS link"), text: $link)
                 .textFieldStyle(.roundedBorder)
+                .task(id: link) {
+                    migrated = []
+                    chosen = nil
+                    guard let store = workspace.session?.store,
+                          let url = URL(string: link.trimmingCharacters(in: .whitespacesAndNewlines)),
+                          let old = try? Reference(url: url), old.library != store.id else { return }
+                    let matches = (try? await store.migrationCandidates(for: old)) ?? []
+                    if !Task.isCancelled { migrated = matches }
+                }
+            if !migrated.isEmpty {
+                Picker(tr("Confirm a migrated link"), selection: $chosen) {
+                    Text(tr("Choose a library copy")).tag(nil as Reference?)
+                    ForEach(migrated, id: \.self) { match in
+                        Text(verbatim: match.object.uuidString).tag(Optional(match))
+                    }
+                }
+            }
             Text(tr("Links open in the current library. They do not grant access."))
                 .font(.callout).foregroundStyle(.secondary)
         }

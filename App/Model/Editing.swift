@@ -80,6 +80,18 @@ enum TextAnchors {
     static func revised(_ old: Content, text: String) -> Content {
         var result = old
         guard !text.utf8.elementsEqual(old.text.utf8) else { return result }
+        if ["indexed", "empty"].contains(old.fields["open.status"]) {
+            if var indexed = try? OpenFormats.revising(old, text: text) {
+                let remaining = Set(indexed.fragments.map(\.id))
+                let unresolved = old.fragments.filter { !remaining.contains($0.id) }.count
+                indexed.fields["unresolvedAnchors"] = unresolved > 0 ? String(unresolved) : nil
+                return indexed
+            }
+            // Manual marks or malformed edited source: retain only provable literal anchors.
+            // Never present a stale parse or overwrite unknown extension data.
+            if (try? OpenFormats.locations(in: old)) != nil { result.payload = nil }
+            result.fields["open.status"] = "stale"
+        }
         result.text = text
         var unresolved = 0
         result.fragments = old.fragments.compactMap { part in

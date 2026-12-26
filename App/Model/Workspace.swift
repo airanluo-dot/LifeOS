@@ -12,6 +12,8 @@ struct Prompt: Identifiable {
         case save(Capture)
         case compare(Record, Record)
         case handoff([Reference])
+        case compose([URL])
+        case migrated([Reference])
         case pasteLink
         case chooseCopy(Reference, [UUID])
         case extensions
@@ -214,6 +216,14 @@ final class Workspace {
         }
     }
 
+    func proposeMigration(_ old: Reference) async throws {
+        guard let session else { throw LibraryError.wrongLibrary }
+        let candidates = try await session.store.migrationCandidates(for: old)
+        guard self.session === session, canSwitch else { throw WorkspaceError.stale }
+        guard !candidates.isEmpty else { throw LibraryError.wrongLibrary }
+        prompt = Prompt(.migrated(candidates))
+    }
+
     func receive(_ url: URL) {
         guard started else { pendingLink = url; return }
         guard canSwitch else { notice = Notice(WorkspaceError.stale); return }
@@ -225,7 +235,10 @@ final class Workspace {
             } else if session?.store.id == ref.library {
                 open(ref, reason: tr("Open link"))
             } else {
-                throw LibraryError.wrongLibrary
+                Task {
+                    do { try await proposeMigration(ref) }
+                    catch { notice = Notice(error) }
+                }
             }
         } catch { notice = Notice(error) }
     }

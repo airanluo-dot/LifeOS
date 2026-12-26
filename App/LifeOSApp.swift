@@ -123,17 +123,13 @@ private struct WelcomeView: View {
                     Button(tr("Restore Encrypted Backup…")) { workspace.chooseBackup() }
                     RecentLibraries(workspace: workspace)
                 } label: {
-                    HStack(spacing: 6) {
-                        Label(tr("Open Library"), systemImage: "folder")
-                        Image(systemName: "chevron.down").font(.caption.weight(.medium)).accessibilityHidden(true)
-                    }
-                    .foregroundStyle(.primary)
-                    .frame(maxWidth: .infinity, minHeight: 30)
-                    .background(.quaternary, in: Capsule())
-                    .contentShape(Capsule())
+                    Label(tr("Open Library"), systemImage: "folder")
                 }
                 .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
+                .menuIndicator(.visible)
+                .frame(maxWidth: .infinity, minHeight: 30)
+                .background(.quaternary, in: Capsule())
+                .contentShape(Capsule())
                 Button { workspace.create(sample: true) } label: {
                     Label(tr("Try a Separate Example"), systemImage: "book.pages")
                         .frame(maxWidth: .infinity)

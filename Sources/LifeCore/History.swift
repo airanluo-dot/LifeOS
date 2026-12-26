@@ -118,6 +118,16 @@ extension Library {
             var prior = [UUID: Fragment](), current = [UUID: Fragment]()
             for f in left.fragments { prior[f.id] = f }
             for f in right.fragments { current[f.id] = f }
+            func materiallyChanged(_ id: UUID) -> Bool {
+                guard let original = prior[id], let replacement = current[id] else { return false }
+                if case let .text(block, _, length, prefix, suffix) = original.anchor,
+                   case let .text(other, _, count, before, after) = replacement.anchor {
+                    // Moving a stable block alone is a location update, not a new source statement.
+                    return block != other || length != count || !prefix.utf8.elementsEqual(before.utf8)
+                        || !suffix.utf8.elementsEqual(after.utf8) || !original.quote.utf8.elementsEqual(replacement.quote.utf8)
+                }
+                return original != replacement
+            }
             let lOrder = left.fragments.map(\.id), rOrder = right.fragments.map(\.id)
             let common = Set(prior.keys).intersection(current.keys)
             let dates = [left.occurredMS, left.validFromMS, left.validUntilMS, left.knownMS, left.uncertaintyMS]
@@ -129,7 +139,7 @@ extension Library {
                 datesChanged: dates != updated || left.precision != right.precision || left.timeZone != right.timeZone,
                 fieldsChanged: Set(left.fields.keys).union(right.fields.keys).filter { left.fields[$0] != right.fields[$0] }.sorted(),
                 payloadChanged: left.payload != right.payload, added: rOrder.filter { prior[$0] == nil },
-                removed: lOrder.filter { current[$0] == nil }, changed: rOrder.filter { common.contains($0) && prior[$0] != current[$0] },
+                removed: lOrder.filter { current[$0] == nil }, changed: rOrder.filter(materiallyChanged),
                 reordered: lOrder.filter(common.contains) != rOrder.filter(common.contains)
             )
         }

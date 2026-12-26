@@ -3,6 +3,7 @@ import Foundation
 /// A trusted, local, single-library host. Untrusted providers are passed Excerpts, never Library.
 public actor Library {
     public nonisolated let id: UUID
+    public nonisolated let isRecovered: Bool
     let db: Database
     var explorations: [UUID: Exploration] = [:]
 
@@ -14,18 +15,21 @@ public actor Library {
               let library = try store.scalar("SELECT value FROM metadata WHERE key='library'")?.uuid
         else { throw LibraryError.unsupportedSchema }
         self.id = library
+        isRecovered = try store.scalar("SELECT value FROM metadata WHERE key='restored'") != nil
         self.db = store
     }
 
     public init(at url: URL) throws {
         let store = try Database(url: url)
         id = try store.prepare(library: nil)
+        isRecovered = try store.scalar("SELECT value FROM metadata WHERE key='restored'") != nil
         db = store
     }
 
     init(at url: URL, restoring id: UUID) throws {
         let store = try Database(url: url)
         self.id = try store.prepare(library: id)
+        isRecovered = true
         db = store
     }
 
@@ -90,7 +94,10 @@ public actor Library {
             if current.content.fields["locked"] == "true" {
                 var unlocked = current.content
                 unlocked.fields["locked"] = nil
-                guard content == unlocked, author == "user" else { throw LibraryError.locked }
+                var tighter = current.content
+                tighter.fields["memory"] = "quarantined"
+                guard author == "user", content == unlocked || (content == tighter && !current.content.excluded)
+                else { throw LibraryError.locked }
             }
             return Record(library: id, id: current.id, kind: current.kind, space: current.space, schema: current.schema,
                           content: content, revision: UUID(), previous: current.revision, author: author,

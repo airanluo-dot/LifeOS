@@ -9,6 +9,8 @@ struct ApprovalSheet: View {
     @State private var provider = ReviewProvider.sources
     @State private var read = false
     @State private var draft = false
+    @State private var reviewedRestoration = false
+    private var needsReview: Bool { workspace.session?.store.isRecovered == true && !reviewedRestoration }
     @State private var issue: String?
     @State private var resolving = false
 
@@ -71,6 +73,9 @@ struct ApprovalSheet: View {
             }
             .frame(height: 202)
             .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+            if workspace.session?.store.isRecovered == true {
+                Toggle(tr("I checked these restored items for later withdrawals and exclusions."), isOn: $reviewedRestoration)
+            }
             Toggle(tr("Read only the text shown above"), isOn: $read)
                 .accessibilityIdentifier("approval.read")
             Toggle(tr("Save one local review and its cited draft"), isOn: $draft)
@@ -94,7 +99,7 @@ struct ApprovalSheet: View {
                 .keyboardShortcut(.cancelAction)
             if review.phase == .awaiting {
                 Button(tr("Approve Once")) { Task { await approve() } }
-                    .disabled(!read || !draft || resolving)
+                    .disabled(!read || !draft || resolving || needsReview)
                     .keyboardShortcut(.defaultAction)
                     .accessibilityIdentifier("approval.confirm")
             } else if review.phase == .idle {
@@ -116,6 +121,7 @@ struct ApprovalSheet: View {
     private func prepare() async {
         guard let session = workspace.session, !review.isActive else { return }
         read = false
+        reviewedRestoration = false
         draft = false
         issue = nil
         do { try await review.prepare(inputs, in: session, using: provider) }
@@ -124,7 +130,7 @@ struct ApprovalSheet: View {
     }
 
     private func approve() async {
-        guard !resolving, review.phase == .awaiting else { return }
+        guard !resolving, !needsReview, review.phase == .awaiting else { return }
         issue = nil
         do {
             let output = try await review.approve(read: read, draft: draft)

@@ -525,3 +525,16 @@
 "Zoom" = "缩放";
 "Zoom in" = "放大";
 "Zoom out" = "缩小";
+"I checked these restored items for later withdrawals and exclusions." = "我已核对这些恢复的资料，确认后续没有撤回或排除。";
+"Later exclusions in accessible local copies will be carried forward. Review changes made on other devices before approving any task." = "可访问的本地副本中后来排除的资料将保持隔离。授权任务前，请核对其他设备上的后续更改。";
+"Choose one full archive to fork, or several to combine." = "选择一个完整资料包创建分叉，或选择多个完整资料包进行合并。";
+"Fork or Combine Libraries…" = "分叉或合并资料库…";
+"Fork or Combine Libraries" = "分叉或合并资料库";
+"Create New Library" = "创建新资料库";
+"Library name" = "资料库名称";
+"Sources stay untouched. A new library keeps both histories even if names or IDs match. Old links require confirmation." = "原资料库保持不变。即使同名或标识冲突，新库也会保留各自的历史。打开旧链接时需要确认。";
+"%lld versions · %lld originals" = "%lld 个版本 · %lld 份原件";
+"Include all private items and their history in the new library." = "将所有私人资料和历史版本放入新资料库。";
+"Confirm a migrated link" = "确认迁移后的链接";
+"The link belongs to a different library. Choose a verified location in this copy." = "链接来自其他资料库。请在当前副本中选择经核对的位置。";
+"Migrated link" = "已迁移链接";

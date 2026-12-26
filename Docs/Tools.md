@@ -98,3 +98,53 @@ swift test -c release --filter ScopedToolsTests
 ```
 
 测试覆盖两种协议、主机限制、无写入、低权限的不可见性、双向关系、路径和证据与 LifeCore 的一致性、跨会话和失效游标、无效 JSON、在途取消与撤权。测试使用合成数据，不接入网络模型或真实服务。
+### 独立客户端互操作
+
+2026-12-26 在 Debian 13、Swift 6.2.3 上对相同的合成库入口和工具模块执行了本地管道联调。9 项协议测试在 Debug、Release 各通过一次。Python MCP SDK 1.29.0 协商 2025-11-25，SDK 2.4.1 协商 2026-07-28。两者均成功发现和调用全部六个工具，包括读取获准片段、拒绝整件、关系续页、反向关系和证据检查。额外用逐行写入、逐行等待回复的客户端验证旧版 13 帧和新版 12 帧，避免只在输入结束后才收到回复。上述两套客户端和逐行握手也已在 Linux 上使用 Swift 6.4 构建的完整命令行程序复测。
+
+以下短程序可在已安装任一上述 SDK 的独立 Python 环境中复测。先在仓库根目录执行 `swift build --product lifeos`，再从该目录运行程序。应用和 Swift 测试均不依赖 Python SDK。
+
+```python
+import asyncio
+import subprocess
+from contextlib import AsyncExitStack
+from importlib.metadata import version
+from pathlib import Path
+
+import mcp
+from mcp.client.stdio import stdio_client
+
+async def check():
+    folder = subprocess.check_output(["swift", "build", "--show-bin-path"], text=True).strip()
+    server = mcp.StdioServerParameters(
+        command=str(Path(folder) / "lifeos"), args=["mcp-sample"]
+    )
+    modern = version("mcp").startswith("2.")
+    async with AsyncExitStack() as stack:
+        if modern:
+            client = await stack.enter_async_context(mcp.Client(server))
+            assert client.protocol_version == "2026-07-28"
+        else:
+            pipes = await stack.enter_async_context(stdio_client(server))
+            client = await stack.enter_async_context(mcp.ClientSession(*pipes))
+            assert (await client.initialize()).protocolVersion == "2025-11-25"
+        assert len((await client.list_tools()).tools) == 6
+
+        async def call(name, **args):
+            reply = await client.call_tool("lifeos_" + name, args)
+            return reply.structured_content if modern else reply.structuredContent
+
+        items = (await call("search", query=""))["items"]
+        clip, page, claim, _, _ = [item["ref"] for item in items]
+        assert (await call("locate", ref=page))["status"] == "exact"
+        assert (await call("read", ref=clip))["text"] == "先试两周"
+        parent = clip.split("&fragment=")[0]
+        assert (await call("read", ref=parent))["status"] == "unavailable"
+        assert len((await call("neighbors", ref=claim))["items"]) == 2
+        first = await call("explore", ref=claim, limit=1)
+        second = await call("explore", ref=claim, limit=1, cursor=first["nextCursor"])
+        assert len(second["hops"]) == 1
+        assert set((await call("evidence", ref=claim))["roots"]) == {clip, page}
+
+asyncio.run(check())
+```

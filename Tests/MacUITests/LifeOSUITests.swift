@@ -72,13 +72,22 @@ final class LifeOSUITests: XCTestCase {
         let report = try find("reader.report", in: app)
         try capture(app, as: "06-cited-report")
 
-        // Without the inspector, the list of citations may be below the report's visible text.
-        try requireForeground(app, at: "report citations")
-        let source = candidate("reference.open.waveform", in: app)
-        if !source.waitForExistence(timeout: 2), report.isHittable {
-            report.scroll(byDeltaX: 0, deltaY: -48)
+        // The links inherit the read-only text's disabled AX flag on macOS 27.
+        // Use the inline citation's own hit rectangle, never a window-relative position.
+        try requireForeground(app, at: "inline citation")
+        let citation = report.descendants(matching: .link)
+            .matching(NSPredicate(format: "label == %@", "[1]")).firstMatch
+        guard citation.waitForExistence(timeout: 10) else {
+            try diagnose(app, at: "inline-citation")
+            throw Failure.unavailable("First inline citation")
         }
-        try click("reference.open.waveform", in: app)
+        XCTAssertTrue(citation.identifier.hasPrefix("lifeos://library/"))
+        XCTAssertTrue(citation.identifier.contains("fragment="))
+        if citation.isEnabled {
+            citation.click()
+        } else {
+            citation.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        }
         try assertSecondClip(in: app)
         try capture(app, as: "07-back-to-source")
     }

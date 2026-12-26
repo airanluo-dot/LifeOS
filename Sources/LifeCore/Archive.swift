@@ -10,6 +10,8 @@ public struct ArchiveSummary: Sendable, Equatable, Codable {
     public let versions: Int
     public let files: Int
     public let bytes: Int64
+    let subset: Bool?
+    public var partial: Bool { subset ?? false }
 }
 
 public struct ExportPreview: Sendable {
@@ -30,7 +32,7 @@ private struct Archive: Codable {
     let originals: [String: Int]
     var summary: ArchiveSummary {
         ArchiveSummary(library: library, versions: versions, files: originals.count,
-                       bytes: originals.values.reduce(Int64(0)) { $0 + Int64($1) })
+                       bytes: originals.values.reduce(Int64(0)) { $0 + Int64($1) }, subset: partial ? true : nil)
     }
 }
 
@@ -233,6 +235,7 @@ extension Library {
                 versions += 1
             }
             guard versions == m.versions, originals == Set(m.originals.keys) else { throw LibraryError.corrupt }
+            try db.run("INSERT INTO metadata(key,value) VALUES('restored','true')")
             if m.partial { try db.run("INSERT INTO metadata(key,value) VALUES('partial','true')") }
             var receipted = Set<UUID>()
             try reader.lines(Receipt.self, chunks: m.receipts) { receipt in

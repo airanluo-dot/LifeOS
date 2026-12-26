@@ -525,3 +525,16 @@
 "Zoom" = "Zoom";
 "Zoom in" = "Zoom in";
 "Zoom out" = "Zoom out";
+"I checked these restored items for later withdrawals and exclusions." = "I checked these restored items for later withdrawals and exclusions.";
+"Later exclusions in accessible local copies will be carried forward. Review changes made on other devices before approving any task." = "Later exclusions in accessible local copies will be carried forward. Review changes made on other devices before approving any task.";
+"Choose one full archive to fork, or several to combine." = "Choose one full archive to fork, or several to combine.";
+"Fork or Combine Libraries…" = "Fork or Combine Libraries…";
+"Fork or Combine Libraries" = "Fork or Combine Libraries";
+"Create New Library" = "Create New Library";
+"Library name" = "Library name";
+"Sources stay untouched. A new library keeps both histories even if names or IDs match. Old links require confirmation." = "Sources stay untouched. A new library keeps both histories even if names or IDs match. Old links require confirmation.";
+"%lld versions · %lld originals" = "%lld versions · %lld originals";
+"Include all private items and their history in the new library." = "Include all private items and their history in the new library.";
+"Confirm a migrated link" = "Confirm a migrated link";
+"The link belongs to a different library. Choose a verified location in this copy." = "The link belongs to a different library. Choose a verified location in this copy.";
+"Migrated link" = "Migrated link";
