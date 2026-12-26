@@ -11,7 +11,7 @@ struct AtlasView: View {
     let session: OpenLibrary
     @State private var model = AtlasModel()
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityContrast) private var contrast
+    @Environment(\.colorSchemeContrast) private var contrast
 
     private var mode: Destination { workspace.context.browsing }
     private var isTree: Bool { mode == .worldTree }

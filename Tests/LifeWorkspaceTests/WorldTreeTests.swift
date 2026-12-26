@@ -1,0 +1,140 @@
+import Foundation
+import Testing
+import LifeCore
+@testable import LifeWorkspace
+
+@Suite("World Tree vector layout and navigation")
+struct WorldTreeTests {
+    private let library = UUID()
+    private func item(_ kind: String = "note", parent: UUID? = nil, id: UUID = UUID()) -> AtlasItem {
+        AtlasItem(ref: Reference(library: library, object: id, revision: UUID()),
+                  title: "Same filename", kind: kind, parent: parent, recordedMS: 1200)
+    }
+
+    @Test func relationshipsAreStableAndFoldersCanBeScoped() throws {
+        let a = item("folder"), b = item("folder", parent: a.id)
+        let c = item(parent: b.id), d = item(parent: a.id), e = item("folder")
+        let world = try WorldTree([d, c, b, a, e])
+        let full = try world.layout()
+        #expect(full.nodes.count == 6)
+        #expect(full.node(c.id)?.depth == 3)
+        #expect(full.node(d.id)?.parent == full.lookup[a.id])
+        #expect(full.node(b.id)?.parent == full.lookup[a.id])
+        #expect(full.node(c.id)?.parent == full.lookup[b.id])
+        #expect(full.node(e.id)?.descendants == 0)
+        #expect(world.ancestors(of: c.id).map(\.id) == [a.id, b.id])
+        #expect(world.descendants[a.id] == 3)
+        let branch = try world.layout(scope: b.id)
+        #expect(branch.nodes.compactMap(\.item) == [b, c])
+        let folded = try world.layout(collapsed: [b.id])
+        #expect(folded.node(c.id) == nil)
+        #expect(folded.node(b.id)?.folded == true)
+        var state = AtlasState()
+        state.collapsed.insert(a.id)
+        state.focus(e.id, in: world)
+        state.reveal(c.id, in: world)
+        #expect(state.collapsed.isEmpty)
+        #expect(state.scope == nil)
+        #expect(try world.layout(scope: state.scope, collapsed: state.collapsed).node(c.id)?.center == full.node(c.id)?.center)
+    }
+
+    @Test func invalidHierarchyNeverLoopsOrPromotesAnOrphan() throws {
+        let a = UUID(), b = UUID()
+        #expect(throws: LibraryError.invalidLink) {
+            try WorldTree([item("folder", parent: a, id: b), item("folder", parent: b, id: a)])
+        }
+        #expect(throws: LibraryError.invalidLink) { try WorldTree([item(parent: UUID())]) }
+        #expect(throws: LibraryError.corrupt) { try WorldTree([item(id: a), item(id: a)]) }
+        #expect(throws: LibraryError.corrupt) { try WorldTree([item(id: a), item(parent: a)]) }
+        let empty = try WorldTree([]).layout()
+        #expect(empty.nodes.count == 1)
+        #expect(empty.bounds.width > 0)
+    }
+
+    @Test func broadCrownAndThousandsOfNestedLevelsRemainAddressable() throws {
+        let parent = item("folder")
+        let rows = [parent] + (0..<1200).map { _ in item(parent: parent.id) }
+        let snapshot = try WorldTree(rows)
+        let layout = try snapshot.layout()
+        #expect(layout.nodes.count == rows.count + 1)
+        let ordered = layout.nodes.sorted { $0.rect.minY < $1.rect.minY }
+        for i in ordered.indices {
+            let rect = ordered[i].rect
+            for j in (i + 1)..<ordered.count {
+                if ordered[j].rect.minY >= rect.maxY { break }
+                try #require(!rect.intersects(ordered[j].rect))
+            }
+        }
+        var ids = [AtlasItem]()
+        for _ in 0..<4096 { ids.append(item("folder", parent: ids.last?.id)) }
+        let deep = try WorldTree(ids)
+        let branch = try deep.layout()
+        let last = try #require(ids.last)
+        #expect(branch.node(last.id)?.depth == 4096)
+        #expect(deep.ancestors(of: last.id).count == 4095)
+        let size = CGSize(width: 855, height: 420)
+        var camera = TreeViewport()
+        camera.reveal(try #require(branch.node(last.id)), in: size, on: branch)
+        let range = camera.rect(in: size, on: branch)
+        let visible = branch.visible(in: range, scale: camera.scale(in: size, for: branch))
+        #expect(visible.contains(4096))
+        #expect(visible.count < 10)
+        #expect(branch.edges(through: range).contains(4096))
+    }
+
+    @Test func arbitraryFractionalScaleKeepsThePointerOverTheSameContent() throws {
+        let world = try WorldTree((0..<35).map { _ in item() })
+        let layout = try world.layout()
+        let size = CGSize(width: 997, height: 534)
+        var camera = TreeViewport()
+        let anchor = CGPoint(x: 336.125, y: 211.75)
+        let original = camera.document(anchor, in: size, on: layout)
+        var previous = camera.scale(in: size, for: layout)
+        for _ in 0..<101 {
+            camera.magnify(by: 1.001, at: anchor, in: size, on: layout)
+            let next = camera.scale(in: size, for: layout)
+            try #require(next > previous && abs(next / previous - 1.001) < 1e-12)
+            previous = next
+        }
+        let projected = camera.screen(original, in: size, on: layout)
+        #expect(abs(projected.x - anchor.x) < 1e-8)
+        #expect(abs(projected.y - anchor.y) < 1e-8)
+        camera.magnify(by: 1e6, at: anchor, in: size, on: layout)
+        #expect(camera.scale(in: size, for: layout) > 100_000)
+        let snapshot = camera
+        camera.magnify(by: .nan, at: anchor, in: size, on: layout)
+        camera.magnify(by: -1, at: anchor, in: size, on: layout)
+        #expect(camera == snapshot)
+        camera.pan(by: CGSize(width: 72, height: -33), in: size, on: layout)
+        let afterPan = camera.screen(original, in: size, on: layout)
+        #expect(abs(afterPan.x - anchor.x - 72) < 1e-5)
+        #expect(abs(afterPan.y - anchor.y + 33) < 1e-5)
+        camera.fit()
+        #expect(camera == TreeViewport())
+        #expect(camera.rect(in: size, on: layout).contains(layout.bounds))
+    }
+
+    @Test func earlierWindowDataStillDecodesAndEachWindowRetainsItsOwnLenses() throws {
+        var first = WindowContext()
+        #expect(first.atlas == nil)
+        let old = try JSONEncoder().encode(first)
+        let legacy = try JSONDecoder().decode(WindowContext.self, from: old)
+        #expect(legacy.atlas == nil)
+        let id = UUID()
+        var state = AtlasState()
+        state.tree.exponent = 5.1234
+        state.tree.center = CGPoint(x: 1.125, y: 18)
+        state.scope = id
+        state.collapsed.insert(UUID())
+        state.timeline.zoom = 2.812
+        state.timeline.reversed = true
+        state.timeline.offsetX = -183.75
+        state.timeline.seek(to: Int64.max - 1000)
+        first.atlas = state
+        first.destination = .superTimeline
+        let restored = try JSONDecoder().decode(WindowContext.self, from: JSONEncoder().encode(first))
+        #expect(restored.atlas == state)
+        #expect(restored.destination == .superTimeline)
+        #expect(legacy.atlas == nil)
+    }
+}
