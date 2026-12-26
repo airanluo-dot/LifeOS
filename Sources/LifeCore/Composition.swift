@@ -111,8 +111,7 @@ extension Library {
         }
         try await library.finishComposition()
         try Task.checkCancellation()
-        try fm.linkItem(at: result, to: output)
-        return try Library(at: output)
+        return try publishStagingFile(result, to: output)
     }
 
     private func finishComposition() throws {
@@ -120,8 +119,8 @@ extension Library {
             _ = try db.run("INSERT INTO metadata(key,value) VALUES('restored','true')")
         }
         let report = try check()
-        guard report.issueCount == 0, try db.scalar("PRAGMA wal_checkpoint(TRUNCATE)")?.int == 0
-        else { throw LibraryError.corrupt }
+        guard report.issueCount == 0 else { throw LibraryError.corrupt }
+        try db.finishStaging()
     }
 
     private func absorb(_ file: URL, sourceID: UUID) throws {

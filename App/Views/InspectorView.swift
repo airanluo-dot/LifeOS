@@ -9,6 +9,7 @@ struct InspectorView: View {
     @State private var inspection = Inspection()
     @State private var issue: String?
     @State private var loading = false
+    @State private var paging = false
     @State private var pending: MemoryAction?
     @State private var confirmTrash = false
     @State private var integrity: String?
@@ -160,7 +161,7 @@ struct InspectorView: View {
     @ViewBuilder private func relations(_ record: Record, _ ref: Reference) -> some View {
         let outgoing = workspace.context.pane == .outgoing
         heading(outgoing ? tr("From this item") : tr("To this item"))
-        if inspection.relations.isEmpty {
+        if inspection.relations.isEmpty && inspection.moreRelations == nil {
             Text(tr("No matching relations.")).foregroundStyle(.secondary)
         }
         ForEach(inspection.relations) { relation in
@@ -176,6 +177,22 @@ struct InspectorView: View {
                 }
                 Divider()
             }
+        }
+        if let cursor = inspection.moreRelations {
+            Button(tr("Load more")) {
+                let input = request
+                paging = true
+                Task { @MainActor in
+                    defer { paging = false }
+                    do {
+                        let page = try await session.store.relationPage(for: ref,
+                            direction: outgoing ? .outgoing : .incoming, cursor: cursor)
+                        guard input == request else { return }
+                        inspection.relations.append(contentsOf: page.items)
+                        inspection.moreRelations = page.next
+                    } catch { if input == request { issue = userMessage(error) } }
+                }
+            }.disabled(paging)
         }
         if outgoing {
             Button(tr("Add Relation…")) { workspace.prompt = Prompt(.relate(ref, nil)) }

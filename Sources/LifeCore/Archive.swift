@@ -216,9 +216,7 @@ extension Library {
             try await library.ingest(reader, manifest)
         }
         try Task.checkCancellation()
-        // The stage is on the same volume. Publishing a hard link fails atomically if the name is taken.
-        try fm.linkItem(at: file, to: url)
-        return try Library(at: url)
+        return try publishStagingFile(file, to: url)
     }
 
     private func ingest(_ reader: ArchiveReader, _ m: Archive) throws {
@@ -251,6 +249,23 @@ extension Library {
             guard try db.scalar("PRAGMA quick_check")?.text == "ok", try db.run("PRAGMA foreign_key_check").isEmpty
             else { throw LibraryError.corrupt }
         }
-        guard try db.scalar("PRAGMA wal_checkpoint(TRUNCATE)")?.int == 0 else { throw LibraryError.corrupt }
+        try db.finishStaging()
+    }
+
+    static func publishStagingFile(_ file: URL, to url: URL) throws -> Library {
+        let fm = FileManager.default
+        guard ["", "-wal", "-shm", "-journal"].allSatisfy({ !fm.fileExists(atPath: url.path + $0) })
+        else { throw LibraryError.destinationExists }
+        #if os(macOS)
+        // Darwin SQLite rejects aliases to the same database inode. Use the exclusive rename primitive.
+        guard renamex_np(file.path, url.path, UInt32(RENAME_EXCL)) == 0 else {
+            if errno == EEXIST { throw LibraryError.destinationExists }
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        #else
+        try fm.linkItem(at: file, to: url)
+        try fm.removeItem(at: file)
+        #endif
+        return try Library(at: url)
     }
 }

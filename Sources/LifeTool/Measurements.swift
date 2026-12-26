@@ -59,14 +59,14 @@ private func timed<T: Sendable>(_ operation: () async throws -> T) async rethrow
     return Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
 }
 
-func benchmark(objects: Int) async throws {
+func benchmark(objects: Int, saving destination: URL? = nil) async throws {
     func milestone(_ message: String) {
         FileHandle.standardError.write(Data(("\(Date()) " + message + "\n").utf8))
     }
     milestone("Starting synthetic library")
-    let path = folder(UUID())
+    let path = destination ?? folder(UUID())
     try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false)
-    defer { try? FileManager.default.removeItem(at: path) }
+    defer { if destination == nil { try? FileManager.default.removeItem(at: path) } }
     let file = path.appendingPathComponent("source.sqlite")
     let db = try Library(at: file)
     let base = Int64(1_600_000_000_000)
@@ -106,7 +106,9 @@ func benchmark(objects: Int) async throws {
     milestone("Rebuild indexes")
     let rebuildMS = try await timed { try await copy.rebuild() }
     milestone("Check all records and references")
+    let checkStart = DispatchTime.now().uptimeNanoseconds
     let validation = try await copy.check()
+    report["checkMS"] = Double(DispatchTime.now().uptimeNanoseconds - checkStart) / 1_000_000
     try require(validation.issueCount == 0, "benchmark integrity")
     report["importMS"] = populate
     report["exportMS"] = exportMS

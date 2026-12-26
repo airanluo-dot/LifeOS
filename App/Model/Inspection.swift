@@ -12,11 +12,9 @@ struct InspectionRequest: Equatable, Sendable {
         switch pane {
         case .source: break
         case .incoming, .outgoing:
-            let neighbors = try await store.neighbors(ref)
-            result.relations = neighbors.filter { record in
-                guard let edge = record.content.edge else { return false }
-                return matches(pane == .outgoing ? edge.from : edge.to, at: ref)
-            }
+            let page = try await store.relationPage(for: ref, direction: pane == .outgoing ? .outgoing : .incoming)
+            result.relations = page.items
+            result.moreRelations = page.next
             if pane == .incoming { result.backlinks = try await store.backlinks(ref) }
         case .versions:
             result.history = try await store.history(ref)
@@ -36,15 +34,12 @@ struct InspectionRequest: Equatable, Sendable {
         return result
     }
 
-    private func matches(_ endpoint: Reference, at ref: Reference) -> Bool {
-        endpoint.library == ref.library && endpoint.object == ref.object &&
-        (ref.revision == nil || endpoint.revision == ref.revision) &&
-        (ref.fragment == nil || endpoint.fragment == ref.fragment)
-    }
+
 }
 
 struct Inspection: Sendable {
     var relations: [Record] = []
+    var moreRelations: RelationCursor?
     var backlinks: [Record] = []
     var history: [Record] = []
     var relocation: AnchorMatch?

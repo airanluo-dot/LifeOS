@@ -5,7 +5,7 @@ import SwiftUI
 /// NSTextView owns the transient responder selection. Only validated UTF-16 ranges leave the bridge.
 private struct SelectableDocument: NSViewRepresentable {
     let text: String
-    let size: Double
+    let size: CGFloat
     let highlight: NSRange?
     @Binding var range: NSRange
 
@@ -84,7 +84,7 @@ struct TextReader: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            SelectableDocument(text: record.content.text, size: min(22, max(12, readingSize)), highlight: highlight, range: $range)
+            SelectableDocument(text: record.content.text, size: CGFloat(min(22, max(12, readingSize))), highlight: highlight, range: $range)
                 .frame(height: proposedHeight)
             if range.length > 0, range != highlight, record.content.fields["locked"] != "true" {
                 Button {

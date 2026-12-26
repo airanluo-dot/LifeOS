@@ -23,6 +23,7 @@ enum Value: Equatable {
 /// Isolated to a single Library. Never expose a pointer, SQL or a file handle outside LifeCore.
 final class Database {
     private let handle: OpaquePointer
+    private var closed = false
     private var statements: [String: OpaquePointer] = [:]
 
     init(url: URL, readOnly: Bool = false) throws {
@@ -50,16 +51,32 @@ final class Database {
     }
 
     deinit {
-        for stmt in statements.values { sqlite3_finalize(stmt) }
-        sqlite3_close_v2(handle)
+        if !closed {
+            for stmt in statements.values { sqlite3_finalize(stmt) }
+            sqlite3_close_v2(handle)
+        }
+    }
+
+    /// Only called for a private, fully validated staging store. No WAL or open file
+    /// descriptor may follow the database across its one-time name change.
+    func finishStaging() throws {
+        guard try scalar("PRAGMA wal_checkpoint(TRUNCATE)")?.int == 0,
+              try scalar("PRAGMA journal_mode=DELETE")?.text == "delete" else { throw LibraryError.corrupt }
+        for statement in statements.values { sqlite3_finalize(statement) }
+        statements.removeAll()
+        let rc = sqlite3_close(handle)
+        guard rc == SQLITE_OK else { throw StoreFailure(code: rc) }
+        closed = true
     }
 
     func script(_ sql: String) throws {
+        guard !closed else { throw LibraryError.unavailable }
         let code = sqlite3_exec(handle, sql, nil, nil, nil)
         guard code == SQLITE_OK else { throw StoreFailure(code: code) }
     }
 
     func each(_ sql: String, _ bindings: [Value] = [], _ consume: ([Value]) throws -> Void) throws {
+        guard !closed else { throw LibraryError.unavailable }
         let statement: OpaquePointer
         if let cached = statements.removeValue(forKey: sql) {
             statement = cached
@@ -97,7 +114,7 @@ final class Database {
             try Task.checkCancellation()
             let rc = sqlite3_step(statement)
             if rc == SQLITE_DONE { return }
-            guard rc == SQLITE_ROW else { throw StoreFailure(code: rc) }
+            guard rc == SQLITE_ROW else { throw StoreFailure(code: sqlite3_extended_errcode(handle)) }
             let values: [Value] = try (0..<sqlite3_column_count(statement)).map { i in
                 switch sqlite3_column_type(statement, i) {
                 case SQLITE_INTEGER: return .int(sqlite3_column_int64(statement, i))
@@ -132,6 +149,7 @@ final class Database {
     }
 
     func transaction<T>(write: Bool = false, _ body: () throws -> T) throws -> T {
+        guard !closed else { throw LibraryError.unavailable }
         // Library actor isolation prevents interleaving. Nested synchronous readers share the outer snapshot.
         if !write, sqlite3_get_autocommit(handle) == 0 { return try body() }
         try script(write ? "BEGIN IMMEDIATE" : "BEGIN")

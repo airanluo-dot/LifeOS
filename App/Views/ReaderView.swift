@@ -349,12 +349,13 @@ private struct RelatedItems: View {
     let session: OpenLibrary
     let reference: Reference
     @State private var edges: [Record] = []
+    @State private var hasMore = false
     @State private var issue: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let issue { Text(issue).foregroundStyle(.secondary) }
-            if !edges.isEmpty {
+            if !edges.isEmpty || hasMore {
                 Divider()
                 Text(tr("Related")).font(.headline)
                 ForEach(edges.prefix(6)) { relation in
@@ -368,7 +369,7 @@ private struct RelatedItems: View {
                         }
                     }
                 }
-                if edges.count > 6 {
+                if hasMore {
                     Button(tr("Show All Connections")) {
                         workspace.changeDestination(.connections)
                     }
@@ -376,7 +377,13 @@ private struct RelatedItems: View {
             }
         }
         .task(id: session.generation) {
-            do { edges = try await session.store.neighbors(reference); issue = nil }
+            do {
+                let page = try await session.store.relationPage(for: reference, limit: 6)
+                guard !Task.isCancelled else { return }
+                edges = page.items
+                hasMore = page.next != nil
+                issue = nil
+            }
             catch { issue = userMessage(error) }
         }
     }
