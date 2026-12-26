@@ -12,7 +12,8 @@
 4. 在仓库根目录执行测试。把下方目录换成自己的绝对路径。
 
 ```sh
-LIFEOS_EXTENSION_SAMPLE="$PWD/Examples/Extensions/Reading" swift test --filter extensionHandoff
+export LIFEOS_EXTENSION_SAMPLE="$PWD/Examples/Extensions/Reading"
+swift test --filter extensionHandoff
 swift test --filter LifeExtensionsTests
 swift test -c release --filter LifeExtensionsTests
 ```
@@ -26,7 +27,7 @@ swift test -c release --filter LifeExtensionsTests
 | `api.min`、`api.max` | 闭区间，正整数且覆盖宿主 API 1。其他区间返回 `incompatibleAPI` |
 | `id` | 反向域名，3 至 8 段，最多 120 个 ASCII 字节。段首小写字母，后续允许小写字母、数字和连字符。它只是命名空间。v1 不验证域名所有权 |
 | `name` | 显示名，1 至 160 UTF-8 字节，拒绝空白名、控制与双向覆盖字符 |
-| `version`、`schema` | 1 至 1,000,000 的正整数，分别表示扩展发布版和资料模式。升级增加发布版，变更字段含义或结构时增加模式 |
+| `version`、`schema` | 1 至 1,000,000 的正整数，分别表示扩展发布版和资料模式。升级增加发布版，同模式的标题键、字段键和顺序必须保持一致。变更含义或结构时增加模式 |
 | `kind` | `id` 后接点和单个类型键，总长不超过 160 个 ASCII 字节，同一模块内不允许变更 |
 | `titleKey` | 原件中映射到标题的字符串键，标题最多 1024 UTF-8 字节 |
 | `fields` | 一至 32 项 `{"key":"passage","label":"摘录"}`。键在整张清单中唯一，默认显示顺序和正文顺序相同，标签规则同名称 |
@@ -40,11 +41,11 @@ swift test -c release --filter LifeExtensionsTests
 
 | 能力 | 宿主操作及权限边界 |
 | --- | --- |
-| `importDocument` | `prepareImport` 生成不可变预览。由用户选定空间、审阅标题、正文、链接及重复项后，显式 `commit`。同一预览重试返回相同版本。重新准备视为独立资料。来源、请求和原因写入核心提交记录 |
+| `importDocument` | `prepareImport` 生成不可变预览。由用户选定空间、审阅标题、正文、链接及重复项后，显式 `commit`。打开库时通过 `in:` 绑定当前库实例，避免误写同 ID 副本。同一预览重试返回相同版本。重新准备视为独立资料。来源、请求和原因写入核心提交记录 |
 | `render` | `render` 为所有者返回 `NativeCard`。用原生纯文本显示每行的 `label`、`value`。按钮跳转 `ref`，收集操作追加同一引用。原件和个人关系仍由核心读写 |
 | `exportOriginal` | 只允许宿主为已选记录校验并读取原件。保存目的地与覆盖冲突由用户控制 |
 | `readSelection` | 注册只读工具 `<id>.readSelection`。`invoke` 每次只返回精确获批的一个 `Excerpt`，含引用、类型和文字。不自动读整件、相邻段、标题、摘要或附件。最多 128 个已批准引用，输出不超过 1 MiB |
-| `observeChanges` | 宿主按固定授权范围拉取事件。只有获批文字和稳定事件 ID 可交给订阅消费者。没有事件触发写入入口 |
+| `observeChanges` | 同时需要 `readSelection`。宿主按固定授权范围拉取事件。只有获批文字和稳定事件 ID 可交给订阅消费者。没有事件触发写入入口 |
 
 ```swift
 import Foundation
@@ -56,7 +57,7 @@ let catalog = try ExtensionCatalog(at: stateURL)
 let manifest = try ModuleManifest.decode(manifestData)
 // userApprovals 由用户审阅此版本声明后给出。禁止直接采纳输入文件的授权建议。
 try await catalog.install(manifestData, approving: userApprovals)
-let preview = try await catalog.prepareImport(documentData, module: manifest.id, space: .study)
+let preview = try await catalog.prepareImport(documentData, module: manifest.id, space: .study, in: library)
 // 显示 preview.content，并使用 library.duplicates(of:) 检查原件摘要。确认后再提交。
 let item = try await catalog.commit(preview, to: library)
 let card = await catalog.render(item)

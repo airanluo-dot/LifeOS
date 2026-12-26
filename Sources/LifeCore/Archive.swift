@@ -5,7 +5,7 @@ import Darwin
 import Glibc
 #endif
 
-public struct ArchiveSummary: Sendable, Equatable {
+public struct ArchiveSummary: Sendable, Equatable, Codable {
     public let library: UUID
     public let versions: Int
     public let files: Int

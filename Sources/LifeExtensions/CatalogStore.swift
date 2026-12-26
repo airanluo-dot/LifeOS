@@ -39,7 +39,8 @@ struct Activation: Codable, Sendable {
     func validate(id: String) throws {
         guard releases.count <= CatalogState.maxReleases,
               Set(releases.map { $0.manifest.version }).count == releases.count,
-              releases.allSatisfy({ $0.manifest.id == id && $0.manifest.kind == current.manifest.kind })
+              releases.allSatisfy({ $0.manifest.id == id && $0.manifest.kind == current.manifest.kind }),
+              releases.allSatisfy({ a in releases.allSatisfy { a.manifest.agreesWithSchema(of: $0.manifest) } })
         else { throw ModuleError.damagedCatalog }
     }
 
@@ -51,7 +52,10 @@ struct Activation: Codable, Sendable {
         if let known = releases.first(where: { $0.manifest.version == next.version }) {
             guard known.checksum == declaration.checksum else { throw ModuleError.versionConflict }
         } else {
-            guard releases.allSatisfy({ $0.manifest.version < next.version && $0.manifest.schema <= next.schema })
+            guard releases.allSatisfy({
+                $0.manifest.version < next.version && $0.manifest.schema <= next.schema
+                    && $0.manifest.agreesWithSchema(of: next)
+            })
             else { throw ModuleError.versionConflict }
         }
         guard next.capabilities.subtracting(old.capabilities).isSubset(of: grants) else {
@@ -109,13 +113,36 @@ struct CatalogStore: Sendable {
         guard try read() == prior else { throw ModuleError.staleCatalog }
     }
 
+    /// Audit-only updates and unrelated module installs must not cancel a
+    /// pending transaction. A change of this module's epoch must cancel it.
+    func checkEpoch(of id: String, is epoch: UUID) throws {
+        let bytes = try read()
+        if bytes == prior { return }
+        guard let bytes, let latest = try? JSONDecoder().decode(CatalogState.self, from: bytes),
+              latest.format == 1, let activation = latest.modules[id],
+              activation.enabled, activation.epoch == epoch
+        else { throw ModuleError.stalePreview }
+    }
+
     private func read() throws -> Data? {
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        let info = try FileManager.default.attributesOfItem(atPath: url.path)
-        guard info[.type] as? FileAttributeType == .typeRegular,
-              let bytes = info[.size] as? NSNumber, bytes.intValue <= 16 * 1_024 * 1_024
-        else { throw ModuleError.damagedCatalog }
-        return try Data(contentsOf: url)
+        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else {
+            if errno == ENOENT { return nil }
+            throw ModuleError.damagedCatalog
+        }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? file.close() }
+        var info = stat()
+        let limit = 16 * 1_024 * 1_024
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
+              info.st_size >= 0, info.st_size <= limit else { throw ModuleError.damagedCatalog }
+        var result = Data()
+        while let chunk = try file.read(upToCount: 1_048_576), !chunk.isEmpty {
+            result.append(chunk)
+            guard result.count <= limit else { throw ModuleError.damagedCatalog }
+        }
+        guard result.count == info.st_size else { throw ModuleError.damagedCatalog }
+        return result
     }
 
     mutating func save(_ next: CatalogState) throws {

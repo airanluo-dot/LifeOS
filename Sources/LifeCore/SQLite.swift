@@ -20,10 +20,10 @@ final class Database {
     private let handle: OpaquePointer
     private var statements: [String: OpaquePointer] = [:]
 
-    init(url: URL) throws {
+    init(url: URL, readOnly: Bool = false) throws {
         guard url.isFileURL, !url.path.contains("\0") else { throw LibraryError.malformed }
         var db: OpaquePointer?
-        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX | SQLITE_OPEN_NOFOLLOW
+        let flags = (readOnly ? SQLITE_OPEN_READONLY : (SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)) | SQLITE_OPEN_FULLMUTEX | SQLITE_OPEN_NOFOLLOW
         let result = sqlite3_open_v2(url.path, &db, flags, nil)
         guard result == SQLITE_OK, let db else {
             sqlite3_close_v2(db)
@@ -132,11 +132,11 @@ final class Database {
 
     func prepare(library: UUID?) throws -> UUID {
         let version = try scalar("PRAGMA user_version")?.int
-        guard version == 0 || version == 1 else { throw LibraryError.unsupportedSchema }
+        guard version == 0 || version == 1 || version == 2 else { throw LibraryError.unsupportedSchema }
         if version == 0, try scalar("SELECT count(*) FROM sqlite_schema")?.int != 0 {
             throw LibraryError.unsupportedSchema
         }
-        if version == 1, try scalar("PRAGMA application_id")?.int != 0x4c494645 {
+        if version != 0, try scalar("PRAGMA application_id")?.int != 0x4c494645 {
             throw LibraryError.unsupportedSchema
         }
         guard try scalar("PRAGMA journal_mode=WAL")?.text == "wal" else { throw LibraryError.unavailable }
@@ -145,6 +145,14 @@ final class Database {
             if try scalar("PRAGMA user_version")?.int == 0 {
                 try script(Self.schema)
                 try run("INSERT INTO metadata VALUES ('library', ?)", [.id(library ?? UUID())])
+            }
+            if try scalar("PRAGMA user_version")?.int == 1 {
+                // These are derived indexes only. A failure rolls back the version marker as well.
+                try script("""
+                    CREATE INDEX bySourceID ON edges(src,object);
+                    CREATE INDEX byTargetID ON edges(dst,object);
+                    PRAGMA user_version=2;
+                    """)
             }
             guard let id = try scalar("SELECT value FROM metadata WHERE key='library'")?.uuid,
                 library == nil || library == id else { throw LibraryError.wrongLibrary }

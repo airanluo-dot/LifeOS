@@ -132,7 +132,7 @@ public actor ExtensionCatalog {
     func writeGuard(_ id: String, _ epoch: UUID) -> @Sendable () throws -> Void {
         { [epochs, store] in
             try Task.checkCancellation()
-            try store?.checkCurrent()
+            try store?.checkEpoch(of: id, is: epoch)
             try epochs.check(id, epoch)
         }
     }

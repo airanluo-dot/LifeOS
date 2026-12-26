@@ -19,7 +19,7 @@ let package = Package(
         .target(name: "LifeWorkspace", dependencies: ["LifeCore", "LifeAgent", "LifeExtensions"], path: "App/Model"),
         .testTarget(name: "LifeWorkspaceTests", dependencies: ["LifeWorkspace", "LifeCore", "LifeAgent", "LifeExtensions"]),
         .testTarget(name: "LifeCoreTests", dependencies: ["LifeCore"]),
-        .testTarget(name: "LifeAgentTests", dependencies: ["LifeAgent"]),
+        .testTarget(name: "LifeAgentTests", dependencies: ["LifeAgent", "LifeCore"]),
         .testTarget(name: "LifeExtensionsTests", dependencies: ["LifeExtensions", "LifeAgent", "LifeCore"])
     ]
 )

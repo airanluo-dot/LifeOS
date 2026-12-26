@@ -9,6 +9,7 @@ public struct ModuleImport: Sendable {
     public let kind: String
     public let space: Space
     public let content: Content
+    fileprivate let target: Library?
     fileprivate let source: Data
     fileprivate let module: String
     fileprivate let epoch: UUID
@@ -37,13 +38,14 @@ private struct Projection: Codable {
 
 extension ExtensionCatalog {
     public func prepareImport(
-        _ data: Data, module id: String, space: Space = .personal, links: [Reference] = []
+        _ data: Data, module id: String, space: Space = .personal, links: [Reference] = [],
+        in library: Library? = nil
     ) throws -> ModuleImport {
         let activation = try grant(id, .importDocument)
         let manifest = activation.current.manifest
         let input = try BoundedJSON.object(data, maximum: 1_048_576, invalid: .malformedDocument)
         guard links.count <= 64 else { throw ModuleError.quota }
-        guard links.allSatisfy({ $0.revision != nil }),
+        guard links.allSatisfy({ $0.revision != nil && (library == nil || $0.library == library?.id) }),
               let title = input[manifest.titleKey] as? String, ModuleManifest.validLabel(title, max: 1024)
         else { throw ModuleError.malformedDocument }
 
@@ -75,11 +77,13 @@ extension ExtensionCatalog {
         let content = Content(title: title, text: body, fragments: fragments, links: links,
                               fields: metadata, payload: payload, original: digest(data))
         return ModuleImport(id: UUID(), request: UUID(), kind: manifest.kind, space: space,
-                            content: content, source: data, module: id, epoch: activation.epoch)
+                            content: content, target: library,
+                            source: data, module: id, epoch: activation.epoch)
     }
 
     @discardableResult
     public func commit(_ preview: ModuleImport, to library: Library) async throws -> Record {
+        if let target = preview.target, target !== library { throw ModuleError.stalePreview }
         let activation = try grant(preview.module, .importDocument, epoch: preview.epoch)
         let manifest = activation.current.manifest
         let change = Change.create(id: preview.id, kind: manifest.kind, space: preview.space,
@@ -130,7 +134,8 @@ extension ExtensionCatalog {
         guard let id = record.content.fields["module.id"] else { throw ModuleError.unavailable }
         do {
             let lease = try grant(id, .exportOriginal)
-            guard record.kind == lease.current.manifest.kind, record.library == library.id else {
+            guard record.kind == lease.current.manifest.kind, record.library == library.id,
+                  try await library.read(record.ref) == record else {
                 throw ModuleError.denied
             }
             let bytes = try await library.original(record.ref)

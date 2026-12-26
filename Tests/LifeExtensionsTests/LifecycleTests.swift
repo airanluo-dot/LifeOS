@@ -102,3 +102,25 @@ import Testing
     let item = try await f.library.read(record.ref)
     #expect(item == record)
 }
+
+@Test func frozenImportRejectsAnotherCopyCancellationAndChangedFields() async throws {
+    let f = try ReadingFixture()
+    defer { f.close() }
+    try await f.install()
+    let preview = try await f.catalog.prepareImport(f.document, module: f.manifest.id, in: f.library)
+    let folder = f.folder.appendingPathComponent("package")
+    try await f.library.export(to: folder)
+    let other = try await Library.restore(from: folder, to: f.folder.appendingPathComponent("copy.sqlite"))
+    #expect(other.id == f.library.id)
+    await #expect(throws: ModuleError.stalePreview) { try await f.catalog.commit(preview, to: other) }
+    let cancelled = Task {
+        withUnsafeCurrentTask { $0?.cancel() }
+        return try await f.catalog.commit(preview, to: f.library)
+    }
+    await #expect(throws: CancellationError.self) { try await cancelled.value }
+
+    let change = try f.revised { $0["titleKey"] = "renamed"; $0["version"] = 2 }
+    await #expect(throws: ModuleError.versionConflict) { try await f.catalog.install(change) }
+    let first = try await f.library.list(), second = try await other.list()
+    #expect(first.isEmpty && second.isEmpty)
+}

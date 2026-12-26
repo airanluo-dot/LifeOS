@@ -33,7 +33,7 @@ struct ReadingFixture {
     }
 
     func create(space: Space = .study, links: [Reference] = []) async throws -> Record {
-        let preview = try await catalog.prepareImport(document, module: manifest.id, space: space, links: links)
+        let preview = try await catalog.prepareImport(document, module: manifest.id, space: space, links: links, in: library)
         return try await catalog.commit(preview, to: library)
     }
 

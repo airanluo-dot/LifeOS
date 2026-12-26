@@ -12,11 +12,12 @@ import Testing
     let future = try fixture.revised { $0["api"] = ["min": 2, "max": 3] }
     let duplicate = try fixture.revised { $0["titleKey"] = "passage" }
     let unknownPermission = try fixture.revised { $0["capabilities"] = ["network"] }
+    let readingBypass = try fixture.revised { $0["capabilities"] = ["observeChanges"] }
     let invalidRange = try fixture.revised { $0["api"] = ["min": 2, "max": 1] }
     let control = try fixture.revised { $0["name"] = "safe\u{202E}txt" }
     let duplicateRaw = Data(("{\"\\u0069d\":\"org.fake.module\"," +
         String(decoding: fixture.definition.dropFirst(), as: UTF8.self)).utf8)
-    for bytes in [unknown, badKey, duplicate, unknownPermission, invalidRange, control, duplicateRaw] {
+    for bytes in [unknown, badKey, duplicate, unknownPermission, readingBypass, invalidRange, control, duplicateRaw] {
         #expect(throws: ModuleError.malformedManifest) { try ModuleManifest.decode(bytes) }
     }
     #expect(throws: ModuleError.incompatibleAPI) { try ModuleManifest.decode(future) }

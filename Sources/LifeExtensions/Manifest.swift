@@ -49,7 +49,8 @@ public struct ModuleManifest: Decodable, Sendable, Equatable, Identifiable {
               let rows = root["fields"] as? [[String: Any]],
               rows.allSatisfy({ Set($0.keys) == ["key", "label"] }),
               let requested = root["capabilities"] as? [String],
-              requested.count == manifest.capabilities.count, !requested.isEmpty
+              requested.count == manifest.capabilities.count, !requested.isEmpty,
+              !manifest.capabilities.contains(.observeChanges) || manifest.capabilities.contains(.readSelection)
         else { throw ModuleError.malformedManifest }
 
         let parts = manifest.id.split(separator: ".", omittingEmptySubsequences: false)
@@ -71,6 +72,10 @@ public struct ModuleManifest: Decodable, Sendable, Equatable, Identifiable {
         return manifest
     }
 
+    func agreesWithSchema(of other: ModuleManifest) -> Bool {
+        schema != other.schema || (titleKey == other.titleKey && fields.map(\.key) == other.fields.map(\.key))
+    }
+
     private static func validKey(
         _ key: String,
         in alphabet: String = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
@@ -83,7 +88,8 @@ public struct ModuleManifest: Decodable, Sendable, Equatable, Identifiable {
     static func validLabel(_ label: String, max: Int = 160) -> Bool {
         label.utf8.count <= max && !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && !label.unicodeScalars.contains {
-                $0.properties.isBidiControl || CharacterSet.controlCharacters.contains($0)
+                $0.properties.isBidiControl || $0.properties.generalCategory == .control
+                    || CharacterSet.newlines.contains($0)
             }
     }
 }

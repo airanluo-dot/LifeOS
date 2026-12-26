@@ -20,7 +20,14 @@ public func digest(_ data: Data) -> String {
         life_sha256(buffer.baseAddress, data.count, &bytes)
     }
     #endif
-    return bytes.map { String(format: "%02x", $0) }.joined()
+    let hex = Array("0123456789abcdef".utf8)
+    var encoded = [UInt8]()
+    encoded.reserveCapacity(64)
+    for byte in bytes {
+        encoded.append(hex[Int(byte >> 4)])
+        encoded.append(hex[Int(byte & 0xf)])
+    }
+    return String(decoding: encoded, as: UTF8.self)
 }
 
 func encode<T: Encodable>(_ value: T) throws -> Data {

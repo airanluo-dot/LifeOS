@@ -1,0 +1,11 @@
+{
+  "decision" : "lifeos://library/368E5D21-A7B9-4472-ABBC-0D7823669BA6/object/D3A0F06C-472A-4CB9-B9F1-CD33A7FD0C30?v=1&revision=B88CB35F-DF00-4846-8BCA-406B906FEFAC",
+  "externalCalls" : "0",
+  "library" : "368E5D21-A7B9-4472-ABBC-0D7823669BA6",
+  "pdf" : "lifeos://library/368E5D21-A7B9-4472-ABBC-0D7823669BA6/object/BBE7352C-6851-42E3-920A-CA9D2EEEDF23?v=1&revision=B620F916-9756-424C-BD3B-2C3A956232DB&fragment=82B595F8-7B6C-46CF-9CC0-6FAE149D4FC5",
+  "provider" : "local source comparison",
+  "report" : "lifeos://library/368E5D21-A7B9-4472-ABBC-0D7823669BA6/object/EEABC3DE-F3FC-48D8-96BF-FA710EFE4AC1?v=1&revision=4D0A9ADE-1E49-472C-9AA8-24C967284F49",
+  "scope" : "Swift core A-G, synthetic data, no UI or generative inference",
+  "second" : "lifeos://library/368E5D21-A7B9-4472-ABBC-0D7823669BA6/object/D1A3D5A2-DABF-4A6D-B55D-E45F77EEFB94?v=1&revision=CA861DD8-2D46-4CE7-B355-FF0B9EA75E06&fragment=935D5BBB-9AE6-4DAD-8C73-667966CF858C",
+  "versions" : "19"
+}
