@@ -106,6 +106,11 @@ struct LibraryCommands: Commands {
             Button(tr("Review Evidence…")) { workspace?.requestReview() }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
                 .disabled(!opened || workspace?.selection.isEmpty != false)
+            Button(tr("Review as a Group…")) {
+                if let workspace { workspace.prompt = Prompt(.batch(workspace.selection)) }
+            }
+            .keyboardShortcut("r", modifiers: [.command, .option, .shift])
+            .disabled(!opened || !(2...64).contains(workspace?.selection.count ?? 0))
             Divider()
             Button(tr("Manage Extensions…")) { workspace?.prompt = Prompt(.extensions) }
                 .disabled(!opened)

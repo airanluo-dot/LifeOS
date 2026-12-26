@@ -87,7 +87,7 @@ struct BrowserView: View {
                 Spacer()
                 if let search = try? SavedSearch(query: query.search, kind: query.kind) {
                     Button { workspace.prompt = Prompt(.saveQuery(search)) } label: {
-                        Label(tr("Save Search"), systemImage: "bookmark.badge.plus")
+                        Label(tr("Save Search"), systemImage: "bookmark")
                     }
                     .labelStyle(.iconOnly).buttonStyle(.borderless).help(tr("Save Search"))
                     .disabled(!workspace.canSwitch)

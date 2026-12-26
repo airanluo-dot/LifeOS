@@ -90,6 +90,26 @@ final class LifeOSUITests: XCTestCase {
         }
         try assertSecondClip(in: app)
         try capture(app, as: "07-back-to-source")
+
+        // The same ordered collection must also survive a fresh, independently approved group review.
+        app.typeKey("r", modifierFlags: [.command, .option, .shift])
+        _ = try find("batch.preview", in: app)
+        try capture(app, as: "14-group-inputs")
+        try click("batch.preview", in: app)
+        let group = try find("batch.start", in: app)
+        XCTAssertFalse(group.isEnabled)
+        try click("batch.read", in: app)
+        XCTAssertFalse(group.isEnabled)
+        try click("batch.write", in: app)
+        XCTAssertTrue(group.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        try capture(app, as: "15-group-approval")
+        try press(group, in: app, step: "batch.start")
+        _ = try find("batch.done", in: app)
+        _ = try find("batch.result", in: app)
+        XCTAssertEqual(app.descendants(matching: .button).matching(identifier: "batch.result").count, 2)
+        try capture(app, as: "16-group-results")
+        try click("batch.done", in: app)
+        try assertSecondClip(in: app)
     }
 
     private enum Failure: Error {

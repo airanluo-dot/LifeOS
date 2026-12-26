@@ -124,6 +124,7 @@ struct BatchSheet: View {
                                 Button(tr("View Run")) { open(child.ref, as: .agents) }
                                 if let report = model.artifact(for: row) {
                                     Button(tr("Open Report")) { open(report, as: .reports) }
+                                        .accessibilityIdentifier("batch.result")
                                 }
                             }
                         }
@@ -194,6 +195,7 @@ struct BatchSheet: View {
                 }
                 Spacer()
                 Button(tr("Done")) { dismiss() }.keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier("batch.done")
                 if model.canRecover {
                     Button(tr("Check and Pause")) { perform { try await model.recover() } }
                 } else if model.canRetry && model.retryBytes <= model.remaining {
