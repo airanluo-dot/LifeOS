@@ -10,11 +10,26 @@ extension Library {
         text.precomposedStringWithCanonicalMapping.lowercased().replacingOccurrences(of: "\0", with: " ")
     }
 
+    /// CJK searches often use just one or two characters, shorter than an FTS trigram.
+    /// Candidate tokens only narrow the scan. The exact normalized substring still decides a hit.
+    static func glyphs(_ normalized: String) -> String {
+        var values = Set<UInt32>()
+        for scalar in normalized.unicodeScalars {
+            switch scalar.value {
+            case 0x2e80...0x9fff, 0xac00...0xd7af, 0xf900...0xfaff, 0x20000...0x323af:
+                values.insert(scalar.value)
+            default: continue
+            }
+        }
+        return values.sorted().map { "u" + String($0, radix: 16) }.joined(separator: " ")
+    }
+
     func index(_ record: Record, sequence: Int64) throws {
         let object = Value.id(record.id)
         let c = record.content
         if record.previous != nil {
             try db.run("DELETE FROM terms WHERE rowid IN (SELECT id FROM docs WHERE object=?)", [object])
+            try db.run("DELETE FROM glyphs WHERE rowid IN (SELECT id FROM docs WHERE object=?)", [object])
             try db.run("DELETE FROM docs WHERE object=?", [object])
             try db.run("DELETE FROM edges WHERE object=?", [object])
             try db.run("DELETE FROM dependencies WHERE source=?", [object])
@@ -33,10 +48,15 @@ extension Library {
                        [object, .id(link.object), .text(link.fragment?.uuidString ?? "")])
         }
         func add(_ body: String, _ fragment: UUID? = nil) throws {
-            let normalized = Value.text(Self.normalized(body))
+            let text = Self.normalized(body)
+            let normalized = Value.text(text)
             try db.run("INSERT INTO docs(object,fragment,body) VALUES (?,?,?)",
                        [object, .id(fragment), normalized])
             try db.run("INSERT INTO terms(rowid,body) VALUES (last_insert_rowid(),?)", [normalized])
+            let tokens = Self.glyphs(text)
+            if !tokens.isEmpty {
+                try db.run("INSERT INTO glyphs(rowid,tokens) VALUES (last_insert_rowid(),?)", [.text(tokens)])
+            }
         }
         try add(c.title + "\n" + c.text)
         for fragment in c.fragments { try add(fragment.quote, fragment.id) }
@@ -46,7 +66,7 @@ extension Library {
         try db.transaction(write: true) {
             try db.script("""
                 DELETE FROM heads; DELETE FROM dependencies; DELETE FROM edges;
-                DELETE FROM terms; DELETE FROM docs;
+                DELETE FROM terms; DELETE FROM glyphs; DELETE FROM docs;
                 """)
             try db.each("""
                 SELECT snapshot,checksum,seq FROM revisions r
@@ -174,16 +194,27 @@ extension Library {
                     Excerpt(ref: $0.ref, text: $0.content.text, kind: $0.kind)
                 }
             }
-            var sql = "SELECT d.object,h.rev,d.fragment FROM docs d JOIN heads h ON d.object=h.object"
+            // Revisions and their fragment rows are appended together, in canonical sequence
+            // order (also during rebuild). Scan the posting list backwards and stop at the page
+            // boundary. Sorting all matching IDs by the joined head would defeat LIMIT.
+            let glyphs = Self.glyphs(needle)
+            let source: String?
+            if needle.unicodeScalars.count >= 3 { source = "terms" }
+            else if !glyphs.isEmpty, try db.scalar("PRAGMA user_version")?.int == 3 { source = "glyphs" }
+            else { source = nil }
+            var sql = "SELECT d.object,h.rev,d.fragment FROM "
             var args = [Value]()
-            if needle.unicodeScalars.count >= 3 {
-                sql += " JOIN terms ON terms.rowid=d.id WHERE terms MATCH ?"
-                args.append(.text("\"" + needle.replacingOccurrences(of: "\"", with: "\"\"") + "\""))
-            } else { sql += " WHERE 1" }
+            var order = "d.id"
+            if let source {
+                sql += "\(source) CROSS JOIN docs d ON d.id=\(source).rowid CROSS JOIN heads h ON d.object=h.object"
+                sql += " WHERE \(source) MATCH ?"
+                args.append(.text(source == "glyphs" ? glyphs : "\"" + needle.replacingOccurrences(of: "\"", with: "\"\"") + "\""))
+                order = source + ".rowid"
+            } else { sql += "docs d CROSS JOIN heads h ON d.object=h.object WHERE 1" }
             sql += " AND instr(d.body,?)>0 AND h.hidden=0"
             args.append(.text(needle))
             if let kind { sql += " AND h.kind=?"; args.append(.text(kind)) }
-            sql += " ORDER BY h.seq DESC,d.fragment IS NULL,d.id LIMIT ? OFFSET ?"
+            sql += " ORDER BY \(order) DESC LIMIT ? OFFSET ?"
             return try db.run(sql, args + [.int(Int64(limit)), .int(Int64(offset))]).map { row in
                 guard let object = row[0].uuid, let rev = row[1].uuid else { throw LibraryError.corrupt }
                 return try project(Reference(library: id, object: object, revision: rev, fragment: row[2].uuid), as: .owner)

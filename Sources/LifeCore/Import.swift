@@ -21,14 +21,15 @@ public struct ImportItem: Sendable {
         case "png", "gif", "heif", "heic", "jpeg", "jpg", "tiff", "webp": kind = "image"
         case "pdf": kind = "pdf"
         case "md", "markdown", "txt", "json", "jsonl", "yaml", "yml", "csv", "xml", "html", "htm",
-             "ics", "vcf", "vtt", "srt", "tsv", "swift": kind = "text"
+             "ics", "vcf", "vcard", "vtt", "srt", "tsv", "swift": kind = "text"
         default: kind = "file"
         }
         var c = Content(title: name, fields: ["filename": name, "adapter": "lifeos.raw/1"], original: digest(data))
         if kind == "text" {
-            if data.count <= 4 * 1024 * 1024, let text = String(data: data, encoding: .utf8) {
+            if data.count <= 4 * 1024 * 1024, let text = String(validating: data, as: UTF8.self) {
                 c.text = text
                 c.fields["extraction"] = "utf-8"
+                c = OpenFormats.annotate(c, fileExtension: ext)
             } else { c.fields["extraction"] = "originalOnly" }
         }
         if let transcript {

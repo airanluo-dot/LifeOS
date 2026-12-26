@@ -122,7 +122,7 @@ final class Workspace {
             let library = try await workspace.shelf.create(name: name, sample: sample)
             workspace.activate(library)
             if sample, let claim = try await library.store.list(kind: "claim", limit: 1).first {
-                workspace.context.inspector = true
+                workspace.context.inspector = false
                 workspace.context.pane = .outgoing
                 try await workspace.visit(claim.ref, reason: tr("Example Library"), as: .library)
             }

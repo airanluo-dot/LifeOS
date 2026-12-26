@@ -10,7 +10,7 @@ public actor Library {
     public init(inspecting file: URL) throws {
         let store = try Database(url: file, readOnly: true)
         guard try store.scalar("PRAGMA application_id")?.int == 0x4c494645,
-              let version = try store.scalar("PRAGMA user_version")?.int, (1...2).contains(version),
+              let version = try store.scalar("PRAGMA user_version")?.int, (1...3).contains(version),
               let library = try store.scalar("SELECT value FROM metadata WHERE key='library'")?.uuid
         else { throw LibraryError.unsupportedSchema }
         self.id = library

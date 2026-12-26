@@ -25,11 +25,39 @@ struct LibraryWindow: View {
             LibrarySidebar(workspace: workspace, session: session)
                 .navigationSplitViewColumnWidth(min: 165, ideal: 190, max: 250)
         } content: {
-            BrowserView(workspace: workspace, session: session)
-                .navigationSplitViewColumnWidth(min: 205, ideal: 270, max: 410)
+            GeometryReader { size in
+                BrowserView(workspace: workspace, session: session)
+                    .frame(width: size.size.width, height: size.size.height)
+            }
+            .navigationSplitViewColumnWidth(min: 205, ideal: 270, max: 410)
         } detail: {
-            detail
-                .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
+            // Keep the split controller's sizing contract independent of async reader content.
+            // On smaller screens the inspector takes the reading pane until the owner closes it.
+            GeometryReader { space in
+                let show = workspace.context.inspector
+                let compact = space.size.width < 640
+                let width = compact ? space.size.width : min(320, max(265, space.size.width * 0.34))
+                HStack(spacing: 0) {
+                    detail
+                        .frame(width: max(0, space.size.width - (show && !compact ? width + 1 : 0)),
+                               height: space.size.height)
+                        .clipped()
+                        .opacity(show && compact ? 0 : 1)
+                        .allowsHitTesting(!show || !compact)
+                        .accessibilityHidden(show && compact)
+                    if show && !compact {
+                        Divider().frame(width: 1)
+                    }
+                }
+                .overlay(alignment: .trailing) {
+                    if show {
+                        InspectorView(workspace: workspace, session: session, record: record, latest: latest)
+                            .frame(width: width, height: space.size.height)
+                            .background(.background)
+                    }
+                }
+            }
+            .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
         }
         .navigationSplitViewStyle(.balanced)
         .navigationTitle(session.location.name)
@@ -37,10 +65,6 @@ struct LibraryWindow: View {
         .searchFocused($searchFocused)
         .onChange(of: workspace.findRequest) { searchFocused = true }
         .toolbar { windowToolbar }
-        .inspector(isPresented: $workspace.context.inspector) {
-            InspectorView(workspace: workspace, session: session, record: record, latest: latest)
-                .inspectorColumnWidth(min: 235, ideal: 285, max: 390)
-        }
         .onChange(of: workspace.context.inspector) { workspace.context.rememberPosition() }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !workspace.selection.isEmpty {

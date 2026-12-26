@@ -132,7 +132,7 @@ struct ArchiveTests {
         #expect(try db.scalar("SELECT 1 FROM sqlite_schema WHERE name='bySourceID'") == nil)
         try db.script("DROP INDEX byTargetID")
         let upgraded = try Library(at: f.file)
-        #expect(try db.scalar("PRAGMA user_version")?.int == 2)
+        #expect(try db.scalar("PRAGMA user_version")?.int == 3)
         #expect(try await upgraded.read(sample[0].ref) == sample[0])
         #expect(try await upgraded.neighbors(sample[4].ref).count == 2)
         try db.script("PRAGMA user_version=99")

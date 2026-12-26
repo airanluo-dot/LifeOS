@@ -18,13 +18,25 @@ struct InspectorView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Picker(tr("Inspector"), selection: $workspace.context.pane) {
-                ForEach(InspectorPane.allCases) { section in
-                    Text(section.title).tag(section)
+            HStack {
+                Picker(tr("Inspector"), selection: $workspace.context.pane) {
+                    ForEach(InspectorPane.allCases) { section in
+                        Text(section.title).tag(section)
+                    }
                 }
+                .labelsHidden()
+                .accessibilityLabel(tr("Inspector section"))
+                Spacer()
+                Button {
+                    workspace.context.inspector = false
+                } label: {
+                    Label(tr("Hide Inspector"), systemImage: "xmark")
+                }
+                .buttonStyle(.borderless)
+                .labelStyle(.iconOnly)
+                .help(tr("Hide Inspector"))
+                .accessibilityIdentifier("inspector.close")
             }
-            .labelsHidden()
-            .accessibilityLabel(tr("Inspector section"))
             .padding(14)
             Divider()
             ScrollView {

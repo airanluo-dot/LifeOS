@@ -137,7 +137,7 @@ final class Database {
 
     func prepare(library: UUID?) throws -> UUID {
         let version = try scalar("PRAGMA user_version")?.int
-        guard version == 0 || version == 1 || version == 2 else { throw LibraryError.unsupportedSchema }
+        guard version == 0 || version == 1 || version == 2 || version == 3 else { throw LibraryError.unsupportedSchema }
         if version == 0, try scalar("SELECT count(*) FROM sqlite_schema")?.int != 0 {
             throw LibraryError.unsupportedSchema
         }
@@ -158,6 +158,22 @@ final class Database {
                     CREATE INDEX byTargetID ON edges(dst,object);
                     PRAGMA user_version=2;
                     """)
+            }
+            if try scalar("PRAGMA user_version")?.int == 2 {
+                try script("""
+                    CREATE INDEX IF NOT EXISTS byTime ON heads(hidden,occurred,object);
+                    CREATE INDEX IF NOT EXISTS byTypeTime ON heads(hidden,kind,occurred,object);
+                    CREATE VIRTUAL TABLE IF NOT EXISTS glyphs USING fts5(tokens);
+                    DELETE FROM glyphs;
+                    """)
+                try each("SELECT id,body FROM docs") { row in
+                    guard let body = row[1].text else { throw LibraryError.corrupt }
+                    let tokens = Library.glyphs(body)
+                    if !tokens.isEmpty {
+                        try run("INSERT INTO glyphs(rowid,tokens) VALUES(?,?)", [row[0], .text(tokens)])
+                    }
+                }
+                try script("PRAGMA user_version=3")
             }
             guard let id = try scalar("SELECT value FROM metadata WHERE key='library'")?.uuid,
                 library == nil || library == id else { throw LibraryError.wrongLibrary }

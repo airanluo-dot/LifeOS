@@ -95,20 +95,7 @@ func benchmark(objects: Int) async throws {
     }
     let populate = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
     milestone("Measuring interactive operations")
-    var times: [String: [Double]] = [:]
-    for i in 0...100 {
-        let n = (i*73+1) % (objects - 1) + 1
-        let ref = refs[n]
-        times["lookup", default: []].append(try await timed { try await db.read(ref) })
-        times["neighbors", default: []].append(try await timed { try await db.neighbors(ref) })
-        times["hubPage", default: []].append(try await timed {
-            let page = try await db.explore(GraphQuery(start: refs[0], direction: .incoming, maxDepth: 1))
-            if let next = page.cursor { await db.cancelExploration(next) }
-        })
-        times["timeline", default: []].append(try await timed { try await db.list(kind: "note", timeline: true) })
-        times["search", default: []].append(try await timed { try await db.search("先试两周") })
-        times["searchUnique", default: []].append(try await timed { try await db.search("study-journal-key-\(n)") })
-    }
+    var report = try await interactive(db, refs: refs)
     let snapshot = path.appendingPathComponent("portable")
     milestone("Export")
     let exportMS = try await timed { try await db.export(to: snapshot) }
@@ -121,6 +108,30 @@ func benchmark(objects: Int) async throws {
     milestone("Check all records and references")
     let validation = try await copy.check()
     try require(validation.issueCount == 0, "benchmark integrity")
+    report["importMS"] = populate
+    report["exportMS"] = exportMS
+    report["restoreMS"] = restoreMS
+    report["rebuildMS"] = rebuildMS
+    try finish(report: report, file: file)
+}
+
+private func interactive(_ db: Library, refs: [Reference]) async throws -> [String: Double] {
+    let objects = refs.count
+    var times: [String: [Double]] = [:]
+    for i in 0...100 {
+        let n = (i*73+1) % (objects - 1) + 1
+        let ref = refs[n]
+        times["lookup", default: []].append(try await timed { try await db.read(ref) })
+        times["neighbors", default: []].append(try await timed { try await db.neighbors(ref) })
+        times["hubPage", default: []].append(try await timed {
+            let page = try await db.explore(GraphQuery(start: refs[0], direction: .incoming, maxDepth: 1))
+            if let next = page.cursor { await db.cancelExploration(next) }
+        })
+        times["timeline", default: []].append(try await timed { try await db.list(kind: "note", timeline: true) })
+        times["search", default: []].append(try await timed { try await db.search("先试两周") })
+        times["searchShort", default: []].append(try await timed { try await db.search("两周") })
+        times["searchUnique", default: []].append(try await timed { try await db.search("study-journal-key-\(n)") })
+    }
     var report = [String: Double]()
     for (name, values) in times {
         let ordered = values.dropFirst().sorted()
@@ -131,10 +142,42 @@ func benchmark(objects: Int) async throws {
     report["objects"] = Double(objects)
     report["edges"] = Double(objects * 10)
     report["samples"] = 100
-    report["importMS"] = populate
-    report["exportMS"] = exportMS
-    report["restoreMS"] = restoreMS
-    report["rebuildMS"] = rebuildMS
+    return report
+}
+
+func profileMigration(at file: URL) async throws {
+    // The caller supplies a disposable, closed SQLite backup of the benchmark generator.
+    let reader = try Library(inspecting: file)
+    let head = try await reader.changes(after: 0, limit: 1)
+    try require(head.first?.1.content.text == "study-journal-key-0" && head.first?.1.reason == "synthetic",
+                "profile-migration requires a synthetic benchmark database")
+    var refs: [Reference] = []
+    var position: Int64 = 0
+    outer: while true {
+        let group = try await reader.changes(after: position, limit: 500)
+        guard !group.isEmpty else { break }
+        for (sequence, record) in group {
+            if record.kind == "relation" { break outer }
+            try require(record.kind == "note" && record.content.text == "study-journal-key-\(refs.count)",
+                        "unexpected source")
+            refs.append(record.ref)
+            position = sequence
+        }
+    }
+    try require(refs.count > 1, "missing benchmark objects")
+    let before = DispatchTime.now().uptimeNanoseconds
+    let store = try Library(at: file)
+    let migrateMS = Double(DispatchTime.now().uptimeNanoseconds - before) / 1_000_000
+    var report = try await interactive(store, refs: refs)
+    report["migrationMS"] = migrateMS
+    let hits = try await store.search("两周")
+    try require(hits.count == min(50, refs.count) && hits.allSatisfy { $0.text == "先试两周" && $0.ref.fragment != nil },
+                "short query results")
+    try finish(report: report, file: file)
+}
+
+private func finish(report initial: [String: Double], file: URL) throws {
+    var report = initial
     report["bytesIncludingWAL"] = ["", "-wal", "-shm"].reduce(0) { result, suffix in
         let size = (try? FileManager.default.attributesOfItem(atPath: file.path + suffix)[.size]) as? NSNumber
         return result + (size?.doubleValue ?? 0)

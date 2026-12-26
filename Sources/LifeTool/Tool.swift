@@ -26,7 +26,9 @@ enum Tool {
     lifeos routes LIBRARY.sqlite LIFEOS_URL
     lifeos reference LIFEOS_URL
     lifeos benchmark OBJECT_COUNT
+    lifeos profile-migration SYNTHETIC_COPY.sqlite
     lifeos crash-test
+    lifeos mcp-sample
     """
     static func main() async {
         let args = Array(CommandLine.arguments.dropFirst())
@@ -62,10 +64,12 @@ enum Tool {
             case ("reference", 2):
                 guard let link = URL(string: args[1]) else { throw LibraryError.invalidReference }
                 try json(Reference(url: link))
+            case ("profile-migration", 2): try await profileMigration(at: url(args[1]))
             case ("benchmark", 2):
                 guard let n = Int(args[1]), (100...1_000_000).contains(n) else { throw ToolFailure.usage }
                 try await benchmark(objects: n)
             case ("crash-test", 1): try await crashTest()
+            case ("mcp-sample", 1): try await serveSyntheticLibrary()
             case ("--isolated-child", 1): try await interruptedChild()
             case ("--help", _), ("help", _), (nil, _): print(usage)
             default: throw ToolFailure.usage
