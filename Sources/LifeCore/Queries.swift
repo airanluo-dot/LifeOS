@@ -63,7 +63,10 @@ extension Library {
     }
 
     public func rebuild() throws {
-        try db.transaction(write: true) {
+        try db.transaction(write: true) { try rebuildInTransaction() }
+    }
+
+    func rebuildInTransaction() throws {
             try db.script("""
                 DELETE FROM heads; DELETE FROM dependencies; DELETE FROM edges;
                 DELETE FROM terms; DELETE FROM glyphs; DELETE FROM docs;
@@ -75,7 +78,6 @@ extension Library {
                 guard let seq = row[2].int else { throw LibraryError.corrupt }
                 try index(Self.decode(row), sequence: seq)
             }
-        }
     }
 
     static let derivations: Set<String> = [
@@ -148,11 +150,17 @@ extension Library {
                 let record = try fetch(ref)
                 if let hash = record.content.original,
                     try db.scalar("SELECT 1 FROM originals WHERE hash=?", [.text(hash)]) == nil { return .offline }
-                return try fetch(ref.latest).revision == result.ref.revision ? .exact(result) : .historical(result)
+                let current = try fetch(ref.latest)
+                if current.content.deleted { return .deleted }
+                return current.revision == result.ref.revision ? .exact(result) : .historical(result)
             }
         } catch LibraryError.wrongLibrary { return .wrongLibrary }
         catch LibraryError.deleted { return .deleted }
-        catch LibraryError.unavailable { return .unavailable }
+        catch LibraryError.unavailable {
+            if case .owner = access, ref.library == id,
+               (try? erasureMarkers().contains(where: { $0.objects.contains(ref.object) })) == true { return .deleted }
+            return .unavailable
+        }
         catch { return .invalid }
     }
 

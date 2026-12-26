@@ -20,6 +20,8 @@ struct LibraryCommands: Commands {
                 Menu(tr("Recent Libraries")) { RecentLibraries(workspace: workspace) }
                     .disabled(!ready || workspace.shelf.locations.isEmpty)
             }
+            Button(tr("Trash…")) { workspace?.prompt = Prompt(.trash) }
+                .disabled(!opened)
             Button(tr("Encrypted Backup…")) { workspace?.prompt = Prompt(.backup) }
                 .disabled(!opened)
             Button(tr("Restore Encrypted Backup…")) { workspace?.chooseBackup() }

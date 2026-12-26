@@ -75,8 +75,18 @@ jobs:
         run: |
           xcodebuild test -project LifeOS.xcodeproj -scheme LifeOS -configuration Debug \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" -destination 'platform=macOS,arch=arm64' \
-            -parallel-testing-enabled NO -only-testing:LifeOSUITests/LifeOSUITests/testEvidenceReview \
+            -parallel-testing-enabled NO -only-testing:LifeOSUITests \
             -resultBundlePath "$RUNNER_TEMP/LifeOS.xcresult"
+      - name: Run the Swift contract suite with Apple frameworks
+        if: always()
+        run: |
+          swift test
+          xcrun swift -e 'import FoundationModels; print("On-device model:", SystemLanguageModel.default.availability)'
+          if xcrun swift -e 'import FoundationModels; import Foundation; if case .available = SystemLanguageModel.default.availability { exit(0) }; exit(1)'; then
+            ./script/model-review.sh --apple
+          else
+            echo "::notice::The on-device model is unavailable. No cloud fallback."
+          fi
       - name: Export native UI test attachments
         if: always()
         run: |

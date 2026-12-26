@@ -5,6 +5,7 @@ public actor Library {
     public nonisolated let id: UUID
     public nonisolated let isRecovered: Bool
     let db: Database
+    let instance = UUID()
     var explorations: [UUID: Exploration] = [:]
 
     /// Inspect without initializing, migrating or attempting to fix the input store.
@@ -53,6 +54,8 @@ public actor Library {
                                                       reason: reason, validating: validating)))
         return try db.transaction(write: true) {
             let records: [Record]
+            let markers = try erasureMarkers()
+            guard !markers.contains(where: { $0.requests.contains(request) }) else { throw LibraryError.repeatedRequest }
             if let prior = try db.run("SELECT fingerprint,versions FROM receipts WHERE id=?", [.id(request)]).first {
                 guard prior[0].text == fingerprint, let data = prior[1].data else { throw LibraryError.repeatedRequest }
                 let refs = try JSONDecoder().decode([Reference].self, from: data)
@@ -63,6 +66,9 @@ public actor Library {
                 }
                 records = try changes.map { change in
                     let record = try make(change, author: author, reason: reason)
+                    guard record.kind != ErasureMarker.kind,
+                        !markers.contains(where: { $0.objects.contains(record.id) })
+                    else { throw LibraryError.deleted }
                     try append(record)
                     return record
                 }

@@ -11,6 +11,7 @@ swift build --product lifeos -c release
 bin="$(swift build -c release --show-bin-path)/lifeos"
 "$bin" crash-test
 python3 Tools/test_mcp.py "$bin"
+python3 -B Tools/test_verify.py
 "$bin" sample "$tmp/scenario"
 "$bin" check "$tmp/scenario/Library.sqlite"
 python3 Tools/verify.py "$tmp/scenario/Study.lifeos" --compare "$tmp/scenario/RoundTrip.lifeos"

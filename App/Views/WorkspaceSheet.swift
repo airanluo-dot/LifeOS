@@ -23,6 +23,8 @@ struct WorkspaceSheet: View {
         case .pasteLink: PasteLinkSheet(workspace: workspace)
         case let .chooseCopy(ref, copies): CopyPicker(workspace: workspace, ref: ref, copies: copies)
         case .extensions: ExtensionsSheet(workspace: workspace)
+        case .trash:
+            if let session = workspace.session { TrashSheet(workspace: workspace, session: session) }
         case .libraryCheck: LibraryCheckSheet(workspace: workspace)
         case .exportLibrary: ExportSheet(workspace: workspace, encrypted: false)
         case .backup: ExportSheet(workspace: workspace, encrypted: true)

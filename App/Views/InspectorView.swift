@@ -10,6 +10,7 @@ struct InspectorView: View {
     @State private var issue: String?
     @State private var loading = false
     @State private var pending: MemoryAction?
+    @State private var confirmTrash = false
     @State private var integrity: String?
 
     private var request: InspectionRequest {
@@ -65,6 +66,22 @@ struct InspectorView: View {
             }
         }
         .task(id: request) { await inspect(request) }
+        .confirmationDialog(tr("Move this item to Trash?"), isPresented: $confirmTrash, titleVisibility: .visible) {
+            Button(tr("Move to Trash"), role: .destructive) {
+                guard let record else { return }
+                workspace.run(tr("Move to Trash")) { workspace in
+                    try await session.store.setTrashed(record.ref, true)
+                    session.changed()
+                    workspace.changeDestination(.library)
+                    workspace.context.navigation = NavigationTrail()
+                    workspace.context.listSelection = []
+                    workspace.context.inspector = false
+                }
+            }
+            Button(tr("Cancel"), role: .cancel) {}
+        } message: {
+            Text(tr("Hidden from search and future reviews. Restore from File → Trash."))
+        }
         .confirmationDialog(pending?.title ?? tr("Confirm"), isPresented: Binding(
             get: { pending != nil }, set: { if !$0 { pending = nil } }
         ), presenting: pending) { action in
@@ -127,6 +144,12 @@ struct InspectorView: View {
                     if item.content.fields["memory"] != "quarantined" { memoryButton(.quarantine) }
                 }
             }
+        }
+        if item.revision == latest?.revision, ref.fragment == nil,
+           item.content.fields["locked"] != "true", !["approval", "org.lifeos.origin-map"].contains(item.kind) {
+            Divider()
+            Button(tr("Move to Trash…"), role: .destructive) { confirmTrash = true }
+                .disabled(!session.liveRuns.isEmpty)
         }
     }
 

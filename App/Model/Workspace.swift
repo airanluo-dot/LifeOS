@@ -18,6 +18,7 @@ struct Prompt: Identifiable {
         case chooseCopy(Reference, [UUID])
         case extensions
         case libraryCheck
+        case trash
         case exportLibrary
         case restoreLibrary(URL)
         case backup
@@ -178,6 +179,17 @@ final class Workspace {
             do { try await storage.save(snapshot, window: id, revision: revision) }
             catch { self?.notice = Notice(error) }
         }
+    }
+
+    func resetAfterErasure() {
+        openRequest = UUID()
+        pinnedSource = nil
+        playOnOpen = nil
+        localOrder = []
+        var state = WindowContext()
+        state.copy = session?.location.id
+        context = state
+        persistSoon()
     }
 
     func changeDestination(_ destination: Destination) {

@@ -164,7 +164,7 @@ struct LibraryWindow: View {
             let current = try await session.store.latest(ref)
             try Task.checkCancellation()
             guard self.key == key else { return }
-            if content.content.fields["deleted"] == "true" { throw LibraryError.deleted }
+            if content.content.fields["deleted"] == "true" || current.content.fields["deleted"] == "true" { throw LibraryError.deleted }
             record = content
             latest = current
         } catch is CancellationError { }

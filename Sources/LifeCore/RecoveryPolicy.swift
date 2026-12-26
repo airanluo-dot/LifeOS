@@ -9,7 +9,7 @@ extension Library {
     /// Only the owner can read the list; never send it to a model or a plug-in.
     public func memoryRestrictions() throws -> MemoryRestrictions {
         try db.transaction {
-            var restricted = Set<UUID>()
+            var restricted = Set(try erasureMarkers().flatMap(\.objects))
             try db.each("""
                 SELECT snapshot,checksum FROM revisions r
                 WHERE (instr(snapshot, '"memory"') OR instr(snapshot, '"deleted"'))
