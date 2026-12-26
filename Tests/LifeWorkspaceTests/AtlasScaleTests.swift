@@ -53,7 +53,7 @@ struct AtlasScaleTests {
                 let scale = camera.scale(in: size, for: layout)
                 let extent = camera.rect(in: size, on: layout)
                 let visible = layout.visible(in: extent, scale: scale)
-                let links = scale < 0.03 ? layout.overviewEdges(in: extent, visible: visible, active: [])
+                let links = scale < WorldTree.Layout.overviewScale ? layout.overviewEdges(in: extent, visible: visible, active: [])
                                          : layout.edges(through: extent)
                 let time = elapsed(clock)
                 if i > 0 { times.append(time) }

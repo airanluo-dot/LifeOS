@@ -301,4 +301,39 @@ struct WorldTreeTests {
         #expect(layout.hit(hit, scale: scale, selected: [file.id])?.item.ref == file.ref)
         #expect(layout.hit(hit, scale: scale, selected: []) == nil)
     }
+
+    @Test func aSampledColumnStillConnectsItsTrueFirstAndLastLeaves() throws {
+        let folder = item("folder")
+        let records = [folder] + (0..<20_000).map { _ in item("file", parent: folder.id) }
+        let layout = try WorldTree(records).layout()
+        var limits = [WorldTree.Column: ClosedRange<CGFloat>]()
+        for node in layout.nodes {
+            guard let x = node.spineX, let parent = node.parent else { continue }
+            let column = WorldTree.Column(parent: parent, x: x)
+            let y = node.center.y + WorldTree.Node.forkRise
+            let old = limits[column] ?? y...y
+            limits[column] = min(old.lowerBound, y)...max(old.upperBound, y)
+        }
+        #expect(layout.stems.count == limits.count)
+        for (column, range) in limits {
+            let stem = try #require(layout.stems[column])
+            #expect(stem.baseY == range.upperBound && stem.tipY == range.lowerBound)
+            #expect(layout.nodes[column.parent].item?.ref == folder.ref)
+        }
+        let size = CGSize(width: 940, height: 590)
+        var camera = TreeViewport()
+        camera.exponent = -1
+        let scale = camera.scale(in: size, for: layout)
+        let visible = layout.visible(in: camera.rect(in: size, on: layout), scale: scale)
+        #expect(visible.count < records.count / 2)
+        let subset = Set(visible)
+        let skipped = try #require(layout.nodes.indices.last { !subset.contains($0) && $0 > 1 })
+        let leaf = layout.nodes[skipped]
+        let ref = try #require(leaf.item?.ref)
+        camera.reveal(leaf, in: size, on: layout)
+        let detail = camera.scale(in: size, for: layout)
+        let drawn = layout.visible(in: camera.rect(in: size, on: layout), scale: detail)
+        #expect(drawn.contains(skipped))
+        #expect(layout.hit(leaf.center, scale: detail, selected: [])?.item.ref == ref)
+    }
 }

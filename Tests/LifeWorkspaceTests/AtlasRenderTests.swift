@@ -152,6 +152,15 @@ struct AtlasRenderTests {
             autoreleasepool { paint(plot, in: context) }
             if i > 0 { time.append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6) }
         }
+        if let output = ProcessInfo.processInfo.environment["LIFEOS_RENDER_OUTPUT"] {
+            let snapshot = try #require(context.makeImage())
+            let encoded = try #require(NSBitmapImageRep(cgImage: snapshot).representation(using: .png, properties: [:]))
+            let file = URL(fileURLWithPath: output).appendingPathComponent("TreeOverview-\(count).png")
+            try encoded.write(to: file, options: .withoutOverwriting)
+        }
+        let camera = TreeViewport()
+        let visible = layout.visible(in: camera.rect(in: size, on: layout), scale: camera.scale(in: size, for: layout))
+        print("Native tree at fit, N=\(count), drawn representatives=\(visible.count)")
         time.sort()
         #expect(try ink(in: context, region: CGRect(origin: .zero, size: size)) > 200)
         print("Native Quartz offscreen 940x590, N=\(count), P50-ms=\(time[9]), P95-ms=\(time[18])")

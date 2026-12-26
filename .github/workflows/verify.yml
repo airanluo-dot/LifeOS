@@ -90,7 +90,10 @@ jobs:
           swift test
       - name: Measure native Quartz rendering with synthetic files
         if: always() && steps.apple_contracts.outcome == 'success'
-        run: LIFEOS_RENDER_SCALE=100000 swift test -c release --filter AtlasRenderTests
+        env:
+          LIFEOS_RENDER_SCALE: "100000"
+          LIFEOS_RENDER_OUTPUT: ${{ runner.temp }}/Windows
+        run: swift test -c release --filter AtlasRenderTests
       - name: Export native UI test attachments
         if: always()
         run: |

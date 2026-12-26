@@ -74,7 +74,21 @@ struct WorldTree: Sendable {
         var rect: CGRect { CGRect(x: center.x - width * 0.5, y: center.y - height * 0.5, width: width, height: height) }
     }
 
+    /// All leaves on one side stem share an actual parent and a local x.
+    /// The exact endpoints survive even when intermediate leaves are subpixel.
+    struct Column: Hashable, Sendable {
+        let parent: Int
+        let x: CGFloat
+    }
+
+    struct Stem: Sendable {
+        let baseY: CGFloat
+        let tipY: CGFloat
+        let color: Int
+    }
+
     struct Layout: Sendable {
+        let stems: [Column: Stem]
         let nodes: [Node]
         let lookup: [UUID: Int]
         let bounds: CGRect
@@ -143,7 +157,9 @@ struct WorldTree: Sendable {
         }
         private let overviews: [Overview]
 
-        fileprivate init(nodes: [Node], lookup: [UUID: Int], bounds: CGRect, scope: UUID?) throws {
+        fileprivate init(nodes: [Node], lookup: [UUID: Int], bounds: CGRect, scope: UUID?,
+                         stems: [Column: Stem]) throws {
+            self.stems = stems
             overviews = try Overview.build(nodes)
             var rows: [Int: [Int]] = [:], edges: [Int: [Int]] = [:]
             var longEdges = [Int]()
@@ -229,8 +245,10 @@ struct WorldTree: Sendable {
         /// In overview the visible shape is a point. Do not leave an invisible card
         /// or its disclosure control active around it. Pick the nearest drawn dot.
         static let pointScale: CGFloat = 0.24
+        static let overviewScale: CGFloat = 0.03
+        static let focusRadius: CGFloat = 6
         static func pointRadius(scale: CGFloat, selected: Bool) -> CGFloat {
-            (selected ? 6 : min(2.8, max(1.0, scale * 68))) / scale
+            (selected ? focusRadius : min(2.8, max(1.4, scale * 68))) / scale
         }
 
         func hit(_ point: CGPoint, scale: CGFloat, selected: Set<UUID>) -> (item: AtlasItem, disclosure: Bool)? {
@@ -239,7 +257,7 @@ struct WorldTree: Sendable {
             let radius = points ? 11 / scale : 2
             let r = CGRect(x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2)
             var candidates = visible(in: r, scale: scale)
-            if scale < 0.03 {
+            if scale < Self.overviewScale {
                 candidates.append(contentsOf: selected.compactMap { lookup[$0] })
             }
             var closest: AtlasItem?
@@ -267,7 +285,10 @@ struct WorldTree: Sendable {
             let r = rect.insetBy(dx: -max(102, halo), dy: -max(48, halo))
                 .intersection(bounds.insetBy(dx: -120, dy: -120))
             guard !r.isNull else { return [] }
-            if scale < 0.03, let level = overviews.last(where: { $0.spacing * scale <= 7 }) {
+            // Use the selected dot's diameter as an upper bound for a representative
+            // cell. The next level doubles resolution in both dimensions.
+            if scale < Self.overviewScale,
+               let level = overviews.last(where: { $0.spacing * scale <= 2 * Self.focusRadius }) {
                 return level.visible(in: r)
             }
             var result: [Int] = []
@@ -351,6 +372,7 @@ struct WorldTree: Sendable {
         }
 
         var nodes = [Node](), lookup = [UUID: Int]()
+        var stems = [Column: Stem]()
         var hull = CGRect(x: -105, y: -27, width: 210, height: 119)
         var stack: [(UUID?, Int?, CGFloat, CGFloat, Int, Int, CGFloat?, CGFloat?)] = [(scope, nil, 0, 0, 0, 0, nil, nil)]
         while !stack.isEmpty {
@@ -391,8 +413,15 @@ struct WorldTree: Sendable {
                     let base = columnX[col]
                     let sign: CGFloat = base < x ? -1 : 1
                     cx = base + sign * 16
-                    cy = y - row - heights[col] - (col.isMultiple(of: 2) ? 0 : 15)
-                    stem = base - sign * (widths[col] / 2 - 15)
+                    let firstY = y - row - (col.isMultiple(of: 2) ? 0 : 15)
+                    let spine = base - sign * (widths[col] / 2 - 15)
+                    cy = firstY - heights[col]
+                    stem = spine
+                    if k + size.columns >= branch.count {
+                        let key = Column(parent: index, x: spine)
+                        stems[key] = Stem(baseY: firstY + Node.forkRise, tipY: cy + Node.forkRise,
+                                          color: depth == 0 ? col % 6 : color)
+                    }
                     from = previous[col]
                     previous[col] = cy + Node.forkRise
                     heights[col] += measure.height + 88
@@ -409,7 +438,7 @@ struct WorldTree: Sendable {
             }
             stack[pushed...].reverse()
         }
-        return try Layout(nodes: nodes, lookup: lookup, bounds: hull, scope: scope)
+        return try Layout(nodes: nodes, lookup: lookup, bounds: hull, scope: scope, stems: stems)
     }
 }
 

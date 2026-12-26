@@ -19,7 +19,7 @@ extension AtlasPainter {
         if viewport.intersects(CGRect(x: -170, y: 0, width: 340, height: 100)) {
             roots(color: rootColor)
         }
-        let overview = scale < 0.03
+        let overview = scale < WorldTree.Layout.overviewScale
         let selectionBounds = viewport.insetBy(dx: -max(105, 6 / scale), dy: -max(55, 6 / scale))
         var active = Set<Int>()
         for id in plot.selected {
@@ -41,23 +41,45 @@ extension AtlasPainter {
         }
         let palette = (0..<6).map { tint($0) }
         let soft = palette.map { $0.withAlphaComponent(stronger ? 1 : 0.79) }
-        let batch = scale < WorldTree.Layout.pointScale && links.count > 256
+        let batch = overview || (scale < WorldTree.Layout.pointScale && links.count > 256)
+        var drawnStems = Set<WorldTree.Column>()
         // Each compact column can contain thousands of tiny cubic strokes.
         // Keep their actual control points and submit them together per color.
         let twigs = batch ? palette.map { _ in CGMutablePath() } : []
         for index in links {
             let node = layout.nodes[index]
             guard let parent = node.parent else { continue }
-            if batch, !active.contains(index), let spine = node.spineX, let startY = node.continuationY {
+            let origin = layout.nodes[parent]
+            if batch, let spine = node.spineX {
+                let junction = CGPoint(x: spine, y: node.center.y + WorldTree.Node.forkRise)
                 let group = twigs[node.color]
-                let next = node.center
-                let sign: CGFloat = next.x < spine ? -1 : 1
-                group.move(to: CGPoint(x: spine, y: startY))
-                group.addLine(to: CGPoint(x: spine, y: next.y + WorldTree.Node.forkRise))
-                group.addCurve(to: next, control1: CGPoint(x: spine, y: next.y + 10),
-                               control2: CGPoint(x: spine + sign * 4, y: next.y))
+                if overview {
+                    let column = WorldTree.Column(parent: parent, x: spine)
+                    // Draw a complete connector once, even if the first or last leaf
+                    // of this column was replaced by a nearby representative.
+                    if drawnStems.insert(column).inserted, let span = layout.stems[column] {
+                        let trunk = twigs[span.color]
+                        let h = (origin.center.y - span.baseY) * 0.44
+                        trunk.move(to: origin.center)
+                        trunk.addCurve(to: CGPoint(x: spine, y: span.baseY),
+                                       control1: CGPoint(x: origin.center.x, y: origin.center.y - h),
+                                       control2: CGPoint(x: spine, y: span.baseY + h * 0.75))
+                        trunk.addLine(to: CGPoint(x: spine, y: span.tipY))
+                    }
+                    group.move(to: junction)
+                } else if let previous = node.continuationY, !active.contains(index) {
+                    group.move(to: CGPoint(x: spine, y: previous))
+                    group.addLine(to: junction)
+                } else {
+                    branch(origin, node, in: viewport, color: palette[node.color],
+                           scale: scale, emphasized: active.contains(index))
+                    continue
+                }
+                let sign: CGFloat = node.center.x < spine ? -1 : 1
+                group.addCurve(to: node.center, control1: CGPoint(x: spine, y: node.center.y + 10),
+                               control2: CGPoint(x: spine + sign * 4, y: node.center.y))
             } else {
-                branch(layout.nodes[parent], node, in: viewport, color: palette[node.color],
+                branch(origin, node, in: viewport, color: palette[node.color],
                        scale: scale, emphasized: active.contains(index))
             }
         }
