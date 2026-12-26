@@ -25,7 +25,7 @@ struct AtlasDraft: Sendable {
         body.uncertaintyMS = nil
     }
 
-    func save(_ body: Content, space: Space, in store: Library) async throws -> Reference {
+    fileprivate func save(_ body: Content, space: Space, in store: Library) async throws -> (Reference, AtlasItem?) {
         guard mode.isSpatial, Kind.writable.contains(kind), parent == nil || mode == .worldTree else {
             throw LibraryError.invalidCommand
         }
@@ -43,19 +43,29 @@ struct AtlasDraft: Sendable {
         // A stale destination rejects the entire transaction, including the new item.
         let records = try await store.commit(edits, reason: "atlas.create", request: request)
         guard records.first?.ref == key else { throw LibraryError.corrupt }
-        return key
+        guard let parent else { return (key, nil) }
+        guard let receipt = records.last, receipt.id == parent.id, receipt.previous == parent.ref.revision else {
+            throw LibraryError.corrupt
+        }
+        let target = AtlasItem(ref: receipt.ref, title: receipt.content.title, kind: receipt.kind,
+                               space: receipt.space, parent: parent.parent,
+                               occurredMS: receipt.content.occurredMS, recordedMS: receipt.recordedMS)
+        return (key, target)
     }
 }
 
 @MainActor
 extension Workspace {
     var focusedFolder: AtlasItem? {
-        guard context.browsing == .worldTree, case .tree(_, let destination) = atlasOrder else { return nil }
+        guard context.browsing == .worldTree, case .tree(_, let destination, let generation) = atlasOrder,
+              generation == session?.generation else { return nil }
         return destination
     }
 
     var hasFolderDestination: Bool {
-        context.browsing != .worldTree || atlasOrder?.mode == .worldTree
+        guard context.browsing == .worldTree else { return true }
+        guard case .tree(_, let destination, let generation) = atlasOrder else { return false }
+        return destination == nil || generation == session?.generation
     }
 
     func requestRecord(_ kind: String, under folder: AtlasItem? = nil, at time: Int64? = nil) {
@@ -77,9 +87,15 @@ extension Workspace {
 
     func commitDraft(_ draft: AtlasDraft, body: Content, space: Space) async throws {
         guard let session, session.location.id == draft.copy else { throw WorkspaceError.changedLibrary }
-        let ref = try await draft.save(body, space: space, in: session.store)
+        let (ref, updated) = try await draft.save(body, space: space, in: session.store)
         session.changed()
         guard self.session === session else { throw WorkspaceError.stale }
+        // A second shortcut can arrive before the replacement view has been laid out.
+        // The parent's new pin comes from this same transaction, not a guess at latest.
+        if let updated, case .tree(let layout, let old?, _) = atlasOrder,
+           old.ref == draft.parent?.ref || old.ref == updated.ref {
+            atlasOrder = .tree(layout, destination: updated, generation: session.generation)
+        }
         try await visit(ref, reason: tr("Create item"), as: draft.mode)
         atlasCommand = AtlasCommand(.locate(ref))
     }

@@ -72,7 +72,7 @@ final class AtlasModel {
             loadedGeneration = sourceGeneration
             queuedSteps.removeAll()
             selected = workspace.focus?.object
-            if let action = pending ?? workspace.atlasCommand?.action {
+            if let action = workspace.atlasCommand?.action ?? pending {
                 pending = nil
                 workspace.atlasCommand = nil
                 handle(action, workspace: workspace)
@@ -120,8 +120,8 @@ final class AtlasModel {
         let before = parent == nil ? nil : layout
         // An immediate new-note or import shortcut belongs to the requested branch
         // even if its replacement layout is still being computed.
-        if let catalog, let layout, workspace.context.browsing == .worldTree {
-            workspace.atlasOrder = .tree(layout, destination: catalog.world.item(state.scope))
+        if let catalog, let layout, let loadedGeneration, workspace.context.browsing == .worldTree {
+            workspace.atlasOrder = .tree(layout, destination: catalog.world.item(state.scope), generation: loadedGeneration)
         }
         let token = beginLayout()
         queuedSteps.removeAll()
@@ -181,12 +181,12 @@ final class AtlasModel {
     }
 
     func refreshOrder(in workspace: Workspace) {
-        guard let catalog, loadedGeneration == workspace.session?.generation else { return }
+        guard let catalog, let loadedGeneration, loadedGeneration == workspace.session?.generation else { return }
         let mode = workspace.context.browsing
         guard mode.isSpatial, mode != .worldTree || (!computingLayout && layout?.scope == state.scope) else { return }
         let order: AtlasOrder
         if mode == .worldTree, let layout {
-            order = .tree(layout, destination: catalog.world.item(state.scope))
+            order = .tree(layout, destination: catalog.world.item(state.scope), generation: loadedGeneration)
         } else {
             order = .timeline(catalog.axis(for: state), reversed: state.timeline.reversed)
         }

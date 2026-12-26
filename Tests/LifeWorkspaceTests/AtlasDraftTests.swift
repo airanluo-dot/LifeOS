@@ -152,4 +152,40 @@ struct AtlasDraftTests {
         workspace.requestRecord("note")
         #expect(try draft(workspace).parent == nil)
     }
+
+    @Test func consecutiveNotesUseTheirReceiptsBeforeTheNextLayout() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let shelf = LibraryShelf(root: dir)
+        let session = try await shelf.create(name: "Capture")
+        let folder = try await session.store.createFolder(title: "Inbox")
+        let workspace = Workspace(shelf: shelf)
+        workspace.activate(session)
+        workspace.changeDestination(.worldTree)
+        var state = AtlasState()
+        state.scope = folder.id
+        workspace.context.atlas = state
+        let model = AtlasModel()
+        await model.load(workspace, session: session)
+        var heads = Set<Reference>()
+        for i in 0..<12 {
+            workspace.requestRecord("note")
+            let fresh = try draft(workspace)
+            let destination = try #require(fresh.parent)
+            #expect(destination.id == folder.id)
+            #expect(heads.insert(destination.ref).inserted)
+            #expect(try await session.store.latest(folder.ref).ref == destination.ref)
+            try await workspace.commitDraft(fresh, body: Content(title: "Note \(i)"), space: .personal)
+        }
+        let last = try #require(workspace.focus)
+        #expect(try await session.store.latest(folder.ref).content.links.count == 12)
+        await model.load(workspace, session: session)
+        #expect(model.layout?.nodes.count == 13)
+        #expect(model.visibleSelection(.worldTree)?.ref == last)
+        session.changed()
+        #expect(!workspace.hasFolderDestination)
+        workspace.requestRecord("note")
+        #expect(workspace.prompt == nil)
+        #expect(workspace.notice != nil)
+    }
 }
