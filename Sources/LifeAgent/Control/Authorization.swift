@@ -89,8 +89,16 @@ struct StepMaterial: Sendable {
     let mapped: [String]
     let parents: [Reference]
     let scope: ScopedSelection
+    let host: Bool
 
-    var bytes: Int { projections.reduce(0) { $0 + $1.text.utf8.count } + mapped.reduce(0) { $0 + $1.utf8.count } }
+    var sourceBytes: Int { projections.reduce(0) { $0 + $1.text.utf8.count } }
+    var bytes: Int {
+        // Host transforms consume one ordered list. When mixed, mapped already
+        // contains the selected originals. Extra projections may exist solely
+        // for provenance. Agents have separate original and mapped channels.
+        let originals = host && !mapped.isEmpty ? 0 : sourceBytes
+        return originals + mapped.reduce(0) { $0 + $1.utf8.count }
+    }
     var values: [String] { mapped.isEmpty ? projections.map(\.text) : mapped }
     var inputs: [ReviewInput] {
         projections.enumerated().map { ReviewInput(index: $0.offset + 1, kind: $0.element.kind, text: $0.element.text) }
@@ -105,6 +113,7 @@ struct ControlPlan: Sendable {
     let tools: [ToolDefinition]
     let required: Set<ToolGrant>
     let offered: Set<ToolGrant>
+    let pendingModels: [ModelProfile]
     let library: Library
     let assignments: [UUID: [Reference]]
     let registryID: UUID
@@ -115,8 +124,21 @@ struct ControlPlan: Sendable {
 
     func agent(_ node: WorkflowNode) -> AgentDefinition? { agents.first { $0.id == node.agentID }?.value }
 
+    /// Finished steps cannot run again unless their loop can start another pass.
+    /// In particular the final pass can stop at a gate after the last tool call.
+    private static func remainingNodes(in graph: WorkflowGraph, resuming run: WorkflowRun?) -> Set<UUID> {
+        guard let run, run.attempt > 0 else { return Set(graph.order.map(\.id)) }
+        var remaining = Set(run.steps.filter { !$0.state.finished }.map(\.id))
+        for node in graph.order where node.kind == .loop && remaining.contains(node.id) {
+            if let step = run.step(node.id), step.iteration < node.iterations, let body = graph.bodies[node.id] {
+                remaining.formUnion(body)
+            }
+        }
+        return remaining
+    }
+
     static func make(store: ControlStore, registry: ToolRegistry, workflow ref: Reference,
-                     inputs: [Reference]) async throws -> Self {
+                     inputs: [Reference], resuming run: WorkflowRun? = nil) async throws -> Self {
         let library = store.library
         guard ref.revision != nil, ref.fragment == nil, validPins(inputs, library: library.id)
         else { throw ControlFailure.invalidScope }
@@ -129,16 +151,28 @@ struct ControlPlan: Sendable {
         }
         try ControlStore.validate(workflow.value, agents: agents.map(\.value))
         let graph = try WorkflowGraph(workflow.value)
+        let remaining = remainingNodes(in: graph, resuming: run)
+        var declared = Set<String>(), profiles = [ModelProfile]()
         var offered = Set<ToolGrant>(), required = Set<ToolGrant>(), assignments = [UUID: [Reference]]()
         for node in graph.order {
             var refs = try node.selected(from: inputs)
-            if let agent = agents.first(where: { $0.id == node.agentID })?.value {
+            let worker = agents.first(where: { $0.id == node.agentID })?.value
+            guard !workflow.value.lacksSource(for: node, worker: worker, selectionEmpty: inputs.isEmpty)
+            else { throw ControlFailure.invalidScope }
+            if let agent = worker {
                 refs = (refs + agent.memory).controlUnique()
                 if let allowed = agent.allowed, !Set(refs).isSubset(of: allowed) { throw ControlFailure.invalidScope }
                 if node.kind == .tool {
-                    required.insert(ToolGrant(agent: agent.id, tool: node.tool))
-                } else if node.offerTools {
-                    offered.formUnion(agent.tools.map { ToolGrant(agent: agent.id, tool: $0) })
+                    declared.insert(node.tool)
+                    if remaining.contains(node.id) { required.insert(ToolGrant(agent: agent.id, tool: node.tool)) }
+                } else if node.kind == .agent {
+                    if remaining.contains(node.id) { profiles.append(agent.profile) }
+                    if node.offerTools {
+                        declared.formUnion(agent.tools)
+                        if remaining.contains(node.id) {
+                            offered.formUnion(agent.tools.map { ToolGrant(agent: agent.id, tool: $0) })
+                        }
+                    }
                 }
             }
             guard validPins(refs, library: library.id) else { throw ControlFailure.invalidScope }
@@ -146,15 +180,53 @@ struct ControlPlan: Sendable {
         }
         offered.formUnion(required)
         let selected = Set(offered.map(\.tool))
-        let snapshot = try await registry.snapshotCatalog()
-        let tools = snapshot.tools.filter { selected.contains($0.id) && $0.enabled }
+        guard declared.count <= 128 else { throw ControlFailure.invalidDefinition }
+        // No live dependency on tools whose work is already checkpointed.
+        let snapshot: ToolCatalogSnapshot? = if selected.isEmpty { nil } else { try await registry.snapshotCatalog() }
+        let tools = (snapshot?.tools ?? []).filter { selected.contains($0.id) && $0.enabled }
         guard Set(tools.map(\.id)) == selected else { throw ControlFailure.toolDenied }
+        if let run, run.attempt > 0 {
+            try run.checkToolBindings(against: tools, declared: declared)
+        }
+        for node in graph.order where node.kind == .tool && remaining.contains(node.id) {
+            guard let tool = tools.first(where: { $0.id == node.tool }) else { throw ControlFailure.toolDenied }
+            try tool.validateArguments(Data(node.arguments.utf8))
+        }
         let plan = Self(workflow: workflow, agents: agents, graph: graph, tools: tools, required: required,
-                        offered: offered, library: library, assignments: assignments,
-                        registryID: registry.catalogRef.object, catalog: snapshot.ref)
-        guard (1...64).contains(plan.fixed.count) else { throw ControlFailure.invalidScope }
+                        offered: offered, pendingModels: profiles, library: library, assignments: assignments,
+                        registryID: registry.catalogRef.object, catalog: snapshot?.ref)
+        let hasDocumentTask = graph.order.contains { node in
+            node.kind == .agent && plan.agent(node).map { $0.format != .evidence } == true
+        }
+        guard plan.fixed.count <= 64, !plan.fixed.isEmpty || hasDocumentTask else { throw ControlFailure.invalidScope }
+        if (run?.attempt ?? 0) == 0 { try plan.checkUnconditionalGates(inputs: inputs) }
         try await library.checkConstraints(plan.constraints)
         return plan
+    }
+
+    /// A human gate has the run's reviewed inputs, never an Agent's private
+    /// memory. Reject a direct transfer only when the edge and gate must both
+    /// activate. A tool may return a narrower set of references. Check those
+    /// results and all conditional routes when the gate actually becomes ready.
+    private func checkUnconditionalGates(inputs: [Reference]) throws {
+        let audience = Set(inputs)
+        var unconditional = Set<UUID>()
+        for node in graph.order {
+            let edges = graph.incoming[node.id] ?? []
+            let fixedEdges = edges.filter { $0.route == .always && unconditional.contains($0.from) }
+            guard edges.isEmpty || (node.requireAllInputs == true ? fixedEdges.count == edges.count : !fixedEdges.isEmpty)
+            else { continue }
+            unconditional.insert(node.id)
+            guard node.kind == .approval else { continue }
+            for edge in fixedEdges where edge.mapping != .orderOnly {
+                if edge.mapping == .references, graph.order.first(where: { $0.id == edge.from })?.kind == .tool {
+                    continue
+                }
+                guard Set(assignments[edge.from] ?? []).isSubset(of: audience) else {
+                    throw ControlFailure.invalidScope
+                }
+            }
+        }
     }
 
     static let spaces: [Space] = [.personal, .study, .work]
@@ -176,6 +248,7 @@ struct ControlPlan: Sendable {
     func review(_ saved: SavedRun, expires: Date) async throws -> ControlTicket {
         let run = saved.value
         guard run.workflow == workflow.ref, run.budget == workflow.value.budget,
+              run.respectsRoutes(in: workflow.value),
               run.steps.map(\.id) == workflow.value.nodes.map(\.id),
               zip(run.steps, workflow.value.nodes).allSatisfy({ step, node in
                   step.kind == node.kind && step.parentID == node.parentID && step.name == node.name &&
@@ -194,33 +267,11 @@ struct ControlPlan: Sendable {
             guard gate.kind == .approval else { throw ControlFailure.invalidRun }
             gateValues = try await material(for: gate, in: run).values
         }
-        // Do not request a second grant for a finished predecessor. An
-        // unfinished loop can still revisit earlier nodes inside its body.
-        var remaining = Set(run.steps.filter { !$0.state.finished }.map(\.id))
-        for (loop, body) in graph.bodies where remaining.contains(loop) { remaining.formUnion(body) }
-        var must = Set<ToolGrant>(), may = Set<ToolGrant>(), profiles = [ModelProfile]()
-        for node in graph.order where remaining.contains(node.id) {
-            guard let actor = agent(node) else { continue }
-            if node.kind == .tool { must.insert(.init(agent: actor.id, tool: node.tool)) }
-            if node.kind == .agent {
-                profiles.append(actor.profile)
-                if node.offerTools { may.formUnion(actor.tools.map { .init(agent: actor.id, tool: $0) }) }
-            }
-        }
         return ControlTicket(id: UUID(), run: saved, workflow: workflow, agents: agents, tools: tools,
                              catalogRevision: tools.isEmpty ? nil : catalog,
-                             requiredTools: must, offeredTools: may.union(must), excerpts: excerpts,
+                             requiredTools: required, offeredTools: offered, excerpts: excerpts,
                              assignments: assignments, gate: gate, gateValues: gateValues, priorOutputs: priorOutputs,
-                             expires: expires, recovered: library.isRecovered, pendingModels: profiles)
-    }
-
-    func isActive(_ edge: WorkflowEdge, in run: WorkflowRun) -> Bool {
-        guard let parent = run.step(edge.from), parent.state == .completed else { return false }
-        switch edge.route {
-        case .always: return true
-        case .whenTrue: return parent.branch == true
-        case .whenFalse: return parent.branch == false
-        }
+                             expires: expires, recovered: library.isRecovered, pendingModels: pendingModels)
     }
 
     /// Produce a fresh, data-only input. Mapped values carry their entire
@@ -233,6 +284,8 @@ struct ControlPlan: Sendable {
         let assigned = sources
         var lineage = sources
         var values = [String](), parents = [Reference]()
+        var positions = [(offset: Int, source: Reference)]()
+        var displayed = Set<Reference>()
         if let current = run.step(node.id), let feedback = current.feedback {
             guard let loop = graph.order.first(where: { $0.loopStart == node.id }),
                   Set(current.feedbackInputs).isSubset(of: audience),
@@ -249,22 +302,32 @@ struct ControlPlan: Sendable {
             lineage += current.feedbackInputs
         }
         let edges = graph.incoming[node.id] ?? []
-        for edge in edges where edge.mapping != .orderOnly && isActive(edge, in: run) {
+        for edge in edges where edge.mapping != .orderOnly && run.isActive(edge) {
             guard let prior = run.step(edge.from) else { throw ControlFailure.invalidRun }
             if edge.mapping == .references {
                 sources += prior.sources
                 lineage += prior.sources
+                if worker == nil {
+                    for ref in prior.sources where displayed.insert(ref).inserted {
+                        positions.append((offset: values.count, source: ref))
+                    }
+                }
                 continue
             }
             lineage += prior.lineage
             guard Set(prior.lineage).isSubset(of: audience),
                   worker?.allowed.map({ Set(prior.lineage).isSubset(of: $0) }) ?? true
             else { throw ControlFailure.invalidScope }
-            sources += prior.sources
             if edge.mapping == .count {
+                // Preserve the provenance boundary without forwarding source
+                // excerpts, even through an intermediate transform.
                 values.append(String(prior.sources.count))
                 continue
             }
+            // Host transforms preserve addressable links for a later
+            // collection. A model receives only the selected mapped value.
+            // Original wording requires a reference edge or a direct assignment.
+            if worker == nil { sources += prior.sources }
             guard let output = prior.output else { throw ControlFailure.invalidMapping }
             let text = try await library.projected(ScopedSelection([output], spaces: spaces))[0].text
             let record = try await library.read(output)
@@ -294,10 +357,22 @@ struct ControlPlan: Sendable {
             return item
         }
         if !values.isEmpty && node.agentID == nil {
-            values += assigned.compactMap { byRef[$0]?.text }
+            // Mix references and mapped strings in the user's edge order.
+            // Lineage preserved by output-only edges is never read here.
+            var ordered = [String]()
+            var cursor = 0
+            for position in positions {
+                ordered.append(contentsOf: values[cursor..<position.offset])
+                guard let item = byRef[position.source] else { throw ControlFailure.invalidMapping }
+                ordered.append(item.text)
+                cursor = position.offset
+            }
+            ordered.append(contentsOf: values[cursor...])
+            ordered += assigned.filter { displayed.insert($0).inserted }.compactMap { byRef[$0]?.text }
+            values = ordered
         }
         let material = StepMaterial(sources: sources, lineage: lineage, projections: excerpts, mapped: values,
-                                    parents: parents.controlUnique(), scope: scope)
+                                    parents: parents.controlUnique(), scope: scope, host: worker == nil)
         guard material.bytes <= (worker?.environment.maxInputBytes ?? 1_048_576) else {
             throw ControlFailure.budgetExceeded
         }

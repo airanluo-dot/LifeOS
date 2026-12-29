@@ -22,11 +22,12 @@ struct WorkflowGraph: Sendable {
         var outgoing = [UUID: [WorkflowEdge]]()
         for node in nodes { try node.validate() }
         for edge in edges {
-            guard edge.from != edge.to, let source = byID[edge.from], byID[edge.to] != nil,
+            guard edge.from != edge.to, let source = byID[edge.from], let target = byID[edge.to],
                   source.kind == .condition || edge.route == .always,
                   edge.mapping != .findings || source.kind == .agent,
                   !incoming[edge.to, default: []].contains(where: { $0.from == edge.from })
             else { throw ControlFailure.invalidGraph }
+            guard edge.mapping.canDeliver(to: target.kind) else { throw ControlFailure.invalidMapping }
             incoming[edge.to, default: []].append(edge)
             outgoing[edge.from, default: []].append(edge)
         }
@@ -66,6 +67,34 @@ struct WorkflowGraph: Sendable {
         self.order = order
         self.incoming = incoming
         self.bodies = bodies
+    }
+}
+
+extension WorkflowRun {
+    func isActive(_ edge: WorkflowEdge) -> Bool {
+        guard let parent = step(edge.from), parent.state == .completed else { return false }
+        switch edge.route {
+        case .always: return true
+        case .whenTrue: return parent.branch == true
+        case .whenFalse: return parent.branch == false
+        }
+    }
+
+    func acceptsInputs(for node: WorkflowNode, edges: [WorkflowEdge]) -> Bool {
+        guard !edges.isEmpty else { return true }
+        return node.requireAllInputs == true ? edges.allSatisfy(isActive) : edges.contains(where: isActive)
+    }
+
+    func respectsRoutes(in definition: WorkflowDefinition) -> Bool {
+        let incoming = Dictionary(grouping: definition.edges, by: \.to)
+        for node in definition.nodes {
+            guard let current = step(node.id) else { return false }
+            guard current.state.finished else { continue }
+            let edges = incoming[node.id] ?? []
+            guard edges.allSatisfy({ step($0.from)?.state.finished == true }),
+                  acceptsInputs(for: node, edges: edges) == (current.state == .completed) else { return false }
+        }
+        return true
     }
 }
 

@@ -45,8 +45,8 @@ final class WorkflowEditorUITests: XCTestCase {
         try click("workflow.fit", app)
         _ = try element("workflow.tile.map", app)
         _ = try element("workflow.tile.approval", app)
-        let editor = try element("workflow.editor", app)
-        let picture = XCTAttachment(screenshot: editor.screenshot())
+        _ = try element("workflow.editor", app)
+        let picture = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
         picture.name = "Workflow Editor · mapping to a human decision"
         picture.lifetime = .keepAlways
         add(picture)

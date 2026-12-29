@@ -199,21 +199,8 @@ struct ControlPermission: View {
                 let indices = (scope.assignments[node.id] ?? []).compactMap { ref in
                     scope.excerpts.firstIndex { $0.ref == ref }.map { String($0 + 1) }
                 }
-                VStack(alignment: .leading, spacing: 4) {
-                    Label(node.name, systemImage: node.kind.editorSymbol).font(.subheadline.weight(.medium))
-                    if let worker = scope.agents.first(where: { $0.id == node.agentID }) {
-                        Text(verbatim: worker.value.name + " · " + worker.value.profile.model)
-                    }
-                    if !indices.isEmpty { Text(verbatim: tr("Inputs") + " " + indices.joined(separator: ", ")) }
-                    if !node.instruction.isEmpty { Text(verbatim: node.instruction) }
-                    if node.kind == .tool { Text(verbatim: node.tool + " " + node.arguments).font(.caption.monospaced()) }
-                    ForEach(scope.graph.value.edges.filter { $0.to == node.id }) { edge in
-                        if let source = scope.graph.value.nodes.first(where: { $0.id == edge.from }) {
-                            Text(verbatim: source.name + " · " + edge.route.editorTitle + " · " + edge.mapping.editorTitle)
-                                .font(.callout).foregroundStyle(.secondary)
-                        }
-                    }
-                }
+                ControlStepPlan(node: node, graph: scope.graph.value,
+                                agents: scope.agents.map(\.value), assigned: indices)
             }
         }
     }
@@ -230,6 +217,7 @@ struct ControlPermission: View {
             Task {
                 defer { busy = false }
                 do {
+                    guard !nav.host.suspended else { throw ControlFailure.revoked }
                     try await nav.host.schedules.armLocal(local, approval: approval, repetitions: repeats,
                                                          validFor: TimeInterval(minutes * 60))
                     await nav.host.refresh()
@@ -268,6 +256,7 @@ struct ControlDelivery: View {
             ControlHeading(title: item.node.name, symbol: "arrow.up.right.square",
                            caption: request.profile.provider.agentTitle + " · " + request.profile.model)
             Text(verbatim: request.destination?.absoluteString ?? "").font(.headline.monospaced()).textSelection(.enabled)
+                .accessibilityIdentifier("control.deliveryDestination")
             LabeledContent(tr("Maximum tokens"), value: request.maximumTokens.formatted())
             LabeledContent(tr("Estimated maximum cost"), value: controlMoney(request.maximumCostUSD))
             LabeledContent(tr("Review expires"), value: item.expires.formatted(date: .numeric, time: .standard))
@@ -278,6 +267,7 @@ struct ControlDelivery: View {
                 .font(.callout).foregroundStyle(.secondary)
             Text(verbatim: String(decoding: request.payload, as: UTF8.self)).font(.callout.monospaced())
                 .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("control.deliveryBody")
             Divider()
             Toggle(tr("I checked the destination, body and price for this one request."), isOn: $accepted)
                 .accessibilityIdentifier("control.allowDelivery")

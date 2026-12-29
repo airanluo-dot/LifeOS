@@ -178,6 +178,7 @@ public actor ScopedToolSession {
     private let library: Library
     private let tools: Set<ScopedReadTool>
     private let extensions: [ToolDefinition]
+    private let catalog: CommitConstraints
     private let deadline: ContinuousClock.Instant
     private let expiry: Date
     private var inputs: [Reference]
@@ -199,7 +200,8 @@ public actor ScopedToolSession {
     }
 
     init(library: Library, inputs: [Reference], tools: Set<ScopedReadTool>, extensions: [ToolDefinition],
-         maxCalls: Int, maxBytes: Int, validFor: TimeInterval) throws {
+         maxCalls: Int, maxBytes: Int, validFor: TimeInterval,
+         catalog: CommitConstraints = CommitConstraints()) throws {
         guard (1...64).contains(inputs.count), Set(inputs).count == inputs.count,
               inputs.allSatisfy({ $0.library == library.id && $0.revision != nil }),
               (!tools.isEmpty || !extensions.isEmpty), extensions.count <= 32,
@@ -212,6 +214,7 @@ public actor ScopedToolSession {
         self.inputs = inputs
         self.tools = tools
         self.extensions = extensions
+        self.catalog = catalog
         remainingCalls = maxCalls
         remainingBytes = maxBytes
         deadline = .now.advanced(by: .seconds(validFor))
@@ -435,8 +438,8 @@ public actor ScopedToolSession {
     }
 
     private func run(_ command: Command, id: RequestID) async -> Data? {
-        let library = library, inputs = inputs
-        let job = Task { try await Self.execute(command, in: library, inputs: inputs) }
+        let library = library, inputs = inputs, catalog = catalog
+        let job = Task { try await Self.execute(command, in: library, inputs: inputs, catalog: catalog) }
         jobs[id] = job
         let until = min(deadline, .now.advanced(by: .seconds(3)))
         let timer = Task {
@@ -479,7 +482,8 @@ public actor ScopedToolSession {
         }
     }
 
-    private static func execute(_ command: Command, in library: Library, inputs: [Reference]) async throws -> Output {
+    private static func execute(_ command: Command, in library: Library, inputs: [Reference],
+                                catalog: CommitConstraints) async throws -> Output {
         let access = Access.selection(inputs)
         let output: Output
         var verify = Set<Reference>()
@@ -553,11 +557,18 @@ public actor ScopedToolSession {
             output = .evidence(report)
         }
         do {
-            for ref in verify {
-                try Task.checkCancellation()
-                guard inputs.contains(ref) else { throw RPCIssue.unavailable }
-                _ = try await library.excerpt(ref, as: access)
-            }
+            // A search or graph response can span several reads. Check all
+            // participating pins and the reviewed catalog in one read snapshot
+            // before publishing. Unrelated hidden entries stay indistinguishable
+            // from missing entries and cannot prevent a valid single-item read.
+            try Task.checkCancellation()
+            let included = inputs.filter(verify.contains)
+            guard included.count == verify.count else { throw RPCIssue.unavailable }
+            let scope = ScopedSelection(included, spaces: [.study, .work, .personal])
+            do {
+                try await library.checkConstraints(CommitConstraints(
+                    current: catalog.current, selections: catalog.selections + [scope], absent: catalog.absent))
+            } catch LibraryError.conflict { throw RPCIssue.closed }
             try Task.checkCancellation()
             return output
         } catch {

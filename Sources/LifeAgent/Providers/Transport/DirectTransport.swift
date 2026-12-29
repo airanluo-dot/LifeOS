@@ -26,6 +26,21 @@ enum DirectTransport {
                                                      delegate: AnonymousRouter(), delegateQueue: nil)
     #endif
 
+    /// A POST is safe to retry only on positive evidence it never made it to the service.
+    /// In particular, zero metered body bytes alone do not prove a timeout was pre-dispatch.
+    static func failureKind(_ code: URLError.Code?, posting: Bool, responded: Bool, sent: Int64) -> ModelError.Kind {
+        let beforeConnection: Set<URLError.Code> = [
+            .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed, .notConnectedToInternet,
+            .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate,
+            .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid, .appTransportSecurityRequiresSecureConnection
+        ]
+        if let code, beforeConnection.contains(code), !responded, sent == 0 { return .offline }
+        if posting { return .outcomeUnknown }
+        if code == .timedOut { return .timedOut }
+        if code == .cancelled { return .cancelled }
+        return .offline
+    }
+
     static func execute(_ request: TransportRequest, consume: @escaping @Sendable (Data) throws -> Void) async throws {
         try request.check()
         guard !Task.isCancelled else { throw ModelError(.cancelled) }
@@ -76,11 +91,14 @@ enum DirectTransport {
         let (chunks, continuation) = AsyncThrowingStream<Data, Error>.makeStream()
         let delegate = TransportDelegate(request: request, sink: continuation)
         #if os(Linux)
+        // Use the task below for the actual deadline. FoundationNetworking's
+        // own timer must not expire while it waits for a redirect decision.
+        message.timeoutInterval = seconds + 5
         let task = anonymousSession.dataTask(with: message)
         task.delegate = delegate
         defer {
             continuation.finish()
-            task.cancel()
+            delegate.cancel(task)
         }
         #else
         let configuration = Self.configuration(timeout: seconds)
@@ -107,7 +125,7 @@ enum DirectTransport {
             do {
                 try await Task.sleep(for: .seconds(request.timeout))
                 continuation.finish(throwing: ModelError(posting ? .outcomeUnknown : .timedOut))
-                task.cancel()
+                delegate.cancel(task)
             } catch { /* The request finished. */ }
         }
         defer { timeout.cancel() }
@@ -120,7 +138,7 @@ enum DirectTransport {
                 }
                 guard !Task.isCancelled else { throw interrupted }
             } onCancel: {
-                task.cancel()
+                delegate.cancel(task)
             }
         } catch let error as ModelError { throw error }
           catch { throw interrupted }
@@ -167,16 +185,40 @@ private final class TransportDelegate: NSObject, URLSessionDataDelegate {
     let request: TransportRequest
     let sink: AsyncThrowingStream<Data, Error>.Continuation
     let received = Mutex((bytes: 0, chunks: 0))
+    #if os(Linux)
+    private let cancelled = Mutex(false)
+    #endif
 
     init(request: TransportRequest, sink: AsyncThrowingStream<Data, Error>.Continuation) {
         self.request = request
         self.sink = sink
     }
 
+    func cancel(_ task: URLSessionTask) {
+        #if os(Linux)
+        guard cancelled.withLock({ already in
+            guard !already else { return false }
+            already = true
+            return true
+        }) else { return }
+        #endif
+        task.cancel()
+    }
+
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest new: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
-        sink.finish(throwing: ModelError(.redirectDenied, httpStatus: response.statusCode))
+        // Returning nil makes the original 3xx the final response. Report it
+        // from didReceive, never wake the consumer before answering this callback.
+        #if os(Linux)
+        // Corelibs queues the decision on the task's serial work queue. Calling
+        // it after cancel() has already torn down the redirect state traps in
+        // HTTPURLProtocol. Order enqueueing the denial against every cancellation.
+        cancelled.withLock { stopped in
+            if !stopped { completionHandler(nil) }
+        }
+        #else
         completionHandler(nil)
+        #endif
     }
 
     /// The only application credential is the explicitly bound bearer token.
@@ -237,32 +279,21 @@ private final class TransportDelegate: NSObject, URLSessionDataDelegate {
         }
         guard withinLimit else {
             sink.finish(throwing: ModelError(request.operation == .chat ? .outcomeUnknown : .tooLarge))
-            dataTask.cancel()
+            cancel(dataTask)
             return
         }
         sink.yield(data)
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        // Corelibs can omit didReceive for a redirect without a Location.
+        if let status = (task.response as? HTTPURLResponse)?.statusCode, (300..<400).contains(status) {
+            sink.finish(throwing: ModelError(.redirectDenied, httpStatus: status))
+            return
+        }
         if let error {
-            let issue = error as? URLError
-            let beforeConnection: Set<URLError.Code> = [
-                .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed, .notConnectedToInternet,
-                .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate,
-                .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid, .appTransportSecurityRequiresSecureConnection
-            ]
-            let kind: ModelError.Kind
-            if let issue, beforeConnection.contains(issue.code), task.response == nil, task.countOfBytesSent <= 0 {
-                kind = .offline
-            } else if request.operation == .chat {
-                kind = .outcomeUnknown
-            } else if issue?.code == .timedOut {
-                kind = .timedOut
-            } else if issue?.code == .cancelled {
-                kind = .cancelled
-            } else {
-                kind = .offline
-            }
+            let kind = DirectTransport.failureKind((error as? URLError)?.code,
+                posting: request.operation == .chat, responded: task.response != nil, sent: task.countOfBytesSent)
             sink.finish(throwing: ModelError(kind))
         } else {
             sink.finish()

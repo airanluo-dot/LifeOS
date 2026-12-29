@@ -348,6 +348,12 @@ def verify(root):
         check(items <= MAX_ITEMS, "quota")
         for entry in root[key]:
             version(entry)
+            if key == "runs" and "toolBindings" in entry:
+                check(isinstance(entry["toolBindings"], list))
+                for wrapper in entry["toolBindings"]:
+                    version(wrapper)
+            if key == "artifacts" and isinstance(entry.get("record"), dict) and "schema" in entry["record"]:
+                version({"version": entry["record"]["schema"]})
     remaining = MAX_NODES
 
     def size(value, depth=0):
@@ -358,7 +364,8 @@ def verify(root):
             count = 2 + max(len(value) - 1, 0)
             for name, child in value.items():
                 check(len(name.encode()) <= 512, "quota")
-                check("".join(c for c in name.lower() if c.isalnum()) not in SENSITIVE, "sensitive")
+                normalized = unicodedata.normalize("NFKD", name).lower()
+                check("".join(c for c in normalized if c.isalnum()) not in SENSITIVE, "sensitive")
                 count += literal_size(name) + 1 + size(child, depth + 1)
             return count
         if isinstance(value, list):

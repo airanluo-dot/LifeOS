@@ -99,6 +99,11 @@ extension ResourceCommand {
         }
         let source = try await choice(in: store)
         let selected = try selection()
+        // A fresh attachment after detach is a new operation, even when
+        // every source byte is already present. Keep concurrent confirmations
+        // for the same enrollment generation on one receipt key.
+        let enrollment = source.updating == nil
+            ? try await store.latestEnrollment(named: source.name)?.url.absoluteString ?? "" : ""
         let preview: KnowledgePreview
         let location: String
         if let directory = source.directory {
@@ -113,7 +118,7 @@ extension ResourceCommand {
             location = ""
             let permission = RepositoryRead(source: github, name: source.name, space: source.space,
                                              updating: source.binding)
-            let request = try review("knowledge.github.read", permission, library: db)
+            let request = try review("knowledge.github.read", permission, library: db, source: enrollment)
             guard let approved = value("--github") else {
                 guard !commit else { throw ControlFailure.approvalRequired }
                 try json(request)
@@ -132,7 +137,8 @@ extension ResourceCommand {
         let plan = SourceReview(name: source.name, space: source.space, updating: source.binding, github: source.github,
                                 commitSHA: preview.commitSHA, skipped: preview.skipped, files: rows,
                                 suggested: rows.filter { $0.state == KnowledgeState.new.rawValue }.map(\.index))
-        let request = try review("knowledge." + action, plan, library: db, source: location)
+        let baseline = enrollment.isEmpty ? location : location + "\u{0}" + enrollment
+        let request = try review("knowledge." + action, plan, library: db, source: baseline)
         if !commit, value("--text") != nil {
             try await displayText(preview, review: request, library: db)
             return

@@ -37,7 +37,8 @@ public struct ControlStore: Sendable {
         let body = [agent.role, agent.task, agent.profile.provider.rawValue + " · " + agent.profile.model,
                     agent.tools.joined(separator: ", ")].filter { !$0.isEmpty }.joined(separator: "\n")
         return Content(title: agent.name, text: body, links: agent.pins,
-                       fields: ["control": "1", "enabled": String(agent.enabled)], payload: try controlData(agent))
+                       fields: ["control": "1", "enabled": String(agent.enabled), "outputFormat": agent.format.rawValue],
+                       payload: try controlData(agent))
     }
 
     static func workflowContent(_ workflow: WorkflowDefinition, links: [Reference]) throws -> Content {
@@ -105,8 +106,20 @@ public struct ControlStore: Sendable {
         try workflow.validate()
         guard agents.map(\.id) == workflow.agentIDs else { throw ControlFailure.invalidDefinition }
         for node in workflow.nodes {
-            guard let id = node.agentID else { continue }
-            guard let agent = agents.first(where: { $0.id == id }) else { throw ControlFailure.invalidDefinition }
+            let worker = agents.first { $0.id == node.agentID }
+            guard !workflow.lacksSource(for: node, worker: worker) else { throw ControlFailure.invalidScope }
+            guard node.agentID != nil else { continue }
+            guard let agent = worker else { throw ControlFailure.invalidDefinition }
+            if agent.format != .evidence && workflow.edges.contains(where: { $0.from == node.id && $0.mapping == .findings }) {
+                throw ControlFailure.invalidMapping
+            }
+            if node.kind == .agent, let keys = agent.jsonKeys, !keys.isEmpty {
+                for edge in workflow.edges where edge.from == node.id && edge.mapping == .output {
+                    guard let target = workflow.nodes.first(where: { $0.id == edge.to }),
+                          target.kind != .map || target.transform != .jsonField || keys.contains(target.operand)
+                    else { throw ControlFailure.invalidMapping }
+                }
+            }
             if node.kind == .tool && !agent.tools.contains(node.tool) { throw ControlFailure.toolDenied }
             if node.offerTools && (agent.tools.isEmpty || agent.profile.provider == .source ||
                                     agent.environment.maxToolRounds == 0) { throw ControlFailure.toolDenied }

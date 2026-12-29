@@ -67,6 +67,7 @@ private struct ToolChange: Encodable {
     let installed: ToolDescription?
     let proposed: ToolDescription
     let required: [String]
+    let nextCommand: String?
 }
 
 private struct ToolAccess: Encodable {
@@ -159,12 +160,16 @@ extension ResourceCommand {
             }
         }
         let installed = snapshot.tools.first { $0.id == item.id }
-        let required = needsGrant ? item.capabilities : []
+        let needsEnable = operation == "install" && installed?.enabled == false && installed?.version == item.version
+        if needsEnable, try installed?.manifest() != item.manifest() { throw ToolboxError.versionConflict }
+        let required = needsGrant && !needsEnable ? item.capabilities : []
         let plan = try ToolChange(catalog: snapshot.ref?.url.absoluteString, fileSHA256: fileDigest,
                                   installed: installed.map(ToolDescription.init),
-                                  proposed: ToolDescription(item), required: required.map(\.rawValue).sorted())
-        let request = try review("tools." + operation, plan, library: db)
+                                  proposed: ToolDescription(item), required: required.map(\.rawValue).sorted(),
+                                  nextCommand: needsEnable ? "lifeos control tools enable DB " + item.id : nil)
+        let request = try review(needsEnable ? "tools.enableRequired" : "tools." + operation, plan, library: db)
         guard try confirmed(request) else { return }
+        guard !needsEnable else { throw ControlFailure.approvalRequired }
         guard (flags["--allow"] ?? []).sorted() == plan.required else { throw ToolboxError.permissionDenied }
         switch operation {
         case "install": try await registry.install(item.manifest(), approving: Set(required), reviewed: snapshot)

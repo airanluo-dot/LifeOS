@@ -6,7 +6,7 @@ import LifeCore
 /// shared window state or the undo stack.
 struct AgentDraft {
     enum Issue: Error, Equatable {
-        case name, role, task, endpoint, model, context, timeout, prices, connection, scope, tools, bytes, invalid
+        case name, role, task, jsonKeys, endpoint, model, context, timeout, prices, connection, scope, tools, bytes, invalid
     }
 
     enum Field: String, Hashable {
@@ -27,8 +27,24 @@ struct AgentDraft {
         guard provider != profile.provider else { return }
         alternatives[profile.provider] = profile
         value.profile = alternatives[provider] ?? ModelProfile(provider: provider)
+        if provider == .source { chooseOutput(.evidence) }
         editing = editing.filter { $0.key == .bytes }
         clearConnection()
+    }
+
+    mutating func chooseOutput(_ format: AgentOutputFormat) {
+        value.outputFormat = format == .evidence ? nil : format
+        if format != .evidence { value.verbatimEvidence = nil }
+        if format != .json { value.jsonKeys = nil }
+    }
+
+    var jsonKeyList: String {
+        get { value.jsonKeys?.joined(separator: ",") ?? "" }
+        set {
+            let fields = newValue.replacingOccurrences(of: "，", with: ",")
+                .components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            value.jsonKeys = fields == [""] ? nil : fields
+        }
     }
 
     mutating func changeEndpoint(_ endpoint: String) {
@@ -51,6 +67,7 @@ struct AgentDraft {
     }
 
     private mutating func clearPrices() {
+        value.profile.qwenNoThink = nil
         value.profile.inputUSDPerMillion = nil
         value.profile.outputUSDPerMillion = nil
         editing[.inputPrice] = nil
@@ -130,6 +147,7 @@ struct AgentDraft {
         if value.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || value.name.utf8.count > 256 { return .name }
         if value.role.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || value.role.utf8.count > 8_192 { return .role }
         if value.task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || value.task.utf8.count > 8_192 { return .task }
+        if !value.hasValidOutputKeys { return .jsonKeys }
         if profile.usesNetwork {
             if (try? profile.serviceURL(chat: true)) == nil { return .endpoint }
             if profile.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || profile.model.utf8.count > 256 {

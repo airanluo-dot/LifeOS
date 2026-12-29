@@ -45,7 +45,7 @@ struct ControlInputs: View {
     private var enough: Bool {
         let minimum = workflow.value.nodes.flatMap { $0.inputIndices ?? [] }.max() ?? 0
         return draft.inputs.count >= minimum && draft.inputs.count <= 64 &&
-            (!scheduled || !draft.inputs.isEmpty && (trigger != 2 || draft.inputs.allSatisfy { $0.fragment == nil }))
+            (!scheduled || trigger != 2 || !draft.inputs.isEmpty && draft.inputs.allSatisfy { $0.fragment == nil })
     }
 
     var body: some View {

@@ -9,6 +9,11 @@ public enum ModelResponseFormat: String, Codable, CaseIterable, Sendable {
     case jsonSchema, jsonObject, prompt
 }
 
+/// Consumer-visible result, independent from the provider's wire format.
+public enum AgentOutputFormat: String, Codable, CaseIterable, Sendable {
+    case evidence, markdown, json
+}
+
 /// No credentials, Keychain identifiers, or file paths belong in a portable model configuration.
 public struct ModelProfile: Codable, Equatable, Sendable {
     public var provider: ModelProvider
@@ -21,11 +26,14 @@ public struct ModelProfile: Codable, Equatable, Sendable {
     public var inputUSDPerMillion: Double?
     public var outputUSDPerMillion: Double?
     public var responseFormat: ModelResponseFormat
+    /// An explicit, advisory Qwen3 template control. Absent in version 1 profiles by default.
+    public var qwenNoThink: Bool?
 
     public init(provider: ModelProvider = .source, endpoint: String? = nil, model: String? = nil,
                 contextTokens: Int = 8_192, maxOutputTokens: Int = 768, temperature: Double = 0,
                 timeoutSeconds: Int = 120, inputUSDPerMillion: Double? = nil,
-                outputUSDPerMillion: Double? = nil, responseFormat: ModelResponseFormat = .jsonSchema) {
+                outputUSDPerMillion: Double? = nil, responseFormat: ModelResponseFormat = .jsonSchema,
+                qwenNoThink: Bool? = nil) {
         self.provider = provider
         self.endpoint = endpoint ?? (provider == .lmStudio ? "http://127.0.0.1:1234/v1" : "")
         self.model = model ?? (provider == .source ? "source" : provider == .apple ? "default" : "")
@@ -36,6 +44,7 @@ public struct ModelProfile: Codable, Equatable, Sendable {
         self.inputUSDPerMillion = inputUSDPerMillion
         self.outputUSDPerMillion = outputUSDPerMillion
         self.responseFormat = responseFormat
+        self.qwenNoThink = qwenNoThink
     }
 
     public var usesNetwork: Bool { provider == .lmStudio || provider == .compatible }
@@ -61,7 +70,7 @@ public struct ModelProfile: Codable, Equatable, Sendable {
         else { throw ModelError(.invalidProfile) }
         switch provider {
         case .apple, .source:
-            guard endpoint.isEmpty, model == (provider == .apple ? "default" : "source"),
+            guard qwenNoThink != true, endpoint.isEmpty, model == (provider == .apple ? "default" : "source"),
                   provider != .apple || responseFormat == .jsonSchema
             else { throw ModelError(.invalidProfile) }
         case .lmStudio, .compatible:
@@ -104,15 +113,21 @@ public struct ModelRequest: Sendable, Equatable {
     public let inputs: [ReviewInput]
     public let tools: [ModelTool]
     public let toolResults: [String]
+    public let format: AgentOutputFormat
+    /// Declared top-level string fields for JSON mapping. Empty keeps the generic document wire format.
+    public let jsonKeys: [String]
 
     public init(id: UUID = UUID(), role: String, task: String, inputs: [ReviewInput],
-                tools: [ModelTool] = [], toolResults: [String] = []) {
+                tools: [ModelTool] = [], toolResults: [String] = [], format: AgentOutputFormat = .evidence,
+                jsonKeys: [String] = []) {
         self.id = id
         self.role = role
         self.task = task
         self.inputs = inputs
         self.tools = tools
         self.toolResults = toolResults
+        self.format = format
+        self.jsonKeys = jsonKeys
     }
 }
 
@@ -156,18 +171,21 @@ public struct ModelUsage: Sendable, Equatable, Codable {
     }
 }
 
-/// Findings or proposed tool calls, never executable capabilities or raw provider messages.
+/// Validated findings, an untrusted document, or inert tool proposals. These are mutually exclusive.
 public struct ModelReply: Sendable, Equatable {
     public let findings: [ModelFinding]
     public let toolCalls: [ModelToolCall]
     public let usage: ModelUsage
     public let receipt: Data
+    public let document: String?
 
-    public init(findings: [ModelFinding], toolCalls: [ModelToolCall] = [], usage: ModelUsage, receipt: Data) {
+    public init(findings: [ModelFinding], toolCalls: [ModelToolCall] = [], usage: ModelUsage, receipt: Data,
+                document: String? = nil) {
         self.findings = findings
         self.toolCalls = toolCalls
         self.usage = usage
         self.receipt = receipt
+        self.document = document
     }
 }
 

@@ -45,6 +45,9 @@ struct ControlReference: View {
     let nav: ControlNavigator
     @State private var text: String?
     @State private var unavailable: String?
+    private var document: Reference {
+        Reference(library: ref.library, object: ref.object, revision: ref.revision)
+    }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -72,12 +75,12 @@ struct ControlReference: View {
                 Button(tr("Add to Selection")) { nav.workspace.collect([ref]) }
                     .disabled(nav.workspace.selection.contains(ref))
                 Divider()
-                Button(tr("World Tree")) {
-                    Task { await nav.workspace.locate(ref, in: .worldTree) }
-                }.disabled(ref.fragment != nil)
-                Button(tr("Super Timeline")) {
-                    Task { await nav.workspace.locate(ref, in: .superTimeline) }
-                }.disabled(ref.fragment != nil)
+                Button(ref.fragment == nil ? tr("World Tree") : tr("Locate Source Item in World Tree")) {
+                    Task { await nav.workspace.locate(document, in: .worldTree) }
+                }
+                Button(ref.fragment == nil ? tr("Super Timeline") : tr("Locate Source Item in Super Timeline")) {
+                    Task { await nav.workspace.locate(document, in: .superTimeline) }
+                }
             } label: { Label(tr("More"), systemImage: "ellipsis.circle") }
             .menuStyle(.borderlessButton).labelStyle(.iconOnly).fixedSize()
         }
@@ -137,8 +140,22 @@ struct ControlAgentSummary: View {
         let profile = agent.profile
         let limits = agent.environment
         LabeledContent(tr("Model"), value: profile.provider.agentTitle + " · " + profile.model)
+        LabeledContent(tr("Output type"), value: agent.format.controlTitle)
+        if let keys = agent.jsonKeys, !keys.isEmpty {
+            LabeledContent(tr("JSON text fields"), value: keys.joined(separator: ", "))
+        }
+        if profile.provider != .source {
+            LabeledContent(tr("Structured output"), value: profile.responseFormat.agentTitle)
+            LabeledContent(tr("Context tokens"), value: profile.contextTokens.formatted())
+            LabeledContent(tr("Maximum output tokens"), value: profile.maxOutputTokens.formatted())
+            LabeledContent(tr("Timeout in seconds"), value: profile.timeoutSeconds.formatted())
+            LabeledContent(tr("Temperature"), value: profile.temperature.formatted())
+        }
         if profile.usesNetwork {
             LabeledContent(tr("Service"), value: profile.endpoint)
+            if profile.qwenNoThink == true {
+                Label(tr("Ask Qwen3 to skip reasoning (/no_think)"), systemImage: "text.bubble")
+            }
             LabeledContent(tr("Input / output per million tokens"),
                            value: controlMoney(profile.inputUSDPerMillion) + " / " + controlMoney(profile.outputUSDPerMillion))
         }
@@ -176,6 +193,18 @@ struct ControlAgentDetail: View {
                 ViewThatFits(in: .horizontal) {
                     HStack { actions }
                     VStack(alignment: .leading) { actions }
+                }
+                if nav.session.location.sample && agent.enabled &&
+                    agent.profile.provider != .source && !agent.profile.isRemote {
+                    Divider()
+                    VStack(alignment: .leading, spacing: 7) {
+                        Button(tr("Try This Model in Study Review…"), systemImage: "person.3") {
+                            nav.study(using: agent.profile)
+                        }
+                        .accessibilityIdentifier("control.studyProfile")
+                        Text(tr("Review three new Agents with these local model settings. Their sources, tools and requests need separate approval."))
+                            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 Divider()
                 ControlBlock(title: tr("Configuration"), icon: "slider.horizontal.3") {
@@ -240,16 +269,8 @@ struct ControlGraphDetail: View {
                 Divider()
                 ControlBlock(title: tr("Steps"), icon: "list.bullet.indent") {
                     ForEach(graph.nodes) { node in
-                        VStack(alignment: .leading, spacing: 4) {
-                            Label(node.name, systemImage: node.kind.editorSymbol).font(.body.weight(.medium))
-                            Text(verbatim: node.editorSummary(nav.host.agents.map(\.value))).font(.callout)
-                            ForEach(graph.edges.filter { $0.to == node.id }) { edge in
-                                if let parent = graph.nodes.first(where: { $0.id == edge.from }) {
-                                    Text(verbatim: "↳ " + parent.name + " · " + edge.route.editorTitle + " · " + edge.mapping.editorTitle)
-                                        .font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                        }
+                        ControlStepPlan(node: node, graph: graph,
+                                        agents: nav.host.agents.filter { item.links.contains($0.ref) }.map(\.value))
                     }
                 }
                 if !item.links.isEmpty {
@@ -305,6 +326,7 @@ struct ControlScheduleDetail: View {
                         } else {
                             Button(tr("Watch for Approval")) {
                                 nav.perform {
+                                    guard !nav.host.suspended else { throw ControlFailure.revoked }
                                     try await nav.host.schedules.arm(item.ref)
                                     await nav.host.refresh()
                                 }
@@ -324,6 +346,13 @@ struct ControlScheduleDetail: View {
                 Text(tr("Keep LifeOS running with this library open. Reopen the rule after a restart to enable watching again. A pending run blocks further triggers."))
                     .font(.callout).foregroundStyle(.secondary)
                 Divider()
+                if let grant = nav.host.automatic[item.id] {
+                    Label(tr("Automatic Local Runs"), systemImage: "play.circle.fill").foregroundStyle(.tint)
+                    LabeledContent(tr("Runs remaining"), value: grant.remaining.formatted())
+                    LabeledContent(tr("Review expires"), value: grant.expires.formatted())
+                    Text(tr("Sleep or Pause Running Tasks switches automatic runs to waiting for approval."))
+                        .font(.callout).foregroundStyle(.secondary)
+                }
                 LabeledContent(tr("Trigger"), value: value.trigger.title)
                 if let due = value.trigger.nextMS, value.enabled {
                     LabeledContent(tr("Next due"), value: controlDate(due).formatted())
@@ -331,7 +360,7 @@ struct ControlScheduleDetail: View {
                 LabeledContent(tr("Issued"), value: value.issued.formatted())
                 LabeledContent(tr("Skipped"), value: value.skipped.formatted())
                 if let last = value.lastRun {
-                    Button(tr("View Last Run")) { nav.select(.runs, last.object) }
+                    Button(tr("View Last Run")) { nav.openRun(last.object) }
                 }
                 Divider()
                 ControlBlock(title: tr("Workflow"), icon: "point.3.connected.trianglepath.dotted") {

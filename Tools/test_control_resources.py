@@ -281,6 +281,16 @@ def verify(client, root, use_sdk=False):
         revoked = send("tools/call", name=TOOL, arguments={"ref": original, "query": "周三"})
         assert revoked["error"]["code"] == 1001
     client.run(*mcp, reject=True)
+    # The disabled release is already installed. Reusing its manifest must
+    # neither silently reactivate it nor claim a successful installation.
+    paused = client.run(*install)
+    assert paused["action"] == "tools.enableRequired"
+    assert paused["preview"]["nextCommand"] == "lifeos control tools enable DB " + TOOL
+    assert paused["preview"]["required"] == [] and not paused["preview"]["installed"]["enabled"]
+    assert client.run("tools", "inspect", db, tool)["sha256"] == paused["sha256"]
+    client.run(*install, *allow, "--confirm", paused["sha256"], reject="approvalRequired")
+    client.run("tools", "enable", db, TOOL, *allow, "--confirm", paused["sha256"], reject="stalePreview")
+    assert not next(item for item in client.run("tools", "list", db) if item["id"] == TOOL)["enabled"]
     assert client.approve(["tools", "enable", db, TOOL], *allow)["current"]["enabled"]
     interoperability = None
     if use_sdk:
@@ -313,6 +323,24 @@ def verify(client, root, use_sdk=False):
     client.approve(["knowledge", "detach", db, updated["binding"]["ref"]])
     assert client.run("knowledge", "list", db) == []
     assert "synthetic" in client.approve(read + [foreign], "--read")["result"]["text"]
+
+    # Attaching, detaching, and attaching the same duplicate bytes is a new
+    # owner decision. The old receipt cannot be replayed, even though both
+    # file lists are identical. Unrelated writes must not change this digest.
+    again = client.run(*local)
+    assert again["preview"]["files"][0]["state"] == "duplicate"
+    client.approve(["tools", "disable", db, "lifeos_locate"])
+    assert client.run(*local, "--text")["sha256"] == again["sha256"]
+    client.approve(["tools", "enable", db, "lifeos_locate"], "--allow", "locateSelection")
+    first = client.run(*local, "--select", "1", "--confirm", again["sha256"])
+    client.approve(["knowledge", "detach", db, first["binding"]["ref"]])
+    reattach = client.run(*local)
+    assert reattach["preview"] == again["preview"] and reattach["sha256"] != again["sha256"]
+    client.run(*local, "--select", "1", "--confirm", again["sha256"], reject="stalePreview")
+    second = client.run(*local, "--select", "1", "--confirm", reattach["sha256"])
+    assert first["request"] != second["request"] and first["records"] != second["records"]
+    client.approve(["knowledge", "detach", db, second["binding"]["ref"]])
+    assert client.run("knowledge", "list", db) == []
 
     # No positive external approval. All repository checks below are strictly offline.
     github = ["knowledge", "github", db, "fixture", "study", "codex/review", "Synthetic", "study",

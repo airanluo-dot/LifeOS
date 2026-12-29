@@ -53,12 +53,12 @@ public struct ControlSchedule: Identifiable, Codable, Equatable, Sendable {
     var links: [Reference] { [workflow] + inputs + [lastRun].compactMap { $0 } }
 
     func validate(library: UUID) throws {
-        guard version == 1, validTitle(name), validPins(inputs, library: library), !inputs.isEmpty,
+        guard version == 1, validTitle(name), validPins(inputs, library: library),
               workflow.library == library, workflow.revision != nil, workflow.fragment == nil,
               (0...Int64.max / 4).contains(issued), (0...Int64.max / 4).contains(skipped),
               lastRun.map({ $0.library == library && $0.fragment == nil && $0.revision != nil }) ?? true,
               (lastRun == nil) == (issued == 0),
-              trigger != .editedSources || inputs.allSatisfy({ $0.fragment == nil })
+              trigger != .editedSources || (!inputs.isEmpty && inputs.allSatisfy({ $0.fragment == nil }))
         else { throw ControlFailure.invalidDefinition }
         try trigger.validate()
     }
@@ -117,8 +117,13 @@ public struct LocalSchedulePreview: Identifiable, Sendable {
     fileprivate let deadline: ContinuousClock.Instant
 }
 
+public struct LocalScheduleStatus: Sendable, Equatable {
+    public let remaining: Int
+    public let expires: Date
+}
+
 public actor ControlSchedules {
-    private let owner = UUID()
+    private var owner = UUID()
     private let scheduler: ControlScheduler
     public nonisolated let store: ControlStore
 
@@ -126,6 +131,7 @@ public actor ControlSchedules {
         let preview: LocalSchedulePreview
         let approval: ControlApproval
         var remaining: Int
+        let expires: Date
     }
     private struct Active: Sendable {
         var base: Reference
@@ -138,6 +144,11 @@ public actor ControlSchedules {
     private var generation = UUID()
     private var used = Set<UUID>()
     public var armedIDs: Set<UUID> { Set(active.keys) }
+    public var automatic: [UUID: LocalScheduleStatus] {
+        active.compactMapValues { entry in
+            entry.local.map { LocalScheduleStatus(remaining: $0.remaining, expires: $0.expires) }
+        }
+    }
 
     public init(scheduler: ControlScheduler) {
         self.scheduler = scheduler
@@ -178,11 +189,13 @@ public actor ControlSchedules {
     }
 
     public func localPreview(_ base: Reference) async throws -> LocalSchedulePreview {
+        let initial = owner
         let saved = try await review(base)
         let plan = try await plan(for: saved.value)
         guard saved.value.trigger.nextMS != nil, !plan.agents.contains(where: { $0.value.profile.usesNetwork })
         else { throw ControlFailure.invalidScope }
         let excerpts = try await store.library.projected(ScopedSelection(plan.fixed, spaces: ControlPlan.spaces))
+        guard initial == owner else { throw ControlFailure.revoked }
         return LocalSchedulePreview(id: UUID(), schedule: saved, workflow: plan.workflow, agents: plan.agents,
                                     tools: plan.tools, requiredTools: plan.required, offeredTools: plan.offered,
                                     excerpts: excerpts, assignments: plan.assignments, recovered: store.library.isRecovered,
@@ -206,9 +219,10 @@ public actor ControlSchedules {
               preview.catalog == fresh.catalog, fresh.tools == preview.tools, fresh.excerpts == preview.excerpts,
               !busy.contains(id), active[id] == nil, active.count < 128, used.insert(preview.id).inserted
         else { throw ControlFailure.stalePreview }
-        let permit = ReviewPermit(expires: .now.addingTimeInterval(validFor))
-        active[id] = Active(base: preview.schedule.ref, permit: permit,
-                            local: LocalGrant(preview: preview, approval: approval, remaining: repetitions))
+        let expires = Date.now.addingTimeInterval(validFor)
+        let permit = ReviewPermit(expires: expires)
+        active[id] = Active(base: preview.schedule.ref, permit: permit, local: LocalGrant(
+            preview: preview, approval: approval, remaining: repetitions, expires: expires))
     }
 
     public func disarm(_ id: UUID) {
@@ -217,7 +231,22 @@ public actor ControlSchedules {
         driving[id]?.cancel()
     }
 
+    /// Sleep or session-wide pause invalidates all automatic approvals and
+    /// open approval sheets. Watching can still queue an owner-reviewed run.
+    public func suspendAutomatic() {
+        generation = UUID()
+        owner = UUID()
+        used.removeAll()
+        for (id, entry) in active where entry.local != nil {
+            entry.permit.revoke()
+            driving[id]?.cancel()
+            active[id] = Active(base: entry.base, permit: ReviewPermit(expires: .distantFuture))
+        }
+    }
+
     public func disarmAll() {
+        owner = UUID()
+        used.removeAll()
         generation = UUID()
         for id in Array(active.keys) { disarm(id) }
         for task in driving.values { task.cancel() }

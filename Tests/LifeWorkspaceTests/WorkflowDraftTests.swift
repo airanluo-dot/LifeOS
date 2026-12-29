@@ -6,6 +6,25 @@ import Testing
 
 @Suite("Native workflow draft")
 struct WorkflowDraftTests {
+    @Test func onlyExplicitToolStepsKeepArguments() throws {
+        let unused = WorkflowNode(name: "Change", kind: .map, tool: "lifeos_read", arguments: #"{"index":3}"#)
+        let agent = WorkflowNode(name: "Review", kind: .agent, agentID: UUID(), tool: "lifeos_read",
+                                 arguments: #"{"index":1}"#, offerTools: true)
+        let read = WorkflowNode(name: "Read", kind: .tool, agentID: agent.agentID,
+                                tool: "lifeos_read", arguments: #"{"index":2}"#)
+        var draft = WorkflowDraft(WorkflowDefinition(name: "Draft", nodes: [unused]))
+        #expect(draft.node(unused.id)?.arguments == "{}")
+        draft.add(agent)
+        draft.add(read)
+        draft.update(agent)
+        #expect(draft.node(agent.id)?.tool == "")
+        #expect(draft.node(agent.id)?.arguments == "{}")
+        #expect(draft.node(agent.id)?.offerTools == true)
+        #expect(draft.node(read.id)?.tool == read.tool)
+        #expect(draft.node(read.id)?.arguments == read.arguments)
+        try draft.value.validate()
+    }
+
     @Test func connectionsAndBranchesUseIdentityEvenWhenNamesMatch() throws {
         var draft = WorkflowDraft(WorkflowDefinition(name: "条件", nodes: []))
         let a = WorkflowNode(name: "same", kind: .condition, test: .contains, operand: "两周")
@@ -143,6 +162,31 @@ struct WorkflowDraftTests {
         }
         let asking = WorkflowNode(name: "Read", agentID: agent.id, offerTools: true)
         #expect(asking.editorIssue(agents: [agent], tools: tools) != nil)
+        var model = agent
+        model.profile = ModelProfile(provider: .apple)
+        #expect(asking.editorIssue(agents: [model], tools: tools) == nil)
+        #expect(asking.editorIssue(agents: [model], tools: Array(tools.dropFirst())) != nil)
+    }
+
+    @Test func changingOutputFormatKeepsTheWireVisibleUntilCorrected() throws {
+        var agent = AgentDefinition(name: "Author", role: "Review", task: "Review", profile: .init(provider: .apple))
+        let start = WorkflowNode(name: "Review", agentID: agent.id)
+        let end = WorkflowNode(name: "Approve", kind: .approval)
+        let edge = WorkflowEdge(from: start.id, to: end.id, mapping: .findings)
+        #expect(edge.mappingIssue(from: start, agents: [agent]) == nil)
+        var draft = WorkflowDraft(WorkflowDefinition(name: "Test", nodes: [start, end], edges: [edge]))
+        draft.selection = .edge(edge.id)
+        for format in [AgentOutputFormat.markdown, .json] {
+            agent.outputFormat = format
+            #expect(edge.mappingIssue(from: start, agents: [agent]) != nil)
+            var corrected = edge
+            corrected.mapping = .output
+            draft.update(corrected)
+            #expect(draft.selectedEdge == corrected)
+            #expect(corrected.mappingIssue(from: start, agents: [agent]) == nil)
+            draft.undo()
+            #expect(draft.selectedEdge == edge)
+        }
     }
 
     /// The same graph built by the first-use instructions, in a fresh library.

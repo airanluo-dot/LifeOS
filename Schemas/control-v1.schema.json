@@ -1,0 +1,981 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:lifeos:control:v1",
+  "title": "LifeOS · org.lifeos.control v1",
+  "description": "控制中心业务交换包。五组字段均须存在，至少有一组非空。可在根对象附加元数据。字节、引用、权限和执行一致性须在宿主复核。",
+  "type": "object",
+  "required": ["format", "version", "agents", "workflows", "tools", "runs", "artifacts"],
+  "properties": {
+    "format": {"const": "org.lifeos.control"},
+    "version": {"type": "integer", "const": 1},
+    "agents": {"type": "array", "items": {"$ref": "#/$defs/Agent"}, "maxItems": 256},
+    "workflows": {"type": "array", "items": {"$ref": "#/$defs/Workflow"}, "maxItems": 128},
+    "tools": {"type": "array", "items": {"$ref": "#/$defs/Tool"}, "maxItems": 128},
+    "runs": {"type": "array", "items": {"$ref": "#/$defs/Run"}, "maxItems": 128},
+    "artifacts": {"type": "array", "items": {"$ref": "#/$defs/Artifact"}, "maxItems": 4096}
+  },
+  "additionalProperties": true,
+  "anyOf": [
+    {"properties": {"agents": {"minItems": 1}}},
+    {"properties": {"workflows": {"minItems": 1}}},
+    {"properties": {"tools": {"minItems": 1}}},
+    {"properties": {"runs": {"minItems": 1}}},
+    {"properties": {"artifacts": {"minItems": 1}}}
+  ],
+  "$defs": {
+    "UUID": {
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$",
+      "minLength": 36,
+      "maxLength": 36
+    },
+    "OptionalUUID": {"anyOf": [{"$ref": "#/$defs/UUID"}, {"type": "null"}]},
+    "Int64": {"type": "integer", "minimum": -9223372036854775808, "maximum": 9223372036854775807},
+    "OptionalInt64": {"anyOf": [{"$ref": "#/$defs/Int64"}, {"type": "null"}]},
+    "Digest": {"type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[0-9a-f]{64}$"},
+    "Name": {
+      "description": "宿主限制为 256 个 UTF-8 字节。",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "\\S",
+      "not": {
+        "pattern": "[\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200e\\u200f\\u2028-\\u202e\\u2066-\\u2069]"
+      }
+    },
+    "ModelID": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "\\S",
+      "not": {
+        "pattern": "[\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200e\\u200f\\u2028-\\u202e\\u2066-\\u2069]|^\\s|\\s$"
+      }
+    },
+    "ToolIdentifier": {
+      "type": "string",
+      "pattern": "^[a-z0-9_]+$",
+      "minLength": 1,
+      "maxLength": 64,
+      "not": {"pattern": "[^a-z0-9_]"}
+    },
+    "Space": {"type": "string", "enum": ["personal", "study", "work"]},
+    "Pin": {
+      "description": "引用 v1 的固定版本，可指向片段。引用本身不授予访问权限。",
+      "type": "object",
+      "required": ["library", "object", "revision"],
+      "properties": {
+        "library": {"$ref": "#/$defs/UUID"},
+        "object": {"$ref": "#/$defs/UUID"},
+        "revision": {"$ref": "#/$defs/UUID"},
+        "fragment": {"$ref": "#/$defs/OptionalUUID"}
+      },
+      "additionalProperties": false
+    },
+    "ObjectPin": {"$ref": "#/$defs/Pin", "properties": {"fragment": {"type": "null"}}},
+    "Pins": {"type": "array", "items": {"$ref": "#/$defs/Pin"}, "maxItems": 64, "uniqueItems": true},
+    "Provider": {"type": "string", "enum": ["source", "apple", "lmStudio", "compatible"]},
+    "LoopbackEndpoint": {
+      "type": "string",
+      "maxLength": 1900,
+      "pattern": "^https?://(?:127\\.0\\.0\\.1|\\[::1\\])(?::(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?(?:/(?!\\.{1,2}(?:/|$))[A-Za-z0-9._-]+)*/?$",
+      "not": {"pattern": "[^\\u0021-\\u007e]"}
+    },
+    "RemoteEndpoint": {
+      "type": "string",
+      "maxLength": 1900,
+      "pattern": "^https://(?=[A-Za-z0-9.-]{1,253}(?:[:/]|$))(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+(?![Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt](?:[:/]|$))[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?::(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?(?:/(?!\\.{1,2}(?:/|$))[A-Za-z0-9._-]+)*/?$",
+      "not": {"pattern": "[^\\u0021-\\u007e]"}
+    },
+    "ModelProfile": {
+      "type": "object",
+      "required": [
+        "provider",
+        "endpoint",
+        "model",
+        "contextTokens",
+        "maxOutputTokens",
+        "temperature",
+        "timeoutSeconds",
+        "responseFormat"
+      ],
+      "properties": {
+        "provider": {"$ref": "#/$defs/Provider"},
+        "endpoint": {"type": "string", "maxLength": 1900},
+        "model": {"$ref": "#/$defs/ModelID"},
+        "contextTokens": {"type": "integer", "minimum": 256, "maximum": 1048576},
+        "maxOutputTokens": {"description": "须小于 contextTokens。", "type": "integer", "minimum": 1, "maximum": 65536},
+        "temperature": {"type": "number", "minimum": 0, "maximum": 2},
+        "timeoutSeconds": {"type": "integer", "minimum": 1, "maximum": 600},
+        "inputUSDPerMillion": {"type": ["number", "null"], "minimum": 0, "maximum": 1000000},
+        "outputUSDPerMillion": {"type": ["number", "null"], "minimum": 0, "maximum": 1000000},
+        "responseFormat": {"type": "string", "enum": ["jsonSchema", "jsonObject", "prompt"]},
+        "qwenNoThink": {"description": "可选 Qwen3 模板提示。未指定时不发送。", "type": ["boolean", "null"]}
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {"required": ["provider"], "properties": {"provider": {"const": "source"}}},
+          "then": {"properties": {"model": {"const": "source"}}}
+        },
+        {
+          "if": {"required": ["provider"], "properties": {"provider": {"const": "apple"}}},
+          "then": {"properties": {"model": {"const": "default"}}}
+        },
+        {
+          "if": {"properties": {"provider": {"type": "string", "enum": ["source", "apple"]}}},
+          "then": {"properties": {"endpoint": {"const": ""}, "qwenNoThink": {"enum": [false, null]}}}
+        },
+        {
+          "if": {"properties": {"provider": {"const": "apple"}}},
+          "then": {"properties": {"responseFormat": {"const": "jsonSchema"}}}
+        },
+        {
+          "if": {"properties": {"provider": {"const": "lmStudio"}}},
+          "then": {"properties": {"endpoint": {"$ref": "#/$defs/LoopbackEndpoint"}}}
+        },
+        {
+          "if": {"properties": {"provider": {"const": "compatible"}}},
+          "then": {
+            "properties": {
+              "endpoint": {"anyOf": [{"$ref": "#/$defs/LoopbackEndpoint"}, {"$ref": "#/$defs/RemoteEndpoint"}]}
+            }
+          }
+        }
+      ]
+    },
+    "Environment": {
+      "type": "object",
+      "required": ["spaces", "allowLoopback", "allowRemote", "concurrency", "maxInputBytes", "maxToolRounds"],
+      "properties": {
+        "spaces": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Space"},
+          "maxItems": 3,
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "allowLoopback": {"type": "boolean"},
+        "allowRemote": {"type": "boolean"},
+        "concurrency": {"type": "integer", "minimum": 1, "maximum": 8},
+        "maxInputBytes": {"type": "integer", "minimum": 1, "maximum": 131072},
+        "maxToolRounds": {"type": "integer", "minimum": 0, "maximum": 8}
+      },
+      "additionalProperties": false
+    },
+    "Agent": {
+      "type": "object",
+      "required": [
+        "version",
+        "id",
+        "name",
+        "role",
+        "task",
+        "profile",
+        "environment",
+        "tools",
+        "memory",
+        "enabled"
+      ],
+      "properties": {
+        "version": {"type": "integer", "const": 1},
+        "id": {"$ref": "#/$defs/UUID"},
+        "name": {"$ref": "#/$defs/Name"},
+        "role": {
+          "type": "string",
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "\\S",
+          "not": {
+            "pattern": "[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u061c\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]"
+          }
+        },
+        "task": {
+          "type": "string",
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "\\S",
+          "not": {
+            "pattern": "[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u061c\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]"
+          }
+        },
+        "profile": {"$ref": "#/$defs/ModelProfile"},
+        "environment": {"$ref": "#/$defs/Environment"},
+        "tools": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/ToolIdentifier"},
+          "maxItems": 32,
+          "uniqueItems": true
+        },
+        "allowed": {
+          "description": "缺省或 null 沿用经复核的范围，空数组不准读取选材。",
+          "anyOf": [{"$ref": "#/$defs/Pins"}, {"type": "null"}]
+        },
+        "memory": {"description": "记忆与准用资料须属于同一库。合并去重后最多 64 个引用。", "$ref": "#/$defs/Pins"},
+        "verbatimEvidence": {"type": ["boolean", "null"]},
+        "jsonKeys": {
+          "description": "非空时限定 JSON 对象仅含这些字符串字段。省略或空数组接受任意合规 JSON 对象。",
+          "type": ["array", "null"],
+          "items": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"},
+          "maxItems": 16,
+          "uniqueItems": true
+        },
+        "outputFormat": {
+          "description": "缺省或 null 按 evidence 处理。",
+          "anyOf": [{"type": "string", "enum": ["evidence", "markdown", "json"]}, {"type": "null"}]
+        },
+        "enabled": {"type": "boolean"}
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "required": ["jsonKeys"],
+            "properties": {"jsonKeys": {"type": "array", "minItems": 1}}
+          },
+          "then": {"required": ["outputFormat"], "properties": {"outputFormat": {"const": "json"}}}
+        },
+        {
+          "if": {
+            "required": ["outputFormat"],
+            "properties": {"outputFormat": {"type": "string", "enum": ["json", "markdown"]}}
+          },
+          "then": {
+            "properties": {
+              "profile": {
+                "properties": {"provider": {"type": "string", "enum": ["apple", "lmStudio", "compatible"]}}
+              },
+              "verbatimEvidence": {"enum": [false, null]}
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "profile": {"properties": {"provider": {"type": "string", "enum": ["lmStudio", "compatible"]}}}
+            }
+          },
+          "then": {
+            "if": {
+              "properties": {"profile": {"properties": {"endpoint": {"$ref": "#/$defs/LoopbackEndpoint"}}}}
+            },
+            "then": {"properties": {"environment": {"properties": {"allowLoopback": {"const": true}}}}},
+            "else": {"properties": {"environment": {"properties": {"allowRemote": {"const": true}}}}}
+          }
+        }
+      ]
+    },
+    "Budget": {
+      "type": "object",
+      "required": ["maxBytes", "maxTokens", "maxToolCalls", "maxModelCalls", "parallelism", "timeoutSeconds"],
+      "properties": {
+        "maxBytes": {"type": "integer", "minimum": 1, "maximum": 67108864},
+        "maxTokens": {"type": "integer", "minimum": 0, "maximum": 16777216},
+        "maxToolCalls": {"type": "integer", "minimum": 0, "maximum": 512},
+        "maxModelCalls": {"type": "integer", "minimum": 0, "maximum": 256},
+        "maxCostUSD": {"type": ["number", "null"], "minimum": 0, "maximum": 1000000},
+        "parallelism": {"type": "integer", "minimum": 1, "maximum": 8},
+        "timeoutSeconds": {"type": "integer", "minimum": 1, "maximum": 86400}
+      },
+      "additionalProperties": false
+    },
+    "NodeKind": {"type": "string", "enum": ["agent", "tool", "condition", "map", "loop", "approval", "organize"]},
+    "WorkflowNode": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "kind",
+        "x",
+        "y",
+        "instruction",
+        "tool",
+        "arguments",
+        "offerTools",
+        "test",
+        "operand",
+        "transform",
+        "iterations"
+      ],
+      "properties": {
+        "id": {"$ref": "#/$defs/UUID"},
+        "name": {"$ref": "#/$defs/Name"},
+        "kind": {"$ref": "#/$defs/NodeKind"},
+        "agentID": {"$ref": "#/$defs/OptionalUUID"},
+        "parentID": {"$ref": "#/$defs/OptionalUUID"},
+        "x": {"type": "number", "minimum": 0, "maximum": 100000},
+        "y": {"type": "number", "minimum": 0, "maximum": 100000},
+        "inputIndices": {
+          "description": "缺省或 null 表示全部获批输入。空数组仅使用映射与记忆。编号从 1 开始。",
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {"type": "integer", "minimum": 1, "maximum": 64},
+              "maxItems": 64,
+              "uniqueItems": true
+            },
+            {"type": "null"}
+          ]
+        },
+        "requireAllInputs": {"description": "为 true 时要求全部入边生效，缺省或 false 时保留任一入边生效的语义。", "type": ["boolean", "null"]},
+        "instruction": {
+          "type": "string",
+          "maxLength": 4096,
+          "not": {
+            "pattern": "[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u061c\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]"
+          }
+        },
+        "tool": {"type": "string", "maxLength": 64},
+        "arguments": {
+          "description": "内层 JSON 字符串按所选工具的输入 Schema 校验。",
+          "type": "string",
+          "maxLength": 16384,
+          "not": {
+            "pattern": "[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u061c\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]"
+          },
+          "contentMediaType": "application/json",
+          "contentSchema": {"type": "object"}
+        },
+        "offerTools": {"type": "boolean"},
+        "test": {"type": "string", "enum": ["nonempty", "contains", "equals", "countAtLeast", "always"]},
+        "operand": {
+          "type": "string",
+          "maxLength": 512,
+          "not": {
+            "pattern": "[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u061c\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]"
+          }
+        },
+        "transform": {"type": "string", "enum": ["join", "firstLine", "uniqueLines", "count", "jsonField"]},
+        "loopStart": {"$ref": "#/$defs/OptionalUUID"},
+        "iterations": {"type": "integer", "minimum": 1, "maximum": 32}
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {"properties": {"kind": {"type": "string", "enum": ["agent", "tool"]}}},
+          "then": {"required": ["agentID"], "properties": {"agentID": {"$ref": "#/$defs/UUID"}}},
+          "else": {"properties": {"agentID": {"type": "null"}}}
+        },
+        {
+          "if": {"properties": {"kind": {"const": "tool"}}},
+          "then": {"properties": {"tool": {"$ref": "#/$defs/ToolIdentifier"}}},
+          "else": {"properties": {"tool": {"const": ""}, "arguments": {"const": "{}"}}}
+        },
+        {
+          "if": {"not": {"properties": {"kind": {"const": "agent"}}}},
+          "then": {"properties": {"offerTools": {"const": false}}}
+        },
+        {
+          "if": {"properties": {"kind": {"const": "loop"}}},
+          "then": {"required": ["loopStart"], "properties": {"loopStart": {"$ref": "#/$defs/UUID"}}},
+          "else": {"properties": {"loopStart": {"type": "null"}}}
+        },
+        {
+          "if": {
+            "properties": {"kind": {"type": "string", "enum": ["condition", "loop"]}, "test": {"const": "contains"}}
+          },
+          "then": {"properties": {"operand": {"minLength": 1}}}
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {"type": "string", "enum": ["condition", "loop"]},
+              "test": {"const": "countAtLeast"}
+            }
+          },
+          "then": {
+            "properties": {
+              "operand": {
+                "pattern": "^(?:-0+|\\+?0*(?:[0-9]{1,4}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-6]))$",
+                "not": {"pattern": "[^0-9+-]"}
+              }
+            }
+          }
+        },
+        {
+          "if": {"properties": {"kind": {"const": "map"}, "transform": {"const": "jsonField"}}},
+          "then": {
+            "properties": {
+              "operand": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "\\S",
+                "not": {
+                  "pattern": "[\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200e\\u200f\\u2028-\\u202e\\u2066-\\u2069]"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "WorkflowEdge": {
+      "description": "仅条件节点可有条件出口。工具和选择集仅接收 orderOnly 或 references。宿主按节点检查端口兼容性。",
+      "type": "object",
+      "required": ["id", "from", "to", "route", "mapping"],
+      "properties": {
+        "id": {"$ref": "#/$defs/UUID"},
+        "from": {"$ref": "#/$defs/UUID"},
+        "to": {"$ref": "#/$defs/UUID"},
+        "route": {"type": "string", "enum": ["always", "whenTrue", "whenFalse"]},
+        "mapping": {"type": "string", "enum": ["orderOnly", "references", "output", "findings", "count"]}
+      },
+      "additionalProperties": false
+    },
+    "Workflow": {
+      "type": "object",
+      "required": ["version", "id", "name", "nodes", "edges", "budget"],
+      "properties": {
+        "version": {"type": "integer", "const": 1},
+        "id": {"$ref": "#/$defs/UUID"},
+        "name": {"$ref": "#/$defs/Name"},
+        "nodes": {"type": "array", "items": {"$ref": "#/$defs/WorkflowNode"}, "maxItems": 128, "minItems": 1},
+        "edges": {"type": "array", "items": {"$ref": "#/$defs/WorkflowEdge"}, "maxItems": 512},
+        "budget": {"$ref": "#/$defs/Budget"}
+      },
+      "additionalProperties": false,
+      "description": "普通连线须构成有向无环图。最多引用 32 个智能体，循环展开后最多 512 步。"
+    },
+    "Tool": {
+      "type": "object",
+      "required": ["version", "manifest"],
+      "properties": {
+        "version": {"type": "integer", "const": 1},
+        "manifest": {
+          "description": "逐字节保留的工具声明。解码此字符串后按 tool-v1.schema.json 另行校验。",
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 16384,
+          "contentMediaType": "application/json"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Step": {
+      "type": "object",
+      "required": ["id", "name", "kind", "state", "attempt", "iteration", "feedbackInputs", "sources", "lineage"],
+      "properties": {
+        "id": {"$ref": "#/$defs/UUID"},
+        "name": {"$ref": "#/$defs/Name"},
+        "kind": {"$ref": "#/$defs/NodeKind"},
+        "parentID": {"$ref": "#/$defs/OptionalUUID"},
+        "state": {
+          "type": "string",
+          "enum": [
+            "queued",
+            "running",
+            "awaitingApproval",
+            "waitingExternal",
+            "reconciling",
+            "completed",
+            "skipped",
+            "failed",
+            "cancelled",
+            "paused"
+          ]
+        },
+        "attempt": {"type": "integer", "minimum": 0, "maximum": 512},
+        "iteration": {"type": "integer", "minimum": 1, "maximum": 32},
+        "startedMS": {"$ref": "#/$defs/OptionalInt64"},
+        "finishedMS": {"$ref": "#/$defs/OptionalInt64"},
+        "branch": {"type": ["boolean", "null"]},
+        "output": {"anyOf": [{"$ref": "#/$defs/ObjectPin"}, {"type": "null"}]},
+        "feedback": {"anyOf": [{"$ref": "#/$defs/ObjectPin"}, {"type": "null"}]},
+        "feedbackInputs": {"$ref": "#/$defs/Pins"},
+        "sources": {"$ref": "#/$defs/Pins"},
+        "lineage": {"$ref": "#/$defs/Pins"},
+        "error": {"type": ["string", "null"], "maxLength": 128}
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {"properties": {"state": {"const": "completed"}}},
+          "then": {"required": ["output"], "properties": {"output": {"$ref": "#/$defs/ObjectPin"}}},
+          "else": {"properties": {"output": {"type": "null"}}}
+        },
+        {
+          "if": {"properties": {"feedback": {"type": "null"}}},
+          "then": {"properties": {"feedbackInputs": {"maxItems": 0}}}
+        }
+      ]
+    },
+    "Usage": {
+      "type": "object",
+      "required": ["inputTokens", "outputTokens", "estimated", "costEstimated"],
+      "properties": {
+        "inputTokens": {"type": "integer", "minimum": 0, "maximum": 16777216},
+        "outputTokens": {"type": "integer", "minimum": 0, "maximum": 16777216},
+        "estimated": {"type": "boolean"},
+        "costUSD": {"type": ["number", "null"], "minimum": 0, "maximum": 1000000000000},
+        "costEstimated": {"type": "boolean"}
+      },
+      "additionalProperties": false
+    },
+    "Receipt": {
+      "type": "object",
+      "required": [
+        "id",
+        "nodeID",
+        "attempt",
+        "kind",
+        "name",
+        "fingerprint",
+        "startedMS",
+        "inputBytes",
+        "reservedTokens",
+        "external",
+        "state"
+      ],
+      "properties": {
+        "id": {"$ref": "#/$defs/UUID"},
+        "nodeID": {"$ref": "#/$defs/UUID"},
+        "attempt": {"type": "integer", "minimum": 1, "maximum": 512},
+        "kind": {
+          "type": "string",
+          "enum": ["model", "tool", "comparison", "transform", "organization", "human"]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "pattern": "\\S",
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200e\\u200f\\u2028-\\u202e\\u2066-\\u2069]"
+          }
+        },
+        "provider": {"anyOf": [{"$ref": "#/$defs/Provider"}, {"type": "null"}]},
+        "fingerprint": {"$ref": "#/$defs/Digest"},
+        "startedMS": {"$ref": "#/$defs/Int64"},
+        "inputBytes": {"type": "integer", "minimum": 0, "maximum": 67108864},
+        "reservedTokens": {"type": "integer", "minimum": 0, "maximum": 16777216},
+        "reservedCostUSD": {"type": ["number", "null"], "minimum": 0, "maximum": 1000000000000},
+        "external": {"type": "boolean"},
+        "state": {
+          "type": "string",
+          "enum": ["reserved", "completed", "failed", "unknown", "confirmed", "notSent", "denied"]
+        },
+        "finishedMS": {"$ref": "#/$defs/OptionalInt64"},
+        "outputBytes": {"type": ["integer", "null"], "minimum": 0, "maximum": 67108864},
+        "resultDigest": {"anyOf": [{"$ref": "#/$defs/Digest"}, {"type": "null"}]},
+        "usage": {"anyOf": [{"$ref": "#/$defs/Usage"}, {"type": "null"}]},
+        "error": {"type": ["string", "null"], "maxLength": 128},
+        "httpStatus": {"$ref": "#/$defs/OptionalInt64"},
+        "retryMS": {"$ref": "#/$defs/OptionalInt64"}
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {"properties": {"kind": {"const": "model"}}},
+          "then": {
+            "required": ["provider"],
+            "properties": {"provider": {"type": "string", "enum": ["apple", "lmStudio", "compatible"]}},
+            "if": {"properties": {"provider": {"type": "string", "enum": ["lmStudio", "compatible"]}}},
+            "then": {"properties": {"external": {"const": true}}},
+            "else": {"properties": {"external": {"const": false}}}
+          },
+          "else": {
+            "properties": {"provider": {"type": "null"}, "usage": {"type": "null"}, "external": {"const": false}}
+          }
+        },
+        {
+          "if": {"properties": {"kind": {"const": "comparison"}}},
+          "then": {"properties": {"name": {"const": "lifeos.source"}}}
+        },
+        {
+          "if": {"properties": {"kind": {"const": "transform"}}},
+          "then": {"properties": {"name": {"type": "string", "enum": ["map", "condition", "loop"]}}}
+        },
+        {
+          "if": {"properties": {"kind": {"const": "human"}}},
+          "then": {"properties": {"name": {"const": "approval"}}}
+        },
+        {
+          "if": {"properties": {"kind": {"const": "organization"}}},
+          "then": {"properties": {"name": {"const": "organize"}}}
+        },
+        {
+          "if": {"properties": {"kind": {"const": "tool"}}},
+          "then": {"properties": {"name": {"$ref": "#/$defs/ToolIdentifier"}}}
+        },
+        {
+          "if": {"properties": {"state": {"const": "completed"}}},
+          "then": {
+            "required": ["finishedMS", "outputBytes", "resultDigest"],
+            "properties": {
+              "finishedMS": {"$ref": "#/$defs/Int64"},
+              "outputBytes": {"type": "integer", "minimum": 0, "maximum": 67108864},
+              "resultDigest": {"$ref": "#/$defs/Digest"}
+            }
+          }
+        }
+      ]
+    },
+    "Run": {
+      "type": "object",
+      "required": [
+        "version",
+        "id",
+        "name",
+        "workflow",
+        "inputs",
+        "budget",
+        "createdMS",
+        "state",
+        "steps",
+        "receipts",
+        "outputs",
+        "updatedMS",
+        "approvedTools",
+        "toolBindings",
+        "attempt"
+      ],
+      "properties": {
+        "version": {"type": "integer", "const": 1},
+        "id": {"$ref": "#/$defs/UUID"},
+        "name": {"$ref": "#/$defs/Name"},
+        "workflow": {"$ref": "#/$defs/ObjectPin"},
+        "inputs": {"$ref": "#/$defs/Pins"},
+        "schedule": {"anyOf": [{"$ref": "#/$defs/ObjectPin"}, {"type": "null"}]},
+        "budget": {"$ref": "#/$defs/Budget"},
+        "createdMS": {"$ref": "#/$defs/Int64"},
+        "state": {
+          "type": "string",
+          "enum": [
+            "queued",
+            "awaitingApproval",
+            "running",
+            "waitingExternal",
+            "paused",
+            "failed",
+            "partial",
+            "completed",
+            "cancelled",
+            "reconciling"
+          ]
+        },
+        "steps": {"type": "array", "items": {"$ref": "#/$defs/Step"}, "maxItems": 128, "minItems": 1},
+        "receipts": {"type": "array", "items": {"$ref": "#/$defs/Receipt"}, "maxItems": 1280},
+        "outputs": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/ObjectPin"},
+          "maxItems": 512,
+          "uniqueItems": true
+        },
+        "error": {"type": ["string", "null"], "maxLength": 128},
+        "retryMS": {"$ref": "#/$defs/OptionalInt64"},
+        "updatedMS": {"$ref": "#/$defs/Int64"},
+        "approvalID": {"$ref": "#/$defs/OptionalUUID"},
+        "approvalDigest": {"anyOf": [{"$ref": "#/$defs/Digest"}, {"type": "null"}]},
+        "expiresMS": {"$ref": "#/$defs/OptionalInt64"},
+        "approvedTools": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 101,
+            "pattern": "^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}/[a-z0-9_]{1,64}$",
+            "not": {
+              "pattern": "[\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200e\\u200f\\u2028-\\u202e\\u2066-\\u2069]"
+            }
+          },
+          "maxItems": 1024,
+          "uniqueItems": true
+        },
+        "toolBindings": {"type": "array", "items": {"$ref": "#/$defs/Tool"}, "maxItems": 128},
+        "attempt": {"type": "integer", "minimum": 0, "maximum": 512}
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {"properties": {"attempt": {"const": 0}}},
+          "then": {
+            "properties": {
+              "receipts": {"maxItems": 0},
+              "outputs": {"maxItems": 0},
+              "toolBindings": {"maxItems": 0},
+              "approvedTools": {"maxItems": 0},
+              "approvalID": {"type": "null"},
+              "approvalDigest": {"type": "null"}
+            }
+          },
+          "else": {
+            "required": ["approvalID", "approvalDigest"],
+            "properties": {"approvalID": {"$ref": "#/$defs/UUID"}, "approvalDigest": {"$ref": "#/$defs/Digest"}}
+          }
+        },
+        {
+          "if": {"properties": {"state": {"const": "completed"}}},
+          "then": {
+            "properties": {
+              "steps": {
+                "items": {"properties": {"state": {"type": "string", "enum": ["completed", "skipped"]}}}
+              }
+            }
+          }
+        }
+      ]
+    },
+    "FindingEntry": {
+      "type": "object",
+      "required": ["fragment", "origin", "citations"],
+      "properties": {
+        "fragment": {"$ref": "#/$defs/UUID"},
+        "origin": {"type": "string", "enum": ["model", "comparison"]},
+        "citations": {
+          "type": "array",
+          "items": {"type": "integer", "minimum": 1, "maximum": 64},
+          "maxItems": 64,
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "FindingIndex": {
+      "type": "object",
+      "required": ["version", "entries"],
+      "properties": {
+        "version": {"type": "integer", "const": 1},
+        "entries": {"type": "array", "items": {"$ref": "#/$defs/FindingEntry"}, "maxItems": 10000, "minItems": 1}
+      },
+      "additionalProperties": false
+    },
+    "SelectionState": {
+      "type": "object",
+      "required": ["items", "excluded"],
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Pin"},
+          "maxItems": 64,
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "excluded": {"const": []}
+      },
+      "additionalProperties": false
+    },
+    "TextAnchor": {
+      "type": "object",
+      "required": ["block", "utf16", "length", "prefix", "suffix"],
+      "properties": {
+        "block": {"$ref": "#/$defs/UUID"},
+        "utf16": {"type": "integer", "minimum": 1, "maximum": 524288},
+        "length": {"type": "integer", "minimum": 1, "maximum": 524288},
+        "prefix": {"const": "\n"},
+        "suffix": {"type": "string", "pattern": "^(?: \\[(?:[1-9]|[1-5][0-9]|6[0-4])\\]){1,64}$"}
+      },
+      "additionalProperties": false,
+      "description": "utf16 和 length 均以 UTF-16 码元为单位。引文顺序及文本位置由宿主和 FindingIndex 配对核实。"
+    },
+    "FindingFragment": {
+      "type": "object",
+      "required": ["id", "quote", "anchor"],
+      "properties": {
+        "id": {"$ref": "#/$defs/UUID"},
+        "quote": {"type": "string", "minLength": 1, "maxLength": 524288},
+        "anchor": {
+          "type": "object",
+          "required": ["text"],
+          "properties": {"text": {"$ref": "#/$defs/TextAnchor"}},
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "ArtifactFields": {
+      "type": "object",
+      "required": ["control", "runID", "stepID"],
+      "properties": {
+        "control": {"const": "1"},
+        "runID": {"$ref": "#/$defs/UUID"},
+        "stepID": {"$ref": "#/$defs/UUID"},
+        "deleted": {"type": "string", "not": {"const": "true"}},
+        "memory": {
+          "type": "string",
+          "not": {"type": "string", "enum": ["excluded", "quarantined", "lockedOut"]}
+        },
+        "provider": {"$ref": "#/$defs/Provider"},
+        "model": {"$ref": "#/$defs/ModelID"},
+        "outputFormat": {"type": "string", "enum": ["evidence", "markdown", "json"]},
+        "facts": {"type": "string"},
+        "scope": {"type": "string"},
+        "verification": {"type": "string"},
+        "selection": {"type": "string"},
+        "verbatimEvidence": {"type": "string", "enum": ["true", "false"]}
+      },
+      "additionalProperties": {"type": "string"},
+      "allOf": [
+        {
+          "if": {"required": ["provider"], "properties": {"provider": {"const": "source"}}},
+          "then": {"properties": {"model": {"const": "source"}}}
+        },
+        {
+          "if": {"required": ["provider"], "properties": {"provider": {"const": "apple"}}},
+          "then": {"properties": {"model": {"const": "default"}}}
+        }
+      ]
+    },
+    "ArtifactContent": {
+      "type": "object",
+      "required": ["title", "text", "fragments", "links", "fields"],
+      "properties": {
+        "title": {"$ref": "#/$defs/Name"},
+        "text": {"type": "string", "maxLength": 1048576},
+        "fragments": {"type": "array", "items": {"$ref": "#/$defs/FindingFragment"}, "maxItems": 10000},
+        "links": {"type": "array", "items": {"$ref": "#/$defs/Pin"}, "maxItems": 512, "uniqueItems": true},
+        "fields": {"$ref": "#/$defs/ArtifactFields"},
+        "payload": {"type": ["string", "null"]},
+        "edge": {"type": "null"},
+        "original": {"type": "null"},
+        "occurredMS": {"$ref": "#/$defs/OptionalInt64"},
+        "timeZone": {"type": ["string", "null"]},
+        "validFromMS": {"$ref": "#/$defs/OptionalInt64"},
+        "validUntilMS": {"$ref": "#/$defs/OptionalInt64"},
+        "knownMS": {"$ref": "#/$defs/OptionalInt64"},
+        "precision": {"type": ["string", "null"]},
+        "uncertaintyMS": {"$ref": "#/$defs/OptionalInt64"}
+      },
+      "additionalProperties": false
+    },
+    "ArtifactRecord": {
+      "type": "object",
+      "required": [
+        "library",
+        "id",
+        "kind",
+        "space",
+        "schema",
+        "content",
+        "revision",
+        "author",
+        "reason",
+        "recordedMS"
+      ],
+      "properties": {
+        "library": {"$ref": "#/$defs/UUID"},
+        "id": {"$ref": "#/$defs/UUID"},
+        "kind": {"type": "string", "enum": ["org.lifeos.control.result", "artifact", "selection"]},
+        "space": {"$ref": "#/$defs/Space"},
+        "schema": {"type": "integer", "const": 1},
+        "content": {"$ref": "#/$defs/ArtifactContent"},
+        "revision": {"$ref": "#/$defs/UUID"},
+        "previous": {"$ref": "#/$defs/OptionalUUID"},
+        "author": {"const": "agent.control"},
+        "reason": {"type": "string"},
+        "recordedMS": {"$ref": "#/$defs/Int64"}
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {"properties": {"kind": {"const": "org.lifeos.control.result"}}},
+          "then": {
+            "properties": {
+              "content": {
+                "properties": {"fragments": {"maxItems": 0}, "payload": {"type": "null"}},
+                "if": {"properties": {"fields": {"required": ["outputFormat"]}}},
+                "then": {
+                  "properties": {
+                    "fields": {
+                      "required": ["outputFormat", "provider", "model", "facts"],
+                      "properties": {
+                        "outputFormat": {"type": "string", "enum": ["json", "markdown"]},
+                        "provider": {"type": "string", "enum": ["apple", "lmStudio", "compatible"]},
+                        "model": {"$ref": "#/$defs/ModelID"},
+                        "facts": {"const": "unverified"}
+                      }
+                    },
+                    "text": {
+                      "type": "string",
+                      "maxLength": 131072,
+                      "minLength": 1,
+                      "pattern": "\\S",
+                      "not": {
+                        "pattern": "[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f-\\u009f\\u061c\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]"
+                      }
+                    }
+                  },
+                  "if": {"properties": {"fields": {"properties": {"outputFormat": {"const": "json"}}}}},
+                  "then": {
+                    "properties": {
+                      "text": {"contentMediaType": "application/json", "contentSchema": {"type": "object"}}
+                    }
+                  }
+                },
+                "else": {"properties": {"fields": {"properties": {"provider": false, "model": false}}}}
+              }
+            }
+          }
+        },
+        {
+          "if": {"properties": {"kind": {"const": "selection"}}},
+          "then": {
+            "properties": {
+              "content": {
+                "required": ["payload"],
+                "properties": {
+                  "fields": {"required": ["selection"], "properties": {"selection": {"const": "1"}}},
+                  "text": {"const": ""},
+                  "fragments": {"maxItems": 0},
+                  "links": {"minItems": 1, "maxItems": 64},
+                  "payload": {
+                    "type": "string",
+                    "contentEncoding": "base64",
+                    "contentMediaType": "application/json",
+                    "contentSchema": {"$ref": "#/$defs/SelectionState"},
+                    "minLength": 4,
+                    "maxLength": 11184812,
+                    "pattern": "^[A-Za-z0-9+/]+={0,2}$"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {"properties": {"kind": {"const": "artifact"}}},
+          "then": {
+            "properties": {
+              "content": {
+                "required": ["payload"],
+                "properties": {
+                  "fields": {
+                    "required": ["verification", "facts", "scope", "provider", "model"],
+                    "properties": {
+                      "verification": {"const": "source"},
+                      "facts": {"const": "unverified"},
+                      "scope": {"const": "selectedTextOnly"},
+                      "provider": {"$ref": "#/$defs/Provider"},
+                      "model": {"$ref": "#/$defs/ModelID"},
+                      "outputFormat": {"const": "evidence"}
+                    }
+                  },
+                  "fragments": {"minItems": 1},
+                  "links": {"minItems": 1},
+                  "text": {"minLength": 1, "maxLength": 524288},
+                  "payload": {
+                    "type": "string",
+                    "contentEncoding": "base64",
+                    "contentMediaType": "application/json",
+                    "contentSchema": {"$ref": "#/$defs/FindingIndex"},
+                    "minLength": 4,
+                    "maxLength": 11184812,
+                    "pattern": "^[A-Za-z0-9+/]+={0,2}$"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Artifact": {
+      "type": "object",
+      "required": ["version", "record"],
+      "properties": {"version": {"type": "integer", "const": 1}, "record": {"$ref": "#/$defs/ArtifactRecord"}},
+      "additionalProperties": false,
+      "description": "只读控制中心产物。保留原库固定引用，不导入原件或授权。"
+    }
+  }
+}

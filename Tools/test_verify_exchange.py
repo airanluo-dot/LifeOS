@@ -118,6 +118,13 @@ artifacts:
             self.json.replace('"name"', '"access_Token"'),
             self.json.replace('"name"', '"api-key"'),
             self.json.replace('"name"', '"Authorization"'),
+            self.json.replace('"name"', '"api\u200dkey"'),
+            self.json.replace('"name"', '"ＡＰＩ＿ＫＥＹ"'),
+            self.json.replace('"name"', '"pass\u0304word"'),
+            self.json.replace('"runs": []', '"runs": [{"version":1,"toolBindings":[{"version":1.0}]}]'),
+            self.json.replace('"runs": []', '"runs": [{"version":1,"toolBindings":[{"version":2}]}]'),
+            self.json.replace('"runs": []', '"runs": [{"version":1,"toolBindings":[{}]}]'),
+            self.json.replace('"text": "第二项"', '"record": {"schema":true}'),
             self.json.replace("123", "1e999"),
             self.json.replace("123", "1e-400"),
             self.json.replace("123", "NaN"),
@@ -163,6 +170,10 @@ artifacts:
         text = self.yaml().replace("  extra: [true, false, null, 123, 1.0e-7]",
                                    "  extra:\n  - '" + large + "'")
         self.assertEqual(self.check_cli(self.write("quoted.yaml", text))[0], 0)
+        with_mark = self.yaml().replace("  extra: [true, false, null, 123, 1.0e-7]",
+                                        "  extra:\n  - \u0301start")
+        item = verifier.read(self.write("combining.yaml", with_mark))
+        self.assertEqual(item["agents"][0]["extra"], ["\u0301start"])
 
     def test_only_one_regular_member(self):
         symlink = zipfile.ZipInfo("control.json")

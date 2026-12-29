@@ -40,7 +40,7 @@ struct WorkflowEditor: View {
             Divider()
             footer.padding(.horizontal, 18).padding(.vertical, 12)
         }
-        .frame(minWidth: 660, idealWidth: 960, maxWidth: .infinity,
+        .frame(minWidth: 816, idealWidth: 960, maxWidth: .infinity,
                minHeight: 430, idealHeight: 604, maxHeight: .infinity)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("workflow.editor")
@@ -136,7 +136,7 @@ struct WorkflowEditor: View {
                         add(.agent, under: node, agent: agent)
                     }
                 } else if let edge = draft.selectedEdge {
-                    WorkflowEdgeInspector(draft: $draft, edge: edge)
+                    WorkflowEdgeInspector(draft: $draft, edge: edge, agents: agents)
                 } else {
                     WorkflowBudgetInspector(budget: Binding(
                         get: { draft.value.budget }, set: { draft.update($0) }
@@ -206,8 +206,20 @@ struct WorkflowEditor: View {
         do { try definition.budget.validate() }
         catch { draft.selection = .budget; issue = tr("Check the workflow limits and try again."); return }
         for node in definition.nodes {
+            if definition.lacksSource(for: node, worker: agents.first { $0.id == node.agentID }) {
+                draft.selection = .node(node.id)
+                issue = tr("Assign sources or connect a References input to this step.")
+                return
+            }
             if let problem = node.editorIssue(agents: agents, tools: tools) {
                 draft.selection = .node(node.id)
+                issue = problem
+                return
+            }
+        }
+        for edge in definition.edges {
+            if let source = draft.node(edge.from), let problem = edge.mappingIssue(from: source, to: draft.node(edge.to), agents: agents) {
+                draft.selection = .edge(edge.id)
                 issue = problem
                 return
             }

@@ -25,6 +25,15 @@ struct WorkflowNodeInspector: View {
         settings
         Divider()
         WorkflowInputPicker(indices: binding.inputIndices)
+        if connections.filter({ $0.to == node.id }).count > 1 {
+            Toggle(tr("Require every incoming branch"), isOn: Binding(
+                get: { binding.wrappedValue.requireAllInputs == true },
+                set: { binding.wrappedValue.requireAllInputs = $0 ? true : nil }
+            ))
+            .accessibilityIdentifier("workflow.allBranches")
+            Text(tr("When this is off, one matching branch is enough. A failed dependency always blocks the step."))
+                .workflowHint()
+        }
         Divider()
         relationships
         Divider()
@@ -175,6 +184,10 @@ private struct WorkflowWorkerSettings: View {
                 Label(tr("This Agent is disabled."), systemImage: "pause.circle").font(.callout)
             }
             if node.kind == .agent {
+                LabeledContent(tr("Output type"), value: worker.format.controlTitle).font(.callout)
+                if let keys = worker.jsonKeys, !keys.isEmpty {
+                    LabeledContent(tr("JSON text fields"), value: keys.joined(separator: ", ")).font(.callout)
+                }
                 if worker.profile.provider == .source {
                     Text(tr("Compare source text · No language model")).workflowHint()
                 } else {
@@ -182,10 +195,13 @@ private struct WorkflowWorkerSettings: View {
                         .lineLimit(2...6).accessibilityIdentifier("workflow.instruction")
                 }
                 Toggle(tr("Allow model tool requests"), isOn: $node.offerTools)
-                    .disabled(!node.offerTools && (available.isEmpty || worker.profile.provider == .source ||
-                                                  worker.environment.maxToolRounds == 0))
+                    .disabled(!node.offerTools && !worker.canOfferTools(tools))
                 if node.offerTools {
-                    Text(verbatim: available.map(\.id).joined(separator: ", ")).workflowHint()
+                    Text(verbatim: worker.tools.joined(separator: ", ")).workflowHint()
+                }
+                if worker.tools.count > available.count {
+                    Label(tr("Some tools are unavailable. Enable them or remove them from this Agent."),
+                          systemImage: "exclamationmark.triangle").workflowHint()
                 }
             } else {
                 toolSettings
@@ -209,6 +225,9 @@ private struct WorkflowWorkerSettings: View {
             TextField(tr("JSON arguments"), text: $node.arguments, axis: .vertical)
                 .lineLimit(2...8).font(.body.monospaced())
                 .accessibilityIdentifier("workflow.arguments")
+            if let issue = node.editorIssue(agents: agents, tools: tools) {
+                Label(issue, systemImage: "exclamationmark.triangle").workflowHint()
+            }
             DisclosureGroup(tr("Input Schema")) {
                 Text(verbatim: String(decoding: current.inputSchema, as: UTF8.self))
                     .font(.caption.monospaced()).textSelection(.enabled)
@@ -300,6 +319,7 @@ private struct WorkflowInputOrder: View {
 struct WorkflowEdgeInspector: View {
     @Binding var draft: WorkflowDraft
     let edge: WorkflowEdge
+    let agents: [AgentDefinition]
 
     private var binding: Binding<WorkflowEdge> {
         Binding(get: { draft.value.edges.first { $0.id == edge.id } ?? edge },
@@ -330,14 +350,21 @@ struct WorkflowEdgeInspector: View {
                 }.accessibilityIdentifier("workflow.route")
             }
             Picker(tr("Pass to next step"), selection: binding.mapping) {
-                ForEach(DataMapping.allCases.filter { $0 != .findings || start.kind == .agent }, id: \.self) {
-                    mapping in Text(mapping.editorTitle).tag(mapping)
+                ForEach(DataMapping.allCases, id: \.self) { mapping in
+                    Text(mapping.editorTitle).tag(mapping)
+                        .disabled(!mapping.canDeliver(to: end.kind) || !mapping.canRead(from: start, agents: agents))
                         .accessibilityIdentifier("workflow.mapping." + mapping.rawValue)
                 }
             }
             .accessibilityIdentifier("workflow.mapping")
-            if edge.mapping == .orderOnly {
+            if let issue = edge.mappingIssue(from: start, to: end, agents: agents) {
+                Label(issue, systemImage: "exclamationmark.triangle").workflowHint()
+            } else if edge.mapping == .orderOnly {
                 Text(tr("Wait for the previous step without passing its data.")).workflowHint()
+            } else if edge.mapping == .count {
+                Text(tr("Pass the source count without forwarding the excerpts.")).workflowHint()
+            } else if end.kind == .agent && edge.mapping != .references {
+                Text(tr("Only mapped text is passed. For citations, assign sources or use References.")).workflowHint()
             } else {
                 Text(tr("The receiving step still needs permission for every source it uses.")).workflowHint()
             }

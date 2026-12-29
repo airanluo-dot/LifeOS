@@ -2,6 +2,10 @@
 
 [任务书](LifeOS-Codex.md) 是长期验收基准。此页先记录设计和取舍。交付状态与实测范围另列，设计目标不能直接视作已交付。
 
+## 0.3.0 的执行边界
+
+[控制中心](ControlArchitecture.md)将智能体和工作流保存为有版本的受限对象。运行树、审批和回执与资料共用原子提交。多个窗口共享同一物理副本的调度器。定义、工具、知识库和交换模块分别见 [SDK](ControlSDK.md)、[工具手册](Toolbox.md)和[交换契约](Exchange.md)。主程序不持有网络权限。独立服务只接受受限请求，无资料库句柄。命令行是独立受信宿主，默认匿名。旧的单次、分组本地复核继续使用原接口。
+
 ## 产品路径
 
 首次选择导入、打开或隔离示例。日常以资料为中心，先存后整理。列表与时间切换不改变收集中有序的片段。阅读器打开固定版本，检查器显示来源、反向引用、版本与复核。复核前在本地列出实际输入、模型、预算和输出边界。报告沿原始引用返回，后续修正产生新版本及复核提示。离线恢复不依赖旧模型。窗口独立控制焦点与导航，跨窗口写入必须检查预期版本。
@@ -12,7 +16,10 @@ flowchart TD
     CLI["验收工具"] --> Commands
     Commands["可信宿主 · 命令与查询"] --> Core
     Commands --> Agent["LifeAgent · 审批、调度、回执"]
-    Agent --> Model["本地模型 · 只接收获批文本"]
+    Agent --> Model["原文核对 · Apple 设备模型"]
+    Agent --> XPC["LifeOSNetwork.xpc · 网络及钥匙串"]
+    XPC --> Provider["本机回环 · 逐次确认的兼容 API · GitHub 只读"]
+    Agent --> MCP["受限工具目录与 MCP 会话"]
     Agent --> Core["LifeCore · 解析、策略、事务、历史"]
     Commands --> Extensions["LifeExtensions · 声明式适配器"]
     Extensions --> Core

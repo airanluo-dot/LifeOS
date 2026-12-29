@@ -22,7 +22,7 @@ struct ControlCommand {
     lifeos control template study NEW_FILE
     lifeos control convert FILE NEW_FILE
     lifeos control inspect FILE
-    lifeos control sample NEW_DIRECTORY [--local MODEL ROOT_URL | --apple]
+    lifeos control sample NEW_DIRECTORY [--local MODEL ROOT_URL [--qwen-no-think] | --apple]
     lifeos control list DB agents|workflows|runs|schedules|imports [OFFSET]
     lifeos control show DB UUID_OR_URL
     lifeos control history DB RUN_URL
@@ -30,7 +30,7 @@ struct ControlCommand {
     lifeos control duplicate DB AGENT_OR_WORKFLOW_URL NAME
     lifeos control update DB URL FILE --confirm SHA256 [AGENT_URL...]
     lifeos control export DB PINNED_URL NEW_FILE [--include-outputs]
-    lifeos control request DB WORKFLOW_URL [--id UUID] INPUT_URL...
+    lifeos control request DB WORKFLOW_URL [--id UUID] [INPUT_URL...]
     lifeos control preview DB RUN_URL
     lifeos control run DB RUN_URL --review SHA256 --read --write [--tool AGENT_UUID/TOOL]... [--loopback ROOT_URL]...
                      [--gate NODE_UUID] [--recovered] [--interactive-remote] [--stream]
@@ -102,7 +102,7 @@ struct ControlCommand {
         case ("models", _): try await models(args)
         case ("schedule", _): try await schedule(args)
         case ("duplicate", 3), ("update", 5...): try await edit(action, args)
-        case ("sample", 1...4):
+        case ("sample", 1...5):
             try await sample(args)
         case ("export", 3...4):
             guard args.count == 3 || args[3] == "--include-outputs" else { throw ToolFailure.usage }
@@ -172,9 +172,10 @@ struct ControlCommand {
         switch args.count {
         case 1: profile = ModelProfile()
         case 2 where args[1] == "--apple": profile = ModelProfile(provider: .apple, contextTokens: 4_096)
-        case 4 where args[1] == "--local":
+        case 4...5 where args[1] == "--local" && (args.count == 4 || args[4] == "--qwen-no-think"):
             profile = ModelProfile(provider: .lmStudio, endpoint: args[3], model: args[2],
-                                   timeoutSeconds: 600, inputUSDPerMillion: 0, outputUSDPerMillion: 0)
+                                   timeoutSeconds: 600, inputUSDPerMillion: 0, outputUSDPerMillion: 0,
+                                   qwenNoThink: args.count == 5 ? true : nil)
         default: throw ToolFailure.usage
         }
         let bundle = try ControlBundle.study(profile: profile)
@@ -211,6 +212,7 @@ struct ControlCommand {
     private static func grantName(_ grant: ToolGrant) -> String { grant.agent.uuidString + "/" + grant.tool }
 
     static func start(_ args: [String], preview: Bool) async throws {
+        let identity = try ResourceCommand.fileIdentity(url(args[0]), folder: false)
         let scheduler = ControlScheduler(library: try open(args[0], write: !preview))
         let ticket = try await scheduler.preview(pin(args[1]))
         let review = Preview(run: CLIRecord(ticket.run), workflow: CLIRecord(ticket.workflow),
@@ -220,7 +222,7 @@ struct ControlCommand {
                              assignments: Dictionary(uniqueKeysWithValues: ticket.assignments.map { ($0.key.uuidString, $0.value) }),
                              priorOutputs: ticket.priorOutputs, recovered: ticket.recovered,
                              gate: ticket.gate, gateValues: ticket.gateValues)
-        let fingerprint = try checksum(review)
+        let fingerprint = try copyChecksum("run", review, file: args[0], identity: identity)
         if preview {
             try json(CLIReview(sha256: fingerprint, preview: review))
             return

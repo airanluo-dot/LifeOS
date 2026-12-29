@@ -37,3 +37,55 @@ public final class OrderedModelStream<Event: Sendable>: Sendable {
         input.finish()
     }
 }
+
+/// Foundation Models can take time to stop after cancellation. A worker has access
+/// only to the event queue. The awaiting caller alone publishes provisional text,
+/// so a late result or snapshot can never reach a retried or closed operation.
+enum DeviceInvocation {
+    private enum Event: Sendable {
+        case text(String)
+        case result(ModelReply)
+        case failure(ModelError)
+    }
+
+    static func run(timeout: Duration, stream: @escaping ModelStream,
+                    generate: @escaping @Sendable (@escaping ModelStream) async throws -> ModelReply) async throws -> ModelReply {
+        guard !Task.isCancelled else { throw ModelError(.cancelled) }
+        let end = ContinuousClock.now.advanced(by: timeout)
+        let (events, output) = AsyncStream<Event>.makeStream()
+        let worker = Task {
+            defer { output.finish() }
+            do {
+                try Task.checkCancellation()
+                let reply = try await generate { fragment in
+                    if !fragment.isEmpty && !Task.isCancelled { output.yield(.text(fragment)) }
+                }
+                output.yield(.result(reply))
+            } catch let issue as ModelError {
+                output.yield(.failure(issue))
+            } catch is CancellationError {
+                output.yield(.failure(ModelError(.cancelled)))
+            } catch {
+                output.yield(.failure(ModelError(.invalidResponse)))
+            }
+        }
+        let timer = Task {
+            do {
+                try await Task.sleep(until: end, clock: .continuous)
+                output.yield(.failure(ModelError(.timedOut)))
+                output.finish()
+            } catch { /* A terminal result already arrived. */ }
+        }
+        defer { output.finish(); worker.cancel(); timer.cancel() }
+        for await event in events {
+            guard !Task.isCancelled else { throw ModelError(.cancelled) }
+            guard ContinuousClock.now < end else { throw ModelError(.timedOut) }
+            switch event {
+            case .text(let text): stream(text)
+            case .failure(let error): throw error
+            case .result(let reply): return reply
+            }
+        }
+        throw ModelError(.cancelled)
+    }
+}

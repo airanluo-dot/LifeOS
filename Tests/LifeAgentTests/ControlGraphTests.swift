@@ -175,6 +175,85 @@ struct ControlGraphTests {
         await #expect(throws: LibraryError.unavailable) { try await scheduler.store.save(unsafe) }
     }
 
+    @Test func mixedReferenceTextAndCountRespectTheReviewedOrder() async throws {
+        let f = try await ReviewFixture.make()
+        defer { f.close() }
+        let scheduler = ControlScheduler(library: f.library)
+        let a = WorkflowNode(name: "One", kind: .map, inputIndices: [1])
+        let b = WorkflowNode(name: "Two", kind: .map, inputIndices: [2])
+        let c = WorkflowNode(name: "Number", kind: .map, inputIndices: [1, 2])
+        let gate = WorkflowNode(name: "Mixed", kind: .approval, inputIndices: [1, 3])
+        let saved = try await f.graph([a, b, c, gate], edges: [
+            WorkflowEdge(from: b.id, to: gate.id, mapping: .output),
+            WorkflowEdge(from: a.id, to: gate.id, mapping: .references),
+            WorkflowEdge(from: c.id, to: gate.id, mapping: .count)
+        ])
+        let asked = try await scheduler.request(workflow: saved, inputs: f.inputs)
+        let preview = try await scheduler.preview(asked.ref)
+        let opened = try await scheduler.start(preview, approval: preview.fullLocalTestGrant)
+        let review = try await scheduler.preview(opened.ref)
+        let excerpts = try await f.library.projected(ScopedSelection(f.inputs, spaces: ControlPlan.spaces))
+        #expect(review.gateValues == [excerpts[1].text, excerpts[0].text, "2", excerpts[2].text])
+        _ = try await scheduler.decline(review)
+    }
+
+    @Test func aDataEdgeCannotBypassARequiredBranch() async throws {
+        let f = try await ReviewFixture.make()
+        defer { f.close() }
+        let host = ControlScheduler(library: f.library)
+        let data = WorkflowNode(name: "Input", kind: .map, inputIndices: [1])
+        let route = WorkflowNode(name: "Review", kind: .condition, inputIndices: [2], test: .contains, operand: "unmatched")
+        let broad = WorkflowNode(name: "Merge alternatives", kind: .map, inputIndices: [])
+        let strict = WorkflowNode(name: "Both required", kind: .map, inputIndices: [], requireAllInputs: true)
+        let inverse = WorkflowNode(name: "Inverse", kind: .map, inputIndices: [], requireAllInputs: true)
+        let children = [broad, strict, inverse]
+        let edges: [WorkflowEdge] = children.flatMap { child in
+            [WorkflowEdge(from: data.id, to: child.id, mapping: .output),
+             WorkflowEdge(from: route.id, to: child.id, route: child.id == inverse.id ? .whenFalse : .whenTrue)]
+        }
+        let graph = try await f.graph([data, route] + children, edges: edges)
+        let run = try await host.request(workflow: graph, inputs: f.inputs)
+        let ticket = try await host.preview(run.ref)
+        let done = try await host.start(ticket, approval: ticket.fullLocalTestGrant)
+        #expect(done.value.state == .completed)
+        #expect(done.value.steps.map(\.state) == [.completed, .completed, .completed, .skipped, .completed])
+        #expect(!done.value.receipts.contains { $0.nodeID == strict.id })
+        let export = try await host.store.bundle(for: done.ref, includeOutputs: true)
+        let checked = try ControlBundle.decode(export.encoded(as: .zip), as: .zip)
+        #expect(export == checked)
+        var forged = checked
+        forged.workflows[0].nodes[2].requireAllInputs = true
+        let invalid = forged
+        #expect(throws: ControlFailure.invalidExchange) { try invalid.validate() }
+    }
+
+    @Test func rejectIgnoredMappingsAndMissingSourceBeforeSaving() async throws {
+        let f = try await ReviewFixture.make()
+        defer { f.close() }
+        let worker = AgentDefinition(name: "Review", role: "reader", task: "read", tools: ["lifeos_read"])
+        let start = WorkflowNode(name: "First", kind: .map)
+        let review = WorkflowNode(name: "Evidence", agentID: worker.id, inputIndices: [])
+        let fixed = WorkflowNode(name: "Fixed", kind: .tool, agentID: worker.id, inputIndices: [],
+                                 tool: "lifeos_read", arguments: #"{"index":1}"#)
+        let collect = WorkflowNode(name: "Selection", kind: .organize, inputIndices: [])
+        let store = ControlStore(library: f.library)
+        try await store.save(worker)
+        for node in [fixed, collect] {
+            for mapping in [DataMapping.output, .count] {
+                let bad = WorkflowDefinition(name: "Ignored", nodes: [start, node],
+                    edges: [.init(from: start.id, to: node.id, mapping: mapping)])
+                #expect(throws: ControlFailure.invalidMapping) { try bad.validate() }
+            }
+        }
+        for node in [review, fixed, collect] {
+            let graph = WorkflowDefinition(name: "Missing", nodes: [start, node])
+            await #expect(throws: ControlFailure.invalidScope) { try await store.save(graph) }
+            var linked = graph
+            linked.edges = [.init(from: start.id, to: node.id, mapping: .references)]
+            _ = try await store.save(linked)
+        }
+    }
+
     @Test func loopFeedbackIsBoundedAndBranchesSkipTheirChildren() async throws {
         let f = try await ReviewFixture.make()
         defer { f.close() }

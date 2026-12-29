@@ -124,6 +124,24 @@ struct ReaderView: View {
             Label(fmt("%@ excerpts remain on an older version.", unresolved), systemImage: "exclamationmark.triangle")
                 .foregroundStyle(.secondary)
         }
+        if record.content.fields["control"] == "1" {
+            if [ControlKind.agent, ControlKind.workflow, ControlKind.schedule, ControlKind.imported, ControlKind.run]
+                .contains(record.kind), !historical {
+                Button(tr("Open in Agent Control Center"), systemImage: Destination.control.symbol) {
+                    workspace.openControl(.record(record.ref))
+                }.accessibilityIdentifier("control.openRecord")
+            }
+            if record.kind == ControlKind.result || record.kind == "selection" {
+                if let name = record.content.fields["outputFormat"], let format = AgentOutputFormat(rawValue: name) {
+                    Label(format.controlTitle + " · " + tr("Unverified"), systemImage: "doc.text")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                if let run = record.content.fields["runID"].flatMap(UUID.init(uuidString:)) {
+                    Button(tr("View Generating Run")) { workspace.openControl(.origin(run, output: record.ref)) }
+                        .accessibilityIdentifier("control.origin")
+                }
+            }
+        }
         if record.kind == "folder" {
             FolderContents(workspace: workspace, session: session, record: record, historical: historical)
         } else if record.kind == "bookmark", record.content.fields["savedSearch"] == "1" {
@@ -339,8 +357,13 @@ private struct CitationText: View {
                 })
             if let id = record.content.fields["runID"].flatMap(UUID.init(uuidString:)) {
                 Button(tr("View Generating Run")) {
-                    workspace.open(Reference(library: record.library, object: id), reason: tr("Generating run"))
+                    if record.author == "agent.control", record.content.fields["control"] == "1" {
+                        workspace.openControl(.origin(id, output: record.ref))
+                    } else {
+                        workspace.open(Reference(library: record.library, object: id), reason: tr("Generating run"))
+                    }
                 }
+                .accessibilityIdentifier(record.author == "agent.control" ? "control.origin" : "reader.origin")
             }
         }
     }

@@ -10,7 +10,9 @@ import Observation
 public final class ControlResources {
     private let library: Library
     private let registry: ToolRegistry
-    private let knowledge: KnowledgeBase
+    @ObservationIgnored private var knowledge: KnowledgeBase
+    @ObservationIgnored private var readings = [UUID: Task<KnowledgePreview, Error>]()
+    private(set) var knowledgeEpoch = UUID()
 
     public private(set) var tools: [ToolDefinition] = []
     public private(set) var runtime: [ToolRuntimeStatus] = []
@@ -22,6 +24,17 @@ public final class ControlResources {
         self.library = library
         self.registry = registry
         self.knowledge = KnowledgeBase(library: library)
+    }
+
+    /// Called once for a shared session on suspension or final window close.
+    /// Closing an individual pane cancels only that pane's work.
+    public func suspend() {
+        knowledge.close()
+        for task in readings.values { task.cancel() }
+        readings.removeAll()
+        sourceRead &+= 1
+        knowledge = KnowledgeBase(library: library)
+        knowledgeEpoch = UUID()
     }
 
     public func reload() async throws {
@@ -44,7 +57,10 @@ public final class ControlResources {
     func refreshBindings() async throws {
         sourceRead &+= 1
         let token = sourceRead
-        let current = try await knowledge.bindings()
+        let service = knowledge
+        let current: [KnowledgeBinding]
+        do { current = try await service.bindings() }
+        catch where service !== knowledge { throw CancellationError() }
         try Task.checkCancellation()
         if token == sourceRead, bindings != current { bindings = current }
     }
@@ -103,7 +119,29 @@ public final class ControlResources {
 
     func stage(directory: URL, name: String, space: Space,
                updating: KnowledgeBinding? = nil) async throws -> KnowledgePreview {
-        try await knowledge.preview(directory: directory, name: name, space: space, updating: updating?.ref)
+        try await read { service in
+            try await service.preview(directory: directory, name: name, space: space, updating: updating?.ref)
+        }
+    }
+
+    private func read(_ action: @escaping @MainActor (KnowledgeBase) async throws -> KnowledgePreview)
+        async throws -> KnowledgePreview {
+        try Task.checkCancellation()
+        let id = UUID(), service = knowledge
+        let task = Task {
+            try Task.checkCancellation()
+            return try await action(service)
+        }
+        readings[id] = task
+        defer { readings[id] = nil }
+        let preview = try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: { task.cancel() }
+        guard service === knowledge, !Task.isCancelled else {
+            preview.revoke()
+            throw CancellationError()
+        }
+        return preview
     }
 
     func review(github: GitHubSource, name: String, space: Space,
@@ -113,17 +151,20 @@ public final class ControlResources {
             guard bindings.contains(updating), updating.github == github,
                   updating.name == name, updating.space == space else { throw KnowledgeError.stalePreview }
         }
-        return ControlRepositoryReview(library: library, source: github, name: name, space: space,
+        return ControlRepositoryReview(owner: self, library: library, source: github, name: name, space: space,
                                        updating: updating?.ref)
     }
 
     /// The sole action that can initiate network access. It consumes a request
     /// before suspension and validates this same request before each GET.
     func approveOnce(_ review: ControlRepositoryReview) async throws -> KnowledgePreview {
+        guard review.owner === self else { throw KnowledgeError.stalePreview }
         try review.begin(in: library)
         defer { review.revoke() }
-        let result = try await knowledge.preview(github: review.source, name: review.name, space: review.space,
-                                                  updating: review.updating) { try await review.check() }
+        let result = try await read { service in
+            try await service.preview(github: review.source, name: review.name, space: review.space,
+                                      updating: review.updating) { try await review.check() }
+        }
         do { try review.check() }
         catch {
             result.revoke()
@@ -168,6 +209,8 @@ struct ControlToolChange: Identifiable, Sendable {
 @MainActor
 final class ControlRepositoryReview {
     private enum State { case pending, active, revoked }
+    fileprivate private(set) weak var owner: ControlResources?
+    private let epoch: UUID
     private let library: Library
     let source: GitHubSource
     let name: String
@@ -177,7 +220,10 @@ final class ControlRepositoryReview {
     private let deadline = ContinuousClock.now.advanced(by: .seconds(600))
     private var state = State.pending
 
-    fileprivate init(library: Library, source: GitHubSource, name: String, space: Space, updating: Reference?) {
+    fileprivate init(owner: ControlResources, library: Library, source: GitHubSource,
+                     name: String, space: Space, updating: Reference?) {
+        self.owner = owner
+        self.epoch = owner.knowledgeEpoch
         self.library = library
         self.source = source
         self.name = name
@@ -193,7 +239,7 @@ final class ControlRepositoryReview {
 
     func check() throws {
         try Task.checkCancellation()
-        guard state == .active, Date.now < expires, ContinuousClock.now < deadline
+        guard owner?.knowledgeEpoch == epoch, state == .active, Date.now < expires, ContinuousClock.now < deadline
         else { throw KnowledgeError.stalePreview }
     }
 

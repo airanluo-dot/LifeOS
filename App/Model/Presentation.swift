@@ -1,5 +1,6 @@
 import Foundation
 import LifeCore
+import LifeAgent
 import LifeExtensions
 
 /// Keep user text out of localization keys. Only literals in the app call these functions.
@@ -28,7 +29,7 @@ enum Destination: String, Codable, CaseIterable, Identifiable, Sendable {
         case .bookmarks: "bookmark"
         case .selections: "selection"
         case .trails: "trail"
-        case .control: "org.lifeos.control.run"
+        case .control: ControlKind.run
         case .agents: "run"
         case .reviews: "review"
         case .reports: "artifact"
@@ -94,7 +95,8 @@ enum Kind {
     static let filters = writable + [
         "folder",
         "audio", "video", "image", "pdf", "text", "file", "bookmark", "selection", "trail",
-        "relation", "run", "review", "artifact"
+        "relation", "run", "review", "artifact",
+        ControlKind.agent, ControlKind.workflow, ControlKind.run, ControlKind.schedule, ControlKind.result, ControlKind.imported
     ]
 
     static func name(_ raw: String) -> String {
@@ -122,6 +124,12 @@ enum Kind {
         case "run": tr("Agent Run")
         case "review": tr("Review")
         case "artifact": tr("Report")
+        case ControlKind.agent: tr("Agent")
+        case ControlKind.workflow: tr("Workflow")
+        case ControlKind.run: tr("Workflow Run")
+        case ControlKind.schedule: tr("Schedule")
+        case ControlKind.result: tr("Step Output")
+        case ControlKind.imported: tr("Control Archive")
         default: raw
         }
     }
@@ -150,6 +158,12 @@ enum Kind {
         case "run": Destination.agents.symbol
         case "review": Destination.reviews.symbol
         case "artifact": Destination.reports.symbol
+        case ControlKind.agent: "person.crop.square"
+        case ControlKind.workflow: Destination.control.symbol
+        case ControlKind.run: "list.bullet.indent"
+        case ControlKind.schedule: "calendar.badge.clock"
+        case ControlKind.result: "doc.text"
+        case ControlKind.imported: "archivebox"
         default: "doc"
         }
     }

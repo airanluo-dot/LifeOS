@@ -87,11 +87,13 @@ final class ControlNavigator {
     }
 
     func perform(_ operation: @escaping @MainActor () async throws -> Void) {
-        guard !busy else { return }
+        guard !busy, !host.suspended else { return }
+        let generation = host.permissionEpoch
         busy = true
         alert = nil
         Task {
             defer { busy = false }
+            guard generation == host.permissionEpoch, !host.suspended else { return }
             do { try await operation() }
             catch is CancellationError {}
             catch { alert = controlMessage(error) }
@@ -168,13 +170,38 @@ final class ControlNavigator {
         }
     }
 
-    func study() {
+    func study(using profile: ModelProfile = .init()) {
         perform { [self] in
             let store = host.store
             let preview = try await Task.detached(priority: .userInitiated) {
-                try store.reviewImport(ControlBundle.study().encoded(as: .json), as: .json)
+                guard !profile.isRemote else { throw ControlFailure.invalidScope }
+                return try store.reviewImport(ControlBundle.study(profile: profile).encoded(as: .json), as: .json)
             }.value
             show(.incoming(preview))
+        }
+    }
+
+    func openRun(_ id: UUID, output: Reference? = nil, version: Reference? = nil) {
+        perform { [self] in
+            try await host.includeRun(id, output: output, version: version)
+            select(.runs, id)
+        }
+    }
+
+    private func openRecord(_ ref: Reference) {
+        perform { [self] in
+            let record = try await host.library.read(ref.latest)
+            guard record.ref == ref else { throw ControlFailure.stalePreview }
+            switch record.kind {
+            case ControlKind.agent: select(.agents, record.id)
+            case ControlKind.workflow: select(.workflows, record.id)
+            case ControlKind.schedule: select(.schedules, record.id)
+            case ControlKind.imported: select(.imports, record.id)
+            case ControlKind.run:
+                try await host.includeRun(record.id, version: record.ref)
+                select(.runs, record.id)
+            default: throw ControlFailure.unavailable
+            }
         }
     }
 
@@ -185,6 +212,8 @@ final class ControlNavigator {
         case .newAgent: edit()
         case .newWorkflow: editWorkflow()
         case .importFile: importFile()
+        case .record(let ref): openRecord(ref)
+        case .origin(let run, let output): openRun(run, output: output)
         }
     }
 }
@@ -223,8 +252,16 @@ struct ControlCenter: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("control.center")
+        .disabled(host.suspended)
         .sheet(item: $state.sheet) { item in
             ControlSheets(nav: nav, page: item.page)
+                .disabled(host.suspended)
+        }
+        .onChange(of: host.permissionEpoch) { _, _ in
+            switch nav.sheet?.page {
+            case .permission, .recurring, .delivery, .reviewCall, .restore: nav.sheet = nil
+            default: break
+            }
         }
         .task {
             await host.show(window: nav.workspace.window)
@@ -233,6 +270,7 @@ struct ControlCenter: View {
         .onDisappear { host.hide(window: nav.workspace.window) }
         .onChange(of: nav.workspace.controlCommand) { nav.followCommand() }
         .onChange(of: nav.sheet?.id) { nav.followCommand() }
+        .onChange(of: nav.busy) { nav.followCommand() }
         .onChange(of: host.deliveries.first?.id) { _, current in
             if let current, let proposal = host.deliveries.first, nav.sheet == nil,
                proposal.id == current, nav.section == .runs, nav.selected == proposal.runID,
@@ -404,7 +442,7 @@ struct ControlCenter: View {
         case .schedules:
             if let item = nav.current(host.rules) { ControlScheduleDetail(nav: nav, item: item) }
             else { empty }
-        case .tools: ControlTools(resources: host.resources, onChange: host.changed)
+        case .tools: ControlTools(resources: host.resources, onChange: host.changed).id(host.permissionEpoch)
         case .knowledge: ControlKnowledge(resources: host.resources, onChange: host.changed, onOpen: nav.open)
         case .imports:
             if let item = nav.current(host.imports) { ControlArchiveDetail(nav: nav, item: item).id(item.revision) }

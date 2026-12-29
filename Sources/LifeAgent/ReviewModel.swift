@@ -7,6 +7,12 @@ public struct ReviewInput: Sendable, Codable, Equatable {
     public let kind: String
     public let text: String
 
+    public init(index: Int, kind: String, text: String) {
+        self.index = index
+        self.kind = kind
+        self.text = text
+    }
+
     var isClaim: Bool { ["claim", "memory", "artifact"].contains(kind) }
     var isSource: Bool { !isClaim && !["review", "run", "org.lifeos.control.result"].contains(kind) }
 }

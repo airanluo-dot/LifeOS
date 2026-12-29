@@ -43,9 +43,10 @@ enum IsolatedTransport {
         guard let remote = connection.remoteObjectProxyWithErrorHandler({ _ in sink.finish() }) as? NetworkRequesting
         else { throw ModelError(.unavailable) }
         let encoded = try PropertyListEncoder().encode(request)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(request.timeout + 5))
         let watchdog = Task {
             do {
-                try await Task.sleep(for: .seconds(request.timeout + 5))
+                try await Task.sleep(until: deadline, clock: .continuous)
                 link.cancel()
                 sink.finish()
             } catch { /* Service replied. */ }
@@ -57,26 +58,37 @@ enum IsolatedTransport {
             remote.handshake()
             for await event in events {
                 if Task.isCancelled { break }
+                if ContinuousClock.now >= deadline { break }
                 switch event {
                 case .ready:
-                    guard !sent else { throw ModelError(.invalidResponse) }
+                    guard !sent else {
+                        throw ModelError(request.operation == .chat ? .outcomeUnknown : .invalidResponse)
+                    }
                     try await authorize()
                     try Task.checkCancellation()
+                    // The app may have slept while checking the current grant.
+                    // Do not dispatch an expired request to the service on wake.
+                    guard ContinuousClock.now < deadline else { throw ModelError(.timedOut) }
                     sent = true
                     remote.performRequest(encoded)
                 case let .data(chunk):
-                    guard sent, chunk.count <= request.maxBytes - total else { throw ModelError(.tooLarge) }
+                    guard sent else { throw ModelError(.invalidResponse) }
+                    guard chunk.count <= request.maxBytes - total else {
+                        throw ModelError(request.operation == .chat ? .outcomeUnknown : .tooLarge)
+                    }
                     total += chunk.count
                     try consume(chunk)
                 case let .failure(error):
+                    guard sent else { throw ModelError(.invalidResponse) }
                     throw error
                 case .complete:
                     guard sent else { throw ModelError(.invalidResponse) }
                     return
                 }
             }
-            let uncertain = sent && request.operation == .chat
-            throw ModelError(uncertain ? .outcomeUnknown : Task.isCancelled ? .cancelled : .unavailable)
+            if sent && request.operation == .chat { throw ModelError(.outcomeUnknown) }
+            if Task.isCancelled { throw ModelError(.cancelled) }
+            throw ModelError(ContinuousClock.now >= deadline ? .timedOut : .unavailable)
         } onCancel: {
             link.cancel()
             sink.finish()

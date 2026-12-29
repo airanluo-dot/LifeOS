@@ -1,6 +1,5 @@
 import AppKit
 import Combine
-import Network
 import SwiftUI
 
 /// Listen only for status changes. The application process has no outbound
@@ -8,25 +7,14 @@ import SwiftUI
 struct ControlLifecycle: ViewModifier {
     let session: OpenLibrary
     let windowID: UUID
-    @State private var monitor: NWPathMonitor?
 
     func body(content: Content) -> some View {
         content
             .onAppear {
                 let control = session.control
                 control.attach(window: windowID, to: session)
-                guard monitor == nil else { return }
-                let path = NWPathMonitor()
-                path.pathUpdateHandler = { [weak control] state in
-                    let online = state.status == .satisfied
-                    Task { @MainActor in control?.network(online) }
-                }
-                path.start(queue: DispatchQueue(label: "org.lifeos.connectivity"))
-                monitor = path
             }
             .onDisappear {
-                monitor?.cancel()
-                monitor = nil
                 session.control.detach(window: windowID)
             }
             .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)) { _ in

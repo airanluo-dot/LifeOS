@@ -26,6 +26,14 @@ private struct DeviceReport {
     @Guide(description: "Empty unless a tool is listed and needed. Propose at most one tool at a time.")
     var toolCalls: [DeviceCall]
 }
+
+@Generable
+private struct DeviceDocument {
+    @Guide(description: "Complete requested document, or an empty string when proposing a tool")
+    var document: String
+    @Guide(description: "Empty unless a tool is listed and needed. Propose at most one tool at a time.")
+    var toolCalls: [DeviceCall]
+}
 #endif
 
 enum AppleAgentModel {
@@ -39,27 +47,11 @@ enum AppleAgentModel {
     static func perform(_ prepared: PreparedModelRequest, stream: @escaping ModelStream) async throws -> ModelReply {
         #if canImport(FoundationModels) && os(macOS)
         guard available else { throw ModelError(.unavailable) }
-        let (results, output) = AsyncStream<Result<ModelReply, ModelError>>.makeStream(bufferingPolicy: .bufferingOldest(1))
-        let worker = Task {
-            do { output.yield(.success(try await generate(prepared, stream: stream))) }
-            catch let error as ModelError { output.yield(.failure(error)) }
-            catch is CancellationError { output.yield(.failure(ModelError(.cancelled))) }
-            catch let error as LanguageModelError { output.yield(.failure(classify(error))) }
-            catch is SystemLanguageModel.Error { output.yield(.failure(ModelError(.unavailable))) }
-            catch { output.yield(.failure(ModelError(.invalidResponse))) }
+        return try await DeviceInvocation.run(timeout: .seconds(prepared.profile.timeoutSeconds), stream: stream) { emit in
+            do { return try await generate(prepared, stream: emit) }
+            catch let error as LanguageModelError { throw classify(error) }
+            catch is SystemLanguageModel.Error { throw ModelError(.unavailable) }
         }
-        let timer = Task {
-            do {
-                try await Task.sleep(for: .seconds(prepared.profile.timeoutSeconds))
-                output.yield(.failure(ModelError(.timedOut)))
-            } catch { /* The model returned first. */ }
-        }
-        defer { worker.cancel(); timer.cancel(); output.finish() }
-        for await result in results {
-            guard !Task.isCancelled else { throw ModelError(.cancelled) }
-            return try result.get()
-        }
-        throw ModelError(.cancelled)
         #else
         throw ModelError(.unavailable)
         #endif
@@ -70,7 +62,7 @@ enum AppleAgentModel {
     static func classify(_ error: LanguageModelError) -> ModelError {
         switch error {
         case .rateLimited(let detail):
-            let retry = detail.resetDate.map { Int(max(0, min(86_400, ceil($0.timeIntervalSinceNow)))) }
+            let retry = detail.resetDate.map { Int(max(0, min(604_800, ceil($0.timeIntervalSinceNow)))) }
             return ModelError(.rateLimited, retryAfterSeconds: retry)
         case .contextSizeExceeded: return ModelError(.contextExceeded)
         case .timeout: return ModelError(.timedOut)
@@ -89,7 +81,9 @@ enum AppleAgentModel {
         else { throw ModelError(.invalidInput) }
         let promptCount = try await model.tokenCount(for: Prompt(prompt))
         let instructionCount = try await model.tokenCount(for: Instructions(instructions))
-        let schemaCount = try await model.tokenCount(for: DeviceReport.generationSchema)
+        let evidence = prepared.request.format == .evidence
+        let schema = evidence ? DeviceReport.generationSchema : DeviceDocument.generationSchema
+        let schemaCount = try await model.tokenCount(for: schema)
         let total = promptCount + instructionCount + schemaCount + 64
         guard total <= prepared.maximumInputTokens, total + profile.maxOutputTokens <= model.contextSize
         else { throw ModelError(.contextExceeded) }
@@ -99,6 +93,33 @@ enum AppleAgentModel {
         let session = LanguageModelSession(model: model, instructions: instructions)
         let options = GenerationOptions(samplingMode: nil, temperature: profile.temperature,
                                         maximumResponseTokens: profile.maxOutputTokens)
+        if !evidence {
+            let response = session.streamResponse(to: prompt, generating: DeviceDocument.self,
+                                                  includeSchemaInPrompt: true, options: options)
+            var emitted = ""
+            for try await snapshot in response {
+                try Task.checkCancellation()
+                let raw = Data(snapshot.rawContent.jsonString.utf8)
+                guard raw.count <= 131_072 else { throw ModelError(.tooLarge) }
+                if prepared.request.jsonKeys.isEmpty,
+                   let row = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
+                   let current = row["document"] as? String,
+                   current.utf8.count > emitted.utf8.count, current.utf8.starts(with: emitted.utf8),
+                   AgentOutputFormat.isDisplayable(current) {
+                    stream(String(decoding: current.utf8.dropFirst(emitted.utf8.count), as: UTF8.self))
+                    emitted = current
+                }
+            }
+            let reply = try await response.collect()
+            try Task.checkCancellation()
+            let calls = reply.content.toolCalls.map { ModelToolCall(name: $0.name, arguments: Data($0.arguments.utf8)) }
+            let usage = (reply.usage.input.totalTokenCount, reply.usage.output.totalTokenCount)
+            let bytes = Data(reply.rawContent.jsonString.utf8)
+            let text = reply.content.document
+            return try ProviderAnswer.validate(prepared, findings: [], calls: calls, measured: usage,
+                                               outputBytes: bytes.count, response: bytes,
+                                               document: text.isEmpty ? nil : text, completedFields: stream)
+        }
         let response = session.streamResponse(to: prompt, generating: DeviceReport.self,
                                               includeSchemaInPrompt: true, options: options)
         var emitted = ""

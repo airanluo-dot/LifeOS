@@ -1,0 +1,78 @@
+{
+  "provider": "LM Studio loopback",
+  "qwenNoThink": true,
+  "weightsSHA256": "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5",
+  "offlineFailures": 2,
+  "model": {
+    "identifier": "lifeos-qwen",
+    "modelKey": "qwen3-4b",
+    "contextLength": 8192,
+    "quantization": {
+      "name": "Q4_K_M",
+      "bits": 4
+    },
+    "engine": "llama.cpp",
+    "parallel": 1
+  },
+  "modelFindings": [
+    [
+      "先试两周",
+      [
+        1
+      ]
+    ],
+    [
+      "周三晚复习",
+      [
+        2
+      ]
+    ]
+  ],
+  "run": "DDBB58D9-F6C5-4FA9-A8AF-14E493C4166E",
+  "attempts": 3,
+  "history": 48,
+  "toolCalls": 1,
+  "outputs": 7,
+  "statuses": [
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "skipped",
+    "completed",
+    "completed",
+    "completed"
+  ],
+  "modes": [
+    "json",
+    "yaml",
+    "md",
+    "csv",
+    "zip"
+  ],
+  "sha256": "a5b0ac773b8e3526ded83245cd6e719ec9e6d0eaf4ce8d22e3c28d83eda4086a",
+  "modelUsage": [
+    {
+      "costEstimated": true,
+      "costUSD": 0,
+      "estimated": false,
+      "inputTokens": 206,
+      "outputTokens": 24
+    },
+    {
+      "costEstimated": true,
+      "costUSD": 0,
+      "estimated": false,
+      "inputTokens": 209,
+      "outputTokens": 21
+    },
+    {
+      "costEstimated": true,
+      "costUSD": 0,
+      "estimated": false,
+      "inputTokens": 361,
+      "outputTokens": 32
+    }
+  ],
+  "streamEvents": 15
+}

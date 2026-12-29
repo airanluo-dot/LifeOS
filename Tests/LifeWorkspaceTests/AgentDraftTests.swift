@@ -10,6 +10,25 @@ struct AgentDraftTests {
         AgentDefinition(name: "Synthetic reader", role: "Read Chinese", task: "Compare evidence")
     }
 
+    @Test func jsonFieldNamesAreValidatedAndClearedOnFormatChange() throws {
+        var draft = AgentDraft(agent)
+        draft.choose(.apple)
+        draft.chooseOutput(.json)
+        draft.jsonKeyList = "excerpt， category"
+        #expect(draft.value.jsonKeys == ["excerpt", "category"])
+        #expect(draft.issue(library: UUID(), tools: []) == nil)
+        draft.jsonKeyList = "excerpt,excerpt"
+        #expect(draft.issue(library: UUID(), tools: []) == .jsonKeys)
+        draft.jsonKeyList = "excerpt,"
+        #expect(draft.issue(library: UUID(), tools: []) == .jsonKeys)
+        draft.chooseOutput(.markdown)
+        #expect(draft.value.jsonKeys == nil)
+        draft.chooseOutput(.json)
+        draft.jsonKeyList = "excerpt"
+        draft.choose(.source)
+        #expect(draft.value.outputFormat == nil && draft.jsonKeyList.isEmpty)
+    }
+
     @Test func switchingIsExplicitAndResetsConnectionPermissionsAndPricing() throws {
         let libraryID = UUID()
         var draft = AgentDraft(agent)
@@ -37,7 +56,9 @@ struct AgentDraftTests {
         #expect(draft.issue(library: libraryID, tools: []) == .prices)
         draft.set("5", for: .outputPrice)
         #expect(draft.issue(library: libraryID, tools: []) == nil)
+        draft.value.profile.qwenNoThink = true
         draft.chooseModel("different")
+        #expect(draft.profile.qwenNoThink == nil)
         #expect(draft.profile.inputUSDPerMillion == nil && draft.profile.outputUSDPerMillion == nil)
         draft.changeEndpoint("https://new.example/v1")
         #expect(!draft.connectionAllowed && draft.profile.model.isEmpty)

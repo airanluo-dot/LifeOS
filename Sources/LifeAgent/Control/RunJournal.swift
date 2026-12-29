@@ -114,7 +114,6 @@ actor RunJournal {
             let expiresMS: Int64
         }
         let expiry = Int64(permit.expires.timeIntervalSince1970 * 1_000)
-        let toolBindings = try ticket.tools.map(ControlTool.init)
         let names = approval.tools.map { $0.agent.uuidString + "/" + $0.tool }.sorted()
         let assignments = Dictionary(uniqueKeysWithValues: ticket.assignments.map { ($0.key.uuidString, $0.value) })
         let basis = Binding(id: ticket.id, base: ticket.run.ref, configuration: ticket.workflow.ref, assignments: assignments,
@@ -125,6 +124,12 @@ actor RunJournal {
         let fingerprint = digest(try controlData(basis))
         try await write("approved") { run in
             guard run.canRetry, run.attempt < 512 else { throw ControlFailure.invalidRun }
+            if run.attempt == 0 {
+                guard run.toolBindings.isEmpty else { throw ControlFailure.invalidRun }
+                run.toolBindings = try ticket.tools.map(ControlTool.init)
+            } else {
+                try run.checkToolBindings(against: ticket.tools)
+            }
             run.state = .running
             run.attempt += 1
             run.error = nil
@@ -132,7 +137,6 @@ actor RunJournal {
             run.approvalID = ticket.id
             run.approvalDigest = fingerprint
             run.approvedTools = names
-            run.toolBindings = toolBindings
             run.expiresMS = expiry
             for index in run.steps.indices where !run.steps[index].state.finished {
                 run.steps[index].reset(nextPass: false)
@@ -160,6 +164,26 @@ actor RunJournal {
             run.receipts.append(receipt)
             try run.spend.check(run.budget)
         }
+    }
+
+    /// A held confirmation or a stalled provider can outlive the owner in a
+    /// second process. Poll only the sequence while idle. When it changes,
+    /// check the latest locally committed head while holding the journal lock.
+    /// The synchronous transaction guards remain authoritative at dispatch
+    /// and commit even if the change occurs between observations.
+    func observe(since previous: Int64?) async throws -> Int64 {
+        try permit.check()
+        let stamp = try await store.library.changeSequence()
+        guard stamp != previous else { return stamp }
+        await lock()
+        defer { unlock() }
+        try permit.check()
+        let selected = saved.value.steps.flatMap { [$0.output, $0.feedback].compactMap { $0 } }.controlUnique()
+        let outputs = selected.isEmpty ? [] : [ScopedSelection(selected, spaces: ControlPlan.spaces)]
+        try await store.library.checkConstraints(CommitConstraints(
+            current: constraints.current + [saved.ref], selections: constraints.selections + outputs,
+            absent: constraints.absent))
+        return stamp
     }
 
     /// A cross-process takeover, revocation or library edit invalidates the

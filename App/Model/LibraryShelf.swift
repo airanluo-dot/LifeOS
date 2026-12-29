@@ -114,6 +114,7 @@ final class LibraryShelf {
     private(set) var locations: [LibraryLocation] = []
     private(set) var startupIssue: Notice?
     private var open: [UUID: WeakLibrary] = [:]
+    var openControlSessions: [ControlSession] { open.values.compactMap { $0.value?.control } }
     private var nextSave: UInt64 = 0
     var extensionGeneration = 0
 

@@ -40,6 +40,11 @@ extension EdgeRoute {
 }
 
 extension DataMapping {
+    func canRead(from node: WorkflowNode, agents: [AgentDefinition]) -> Bool {
+        guard self == .findings else { return true }
+        return node.kind == .agent && agents.first { $0.id == node.agentID }?.format == .evidence
+    }
+
     var editorTitle: String {
         switch self {
         case .orderOnly: tr("Order Only")
@@ -77,6 +82,16 @@ extension ValueTest {
     var needsOperand: Bool { self == .contains || self == .equals || self == .countAtLeast }
 }
 
+extension AgentDefinition {
+    /// The execution preview requires the entire proposed catalog. Silently
+    /// offering a subset would make a graph that cannot receive a ticket.
+    func canOfferTools(_ installed: [ToolDefinition]) -> Bool {
+        guard !tools.isEmpty, profile.provider != .source, environment.maxToolRounds > 0 else { return false }
+        let enabled = Set(installed.filter(\.enabled).map(\.id))
+        return Set(tools).isSubset(of: enabled)
+    }
+}
+
 extension WorkflowNode {
     func editorSummary(_ agents: [AgentDefinition]) -> String {
         switch kind {
@@ -108,8 +123,7 @@ extension WorkflowNode {
                 do { try selected.validateArguments(Data(arguments.utf8)) }
                 catch { return tr("Check the JSON arguments against this tool’s input schema.") }
             }
-            if offerTools && (available.isEmpty || worker.profile.provider == .source ||
-                              worker.environment.maxToolRounds == 0) {
+            if offerTools && !worker.canOfferTools(tools) {
                 return tr("This Agent cannot request tools. Change the Agent or turn off tool requests.")
             }
         }
@@ -130,6 +144,19 @@ extension WorkflowNode {
 extension WorkflowEdge {
     var editorLabel: String {
         route == .always ? mapping.editorTitle : route.editorTitle + " · " + mapping.editorTitle
+    }
+
+    func mappingIssue(from source: WorkflowNode, to target: WorkflowNode? = nil, agents: [AgentDefinition]) -> String? {
+        if let target, !mapping.canDeliver(to: target.kind) {
+            return tr("Tool and selection steps accept References or Order Only.")
+        }
+        if mapping == .output, source.kind == .agent, let target, target.kind == .map, target.transform == .jsonField,
+           let keys = agents.first(where: { $0.id == source.agentID })?.jsonKeys, !keys.isEmpty,
+           !keys.contains(target.operand) {
+            return tr("Select a JSON field declared by the upstream Agent.")
+        }
+        guard !mapping.canRead(from: source, agents: agents) else { return nil }
+        return tr("Findings require an evidence review. Select Output Text for Markdown or JSON.")
     }
 }
 

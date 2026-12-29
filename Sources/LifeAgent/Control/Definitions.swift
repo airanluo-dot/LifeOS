@@ -86,11 +86,21 @@ public struct AgentDefinition: Codable, Equatable, Identifiable, Sendable {
     public var memory: [Reference]
     /// When true, accept only one exact quotation per original source.
     public var verbatimEvidence: Bool?
+    /// Omitted in earlier v1 records. A general document never inherits
+    /// evidence-report citations or a claim of source verification.
+    public var outputFormat: AgentOutputFormat?
+    /// When specified, a JSON result must consist of precisely these string fields.
+    public var jsonKeys: [String]?
+    public var format: AgentOutputFormat { outputFormat ?? .evidence }
+    public var hasValidOutputKeys: Bool {
+        AgentOutputFormat.validJSONKeys(jsonKeys ?? [], for: format)
+    }
     public var enabled: Bool
 
     public init(id: UUID = UUID(), name: String, role: String, task: String,
                 profile: ModelProfile = ModelProfile(), environment: AgentEnvironment = AgentEnvironment(),
-                tools: [String] = [], allowed: [Reference]? = nil, memory: [Reference] = [], enabled: Bool = true, verbatimEvidence: Bool? = nil) {
+                tools: [String] = [], allowed: [Reference]? = nil, memory: [Reference] = [], enabled: Bool = true,
+                verbatimEvidence: Bool? = nil, outputFormat: AgentOutputFormat? = nil, jsonKeys: [String]? = nil) {
         version = 1
         self.id = id
         self.name = name
@@ -102,6 +112,8 @@ public struct AgentDefinition: Codable, Equatable, Identifiable, Sendable {
         self.allowed = allowed
         self.memory = memory
         self.verbatimEvidence = verbatimEvidence
+        self.outputFormat = outputFormat
+        self.jsonKeys = jsonKeys
         self.enabled = enabled
     }
 
@@ -117,7 +129,8 @@ public struct AgentDefinition: Codable, Equatable, Identifiable, Sendable {
     public func validate(library: UUID? = nil) throws {
         guard version == 1 else { throw ControlFailure.unsupportedVersion }
         let work = environment
-        guard validTitle(name), validInstructions(role), validInstructions(task),
+        guard hasValidOutputKeys, format == .evidence || (profile.provider != .source && verbatimEvidence != true),
+              validTitle(name), validInstructions(role), validInstructions(task),
               !role.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               !task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               tools.count <= 32, tools.controlUnique() == tools,
@@ -179,6 +192,15 @@ public enum EdgeRoute: String, CaseIterable, Sendable, Codable {
 /// untrusted material, never interpolated into instructions.
 public enum DataMapping: String, CaseIterable, Sendable, Codable {
     case orderOnly, references, output, findings, count
+
+    /// Fixed-tool nodes take typed JSON arguments, not free-form model text.
+    /// A selection can only contain the addresses of original sources.
+    public func canDeliver(to kind: NodeKind) -> Bool {
+        switch kind {
+        case .tool, .organize: self == .orderOnly || self == .references
+        default: true
+        }
+    }
 }
 
 public enum ValueTransform: String, CaseIterable, Sendable, Codable {
@@ -222,6 +244,10 @@ public struct WorkflowNode: Codable, Equatable, Identifiable, Sendable {
     public var tool: String
     public var arguments: String
     public var offerTools: Bool
+    /// If selected, an inactive incoming branch skips the entire step. Older
+    /// v1 graphs join when any branch is active. Both modes wait for *all*
+    /// dependencies to settle, so a failure never passes as a false condition.
+    public var requireAllInputs: Bool?
     public var test: ValueTest
     public var operand: String
     public var transform: ValueTransform
@@ -232,7 +258,8 @@ public struct WorkflowNode: Codable, Equatable, Identifiable, Sendable {
                 parentID: UUID? = nil, x: Double = 24, y: Double = 24, inputIndices: [Int]? = nil,
                 instruction: String = "", tool: String = "", arguments: String = "{}",
                 offerTools: Bool = false, test: ValueTest = .nonempty, operand: String = "",
-                transform: ValueTransform = .join, loopStart: UUID? = nil, iterations: Int = 2) {
+                transform: ValueTransform = .join, loopStart: UUID? = nil, iterations: Int = 2,
+                requireAllInputs: Bool? = nil) {
         self.id = id
         self.name = name
         self.kind = kind
@@ -245,6 +272,7 @@ public struct WorkflowNode: Codable, Equatable, Identifiable, Sendable {
         self.tool = tool
         self.arguments = arguments
         self.offerTools = offerTools
+        self.requireAllInputs = requireAllInputs
         self.test = test
         self.operand = operand
         self.transform = transform
@@ -265,6 +293,7 @@ public struct WorkflowNode: Codable, Equatable, Identifiable, Sendable {
         guard validTitle(name), (0...100_000).contains(x), (0...100_000).contains(y),
               validInstructions(instruction, limit: 4_096), validInstructions(operand, limit: 512),
               validInstructions(arguments, limit: 16_384), tool.utf8.count <= 64,
+              kind == .tool || (arguments == "{}" && tool.isEmpty),
               (kind == .agent || kind == .tool) == (agentID != nil),
               (1...32).contains(iterations), (kind == .loop) == (loopStart != nil),
               (kind == .agent || !offerTools), indices.count <= 64,
@@ -311,6 +340,17 @@ public struct WorkflowDefinition: Codable, Equatable, Identifiable, Sendable {
         next.id = UUID()
         next.name = name
         return next
+    }
+
+    /// Static check for a step that can never receive an original. Empty
+    /// search results and skipped branches are checked again at execution.
+    public func lacksSource(for node: WorkflowNode, worker: AgentDefinition?,
+                            selectionEmpty: Bool = false) -> Bool {
+        guard node.kind == .tool || node.kind == .organize ||
+              (node.kind == .agent && (worker?.format == .evidence || node.offerTools)) else { return false }
+        let empty = node.inputIndices?.isEmpty ?? selectionEmpty
+        return empty && (worker?.memory.isEmpty ?? true) &&
+            !edges.contains { $0.to == node.id && $0.mapping == .references }
     }
 
     public func validate() throws { _ = try WorkflowGraph(self) }

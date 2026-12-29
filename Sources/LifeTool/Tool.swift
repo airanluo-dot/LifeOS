@@ -17,6 +17,7 @@ func json(_ value: some Encodable) throws {
 @main
 enum Tool {
     static let usage = """
+    lifeos --version
     lifeos sample NEW_DIRECTORY
     lifeos check LIBRARY.sqlite
     lifeos repair-index LIBRARY.sqlite NEW_RECOVERY_DIRECTORY
@@ -36,6 +37,7 @@ enum Tool {
         do {
             let url: (String) -> URL = { URL(fileURLWithPath: $0) }
             switch (args.first, args.count) {
+            case ("--version", 1): print("LifeOS 0.3.0")
             case ("control", _): try await ControlCommand.execute(Array(args.dropFirst()))
             case ("sample", 2): try await Acceptance.run(at: url(args[1]))
             case ("check", 2):

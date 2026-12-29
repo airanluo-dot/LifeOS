@@ -89,6 +89,99 @@ private extension ControlTicket {
 
 @Suite("Control Center · cancellation, concurrency, reservations and reconciliation")
 struct ControlRuntimeTests {
+
+    @Test func separateHostRecoveryInterruptsUndecidedProviderWithoutPublishing() async throws {
+        let f = try await ReviewFixture.make()
+        defer { f.close() }
+        let service = ControlProbe(.hold)
+        let engine = service.host(f.library)
+        let ticket = try await one(f, engine, worker(remote: true))
+        let job = Task { try await engine.start(ticket, approval: ticket.remoteTestGrant, confirm: { _ in true }) }
+        let fallback = Task { try await Task.sleep(for: .seconds(15)); await service.release() }
+        defer { fallback.cancel() }
+        try await service.wait()
+        let peer = ControlScheduler(library: try Library(at: f.directory.appendingPathComponent("library.sqlite")))
+        let current = try await peer.store.run(ticket.run.id)
+        #expect(current.value.state == .running)
+        let operation = try #require(current.value.unsettled.first)
+        let stopped = try await peer.recover(current.ref)
+        #expect(stopped.value.state == .reconciling)
+        #expect(stopped.value.unsettled.first?.id == operation.id)
+        await #expect(throws: ControlFailure.reconciliationRequired) { try await peer.preview(stopped.ref) }
+        let start = ContinuousClock.now
+        let observed = try await job.value
+        #expect(start.duration(to: .now) < .seconds(10))
+        #expect(observed.ref == stopped.ref && observed.value == stopped.value)
+        await service.release()
+        #expect(try await peer.store.run(ticket.run.id).ref == stopped.ref)
+        #expect(try await f.library.list(kind: "artifact").isEmpty)
+        #expect(await service.sent.count == 1)
+    }
+
+    @Test func secondWriterRevocationCancelsAnUncooperativeLocalOperation() async throws {
+        let f = try await ReviewFixture.make()
+        defer { f.close() }
+        let service = ControlProbe(.hold)
+        let engine = service.host(f.library)
+        let ticket = try await one(f, engine, worker())
+        let job = Task { try await engine.start(ticket, approval: ticket.fullLocalTestGrant) }
+        let fallback = Task { try await Task.sleep(for: .seconds(15)); await service.release() }
+        defer { fallback.cancel() }
+        try await service.wait()
+        let peer = try Library(at: f.directory.appendingPathComponent("library.sqlite"))
+        var next = f.audio.content
+        next.fields["memory"] = "quarantined"
+        try await peer.commit([.revise(base: f.audio.ref, content: next)], reason: "owner withdrew approval")
+        let started = ContinuousClock.now
+        let stopped = try await job.value
+        #expect(started.duration(to: .now) < .seconds(10))
+        #expect(stopped.value.state == .paused)
+        #expect(stopped.value.outputs.isEmpty)
+        #expect(stopped.value.receipts.allSatisfy { $0.state == .failed })
+        await service.release()
+        #expect(try await f.library.list(kind: "artifact").isEmpty)
+        await #expect(throws: (any Error).self) { try await engine.preview(stopped.ref) }
+    }
+
+    @Test func countAndTextEdgesDoNotImplicitlyExposeThePredecessorsRawInputs() async throws {
+        let f = try await ReviewFixture.make()
+        defer { f.close() }
+        let a = worker()
+        let first = WorkflowNode(name: "count-only scope", kind: .map, inputIndices: [1], transform: .count)
+        let second = WorkflowNode(name: "value only", kind: .map, inputIndices: [3], transform: .count)
+        let last = WorkflowNode(name: "separately approved", agentID: a.id, inputIndices: [2])
+        let edges = [WorkflowEdge(from: first.id, to: last.id, mapping: .count),
+                     WorkflowEdge(from: second.id, to: last.id, mapping: .output)]
+        let flow = try await f.graph([first, second, last], edges: edges, agents: [a])
+        let service = ControlProbe(.ok)
+        let engine = service.host(f.library)
+        let run = try await engine.request(workflow: flow, inputs: f.inputs)
+        let ticket = try await engine.preview(run.ref)
+        let done = try await engine.start(ticket, approval: ticket.fullLocalTestGrant)
+        #expect(done.value.state == .completed)
+        let call = try #require(await service.sent.first)
+        #expect(call.request.inputs.map(\.text) == ["周三晚复习"])
+        #expect(call.request.toolResults == ["1", "1"])
+        #expect(done.value.step(last.id)?.sources == [f.inputs[1]])
+        #expect(Set(done.value.step(last.id)?.lineage ?? []) == Set(f.inputs))
+        let body = String(decoding: call.payload, as: UTF8.self)
+        #expect(!body.contains("先试两周") && !body.contains("我决定每周三晚长期复习"))
+    }
+
+    @Test func literalCitationsRequireTheExactSourceAndOriginalOrder() async throws {
+        let items = [ReviewInput(index: 1, kind: "audio", text: "先试两周"),
+                     ReviewInput(index: 2, kind: "pdf", text: "周三晚复习"),
+                     ReviewInput(index: 3, kind: "claim", text: "未核实的主张")]
+        let audio = ModelFinding(statement: "两周", citations: [1])
+        let pdf = ModelFinding(statement: "周三晚复习", citations: [2])
+        try ReviewPrompt.validateQuotes([audio, pdf], inputs: items)
+        for rejected in [[pdf, audio], [audio], [audio, ModelFinding(statement: "先试两周", citations: [2])],
+                         [ModelFinding(statement: "这周三晚", citations: [1]), pdf],
+                         [audio, ModelFinding(statement: "周三晚复习", citations: [1, 2])]] {
+            #expect(throws: ReviewError.invalidResponse) { try ReviewPrompt.validateQuotes(rejected, inputs: items) }
+        }
+    }
+
     @Test func parallelismAcrossRootsAndOrderedDependents() async throws {
         let f = try await ReviewFixture.make()
         defer { f.close() }

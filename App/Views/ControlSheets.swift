@@ -15,6 +15,7 @@ struct ControlSheets: View {
                 await nav.changed(.agents, id: saved.id)
             }
             .environment(\.agentModelGateway, host.modelGateway)
+            .environment(\.connectionEpoch, host.permissionEpoch)
         case .workflow(let value, let base, let agents, let tools):
             WorkflowEditor(initial: value, agents: agents.map(\.value), tools: tools) { next in
                 let saved = try await host.store.save(next, replacing: base, using: agents.map(\.ref))
@@ -67,7 +68,7 @@ struct ControlPanel<Content: View, Actions: View>: View {
                 actions
             }.padding(16)
         }
-        .frame(minWidth: 510, idealWidth: 660, maxWidth: .infinity,
+        .frame(minWidth: 584, idealWidth: 680, maxWidth: .infinity,
                minHeight: 360, idealHeight: 590, maxHeight: .infinity)
         .disabled(busy)
         .interactiveDismissDisabled(busy)

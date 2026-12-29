@@ -1,0 +1,163 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:lifeos:tool:v1",
+  "title": "LifeOS · org.lifeos.tool v1",
+  "description": "独立工具声明。api 与 schema 均为 1。安装、启用及逐次授权由宿主另行处理。",
+  "type": "object",
+  "required": ["format", "api", "schema", "version", "id", "name", "operation", "capabilities"],
+  "properties": {
+    "format": {"const": "org.lifeos.tool"},
+    "api": {"type": "integer", "const": 1},
+    "schema": {"type": "integer", "const": 1},
+    "version": {"type": "integer", "minimum": 1, "maximum": 1000000},
+    "id": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "not": {"pattern": "[^a-z0-9_]"}
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160,
+      "pattern": "\\S",
+      "not": {
+        "pattern": "[\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200e\\u200f\\u2028-\\u202e\\u2066-\\u2069]|://"
+      }
+    },
+    "operation": {
+      "type": "string",
+      "enum": [
+        "locate",
+        "read",
+        "search",
+        "neighbors",
+        "explore",
+        "evidence",
+        "matchingLines",
+        "headings",
+        "countOccurrences"
+      ]
+    },
+    "maxResults": {"type": "integer", "minimum": 1, "maximum": 32},
+    "caseSensitive": {"type": "boolean"},
+    "capabilities": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "locateSelection",
+          "readSelection",
+          "searchSelection",
+          "traverseSelection",
+          "inspectEvidence"
+        ]
+      },
+      "maxItems": 1,
+      "minItems": 1
+    }
+  },
+  "additionalProperties": false,
+  "oneOf": [{"$ref": "#/$defs/Builtin"}, {"$ref": "#/$defs/Extension"}],
+  "$defs": {
+    "Builtin": {
+      "description": "内置工具按固定名称、标识、版本和能力匹配。",
+      "oneOf": [
+        {
+          "const": {
+            "format": "org.lifeos.tool",
+            "api": 1,
+            "schema": 1,
+            "version": 1,
+            "id": "lifeos_locate",
+            "name": "Locate source",
+            "operation": "locate",
+            "capabilities": ["locateSelection"]
+          }
+        },
+        {
+          "const": {
+            "format": "org.lifeos.tool",
+            "api": 1,
+            "schema": 1,
+            "version": 1,
+            "id": "lifeos_read",
+            "name": "Read excerpt",
+            "operation": "read",
+            "capabilities": ["readSelection"]
+          }
+        },
+        {
+          "const": {
+            "format": "org.lifeos.tool",
+            "api": 1,
+            "schema": 1,
+            "version": 1,
+            "id": "lifeos_search",
+            "name": "Search selection",
+            "operation": "search",
+            "capabilities": ["searchSelection"]
+          }
+        },
+        {
+          "const": {
+            "format": "org.lifeos.tool",
+            "api": 1,
+            "schema": 1,
+            "version": 1,
+            "id": "lifeos_neighbors",
+            "name": "Inspect relations",
+            "operation": "neighbors",
+            "capabilities": ["traverseSelection"]
+          }
+        },
+        {
+          "const": {
+            "format": "org.lifeos.tool",
+            "api": 1,
+            "schema": 1,
+            "version": 1,
+            "id": "lifeos_explore",
+            "name": "Explore paths",
+            "operation": "explore",
+            "capabilities": ["traverseSelection"]
+          }
+        },
+        {
+          "const": {
+            "format": "org.lifeos.tool",
+            "api": 1,
+            "schema": 1,
+            "version": 1,
+            "id": "lifeos_evidence",
+            "name": "Check evidence",
+            "operation": "evidence",
+            "capabilities": ["inspectEvidence"]
+          }
+        }
+      ]
+    },
+    "Extension": {
+      "description": "扩展仅声明一种宿主操作，不包含可执行代码。工具自身的 version 可以大于 1。",
+      "properties": {
+        "id": {"pattern": "^(?!lifeos_)[a-z][a-z0-9_]{2,63}$"},
+        "capabilities": {"const": ["readSelection"]}
+      },
+      "oneOf": [
+        {
+          "required": ["maxResults", "caseSensitive"],
+          "properties": {"operation": {"const": "matchingLines"}}
+        },
+        {
+          "required": ["maxResults"],
+          "properties": {"operation": {"const": "headings"}, "caseSensitive": false}
+        },
+        {
+          "required": ["caseSensitive"],
+          "properties": {"operation": {"const": "countOccurrences"}, "maxResults": false}
+        }
+      ]
+    }
+  }
+}

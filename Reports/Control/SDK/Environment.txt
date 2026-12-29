@@ -1,0 +1,15 @@
+2026-12-29T18:22:50Z
+PRETTY_NAME="Debian GNU/Linux 13 (trixie)"
+Swift version 6.2.3 (swift-6.2.3-RELEASE)
+Target: x86_64-unknown-linux-gnu
+Python 3.12.14
+x86_64
+Interop CLI snapshot: code8 (check, control inspect, control history; predates --version)
+study-host demo NEW_DIRECTORY [--approve-synthetic]
+study-host inspect DIRECTORY
+study-host export DIRECTORY NEW_FILE [--include-outputs]
+5df87156074dc9545706cca9b39f85e4b7b9d8fa43d74f9274220c534a2e3643  Examples/ControlSDK/Package.swift
+caf96cec7929eac9d1e62a164548a31125ff37bfaf8ce26797f3d31a29cac483  Examples/ControlSDK/Sources/StudyHost/Study.swift
+f5feda482a3bcf0addbe5217afa95b58dbb0616a8d741b94c6449a0203345731  Examples/ControlSDK/Sources/StudyHost/StudyHost.swift
+322a8dea69eda858951690c62892cb2ed03445a728270ca0dd983ed1e09693cb  Tools/verify_exchange.py
+Cross-library import CLI snapshot: code13 (LifeOS 0.3.0)

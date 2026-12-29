@@ -56,17 +56,24 @@ enum SourcePath {
     static let maxDocuments = 256
     static let maxFolders = 256
 
+    // A combining mark immediately after a dot or slash can join that ASCII
+    // character into a single grapheme. Git and POSIX still see the raw bytes.
+    static func components(_ path: String) -> [String] {
+        path.utf8.split(separator: 0x2F, maxSplits: 16, omittingEmptySubsequences: false)
+            .map { String(decoding: $0, as: UTF8.self) }
+    }
+
     static func validLabel(_ name: String) -> Bool {
-        !name.hasPrefix(".") && !name.contains("/") && !name.contains("\\")
+        name.utf8.first != 0x2E && !name.utf8.contains(0x2F) && !name.utf8.contains(0x5C)
             && !name.unicodeScalars.contains { CharacterSet.controlCharacters.union(.newlines).contains($0)
                 || $0.properties.isBidiControl }
             && !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && name.utf8.count <= 255
     }
 
     static func valid(_ path: String) -> Bool {
-        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
-        return (1...16).contains(parts.count) && path.utf8.count <= 2_048
-            && parts.allSatisfy { validLabel(String($0)) }
+        guard path.utf8.count <= 2_048 else { return false }
+        let parts = components(path)
+        return (1...16).contains(parts.count) && parts.allSatisfy(validLabel)
     }
 
     static func accepts(_ path: String) -> Bool {
@@ -74,7 +81,7 @@ enum SourcePath {
     }
 
     static func parent(_ path: String) -> String {
-        path.split(separator: "/").dropLast().joined(separator: "/")
+        components(path).dropLast().joined(separator: "/")
     }
 }
 
@@ -192,11 +199,11 @@ struct DirectorySource {
             let name = withUnsafeBytes(of: &entry.pointee.d_name) { raw in
                 String(validating: raw.prefix { $0 != 0 }, as: UTF8.self)
             }
-            guard let name, !name.isEmpty, !name.contains("/") else { throw KnowledgeError.invalidSource }
+            guard let name, !name.isEmpty, !name.utf8.contains(0x2F) else { throw KnowledgeError.invalidSource }
             if name == "." || name == ".." { continue }
             count += 1
             guard count <= 16_384 else { throw KnowledgeError.limit }
-            if name.hasPrefix(".") { skipped += 1; continue }
+            if name.utf8.first == 0x2E { skipped += 1; continue }
             names.append(name)
         }
         return names.sorted()
@@ -271,10 +278,14 @@ extension GitHubSource {
         var skipped = 0, remaining = SourcePath.maxTotal
         for entry in source.tree {
             try Task.checkCancellation()
-            guard entry.path.utf8.starts(with: prefix.utf8), entry.type == "blob", SourcePath.accepts(entry.path),
-                  !entry.path.split(separator: "/").contains(where: { $0.hasPrefix(".") && $0 != ".." && $0 != "." })
+            guard entry.path.utf8.starts(with: prefix.utf8), entry.type == "blob", SourcePath.accepts(entry.path)
             else { skipped += 1; continue }
             let path = String(decoding: entry.path.utf8.dropFirst(prefix.utf8.count), as: UTF8.self)
+            guard path.utf8.count <= 2_048 else { throw KnowledgeError.limit }
+            if SourcePath.components(path).contains(where: { $0.utf8.first == 0x2E && $0 != ".." && $0 != "." }) {
+                skipped += 1
+                continue
+            }
             guard SourcePath.valid(path), ["100644", "100755"].contains(entry.mode),
                   paths.insert(path).inserted, Self.validSHA(entry.sha), let size = entry.size
             else { throw KnowledgeError.invalidRepositoryResponse }

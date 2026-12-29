@@ -1,12 +1,14 @@
 # LifeAgent · 本地证据复核
 
+0.3.0 的智能体编辑、模型连接、工作流、调度和外发确认见[控制中心使用说明](ControlCenter.md)与[调度契约](ControlArchitecture.md)。下面保留单次和分组复核的接口与边界。它们继续在设备上处理，不会自动改用控制中心配置的服务。
+
 ## 用户现在可以做什么
 
 用同一个选择集固定资料版本，查看要交给本地复核的文本，然后选择只读这些文本并生成一份本地草稿。没有勾选两项授权、请求外发、输入已隔离或超过预算时，任务会停止。报告里的编号按选择顺序生成。选择第二次出现的同一句话，引用会指向第二个时间段。报告中可核查的发现也有独立文本片段。
 
 “原文核对”用中文、英文词语和精确文本做有限的对照，标出时间、试行、长期、否定、变化和缺口。它无法判断两句是否指同一件事，也无法证明事实。可选的 Apple 设备端模型生成另一组单独标出的判断。模型不可用、输出不合规或超时会留下失败或取消记录，不切换到其他服务。模型内容需由人核对。
 
-应用内复核只在运行中的宿主执行。退出后没有后台代理继续处理。智能体中心可以管理分组复核、定时与资料变更提醒。外部操作回执由宿主 Swift API 处理，当前没有云端发送、支付、系统设置变更或可安装模型代码。[只读 MCP 工具](Tools.md) 的命令行示例只使用隔离的合成库。
+应用内复核只在运行中的宿主执行。退出后没有后台代理继续处理。智能体中心可以管理分组复核、定时与资料变更提醒。外部操作回执由宿主 Swift API 处理，这些本地复核入口不提供云端发送、支付、系统设置变更或可安装模型代码。[只读 MCP 工具](Tools.md) 的命令行示例只使用隔离的合成库。
 
 ## 在 Mac 上分组复核
 
@@ -124,3 +126,19 @@ swift build --product lifeos
 python3 Tools/test_control.py "$(swift build --show-bin-path)/lifeos" \
   --server /absolute/path/llama-server --weights /absolute/path/Qwen3-4B-Q4_K_M.gguf
 ```
+
+也可在专用、无私有模型的 LM Studio 实例中，将相同权重载入为 `lifeos-qwen`，保持 HTTP 服务关闭。使用 `--lms /absolute/path/lms` 代替 `--server /absolute/path/llama-server`，其余参数保留。验收脚本核对本地权重 SHA-256、已加载模型的文件名与大小、唯一模型标识、回环端口空闲状态。它启动仅限 127.0.0.1 的服务，完成后关闭本次启动的 HTTP 服务，不卸载用户模型。此 Qwen3 用例显式选择 `--qwen-no-think`，以便在 CPU 上控制生成长度。不可传入个人实例。
+
+## 0.3 通用文档联调
+
+可将前面的测试脚本替换为 `Tools/test_control_documents.py`，使用相同的合成资料、专用服务、模型及显式参数。脚本从 [Document.json](../Examples/Control/Document.json) 创建临时副本，实际执行“摘录成 JSON → 提取字段 → 判断分支 → 生成 Markdown”。下游智能体只收到上游明确映射的字段。省略服务与权重时只检查导入、权限和准备，不进行推理。运行记录只能输出到全新的目录。
+
+## 0.3 macOS 窗口与本机服务联合验收
+
+在无个人数据的独立 Apple Silicon macOS 27 测试账户中，可显式执行 `LIFEOS_TEST_MAC_MODEL=1 ./script/test-mac-model.sh --download`。该步骤从上文的固定提交下载 Qwen3-4B-Q4_K_M 权重，另从 [llama.cpp b7348](https://github.com/ggml-org/llama.cpp/releases/tag/b7348) 获取 macOS arm64 压缩包，SHA-256 为 `3b70d5e655a9373ac8c24fc1c03189a208c5310b35facbae48c6a20a4ebe4126`。校验通过后在临时目录加载 CPU 模型，服务只监听 127.0.0.1 的临时端口。下载约 2.5 GB，无法下载或校验失败时退出。模型、服务和日志不加入应用或分发包。
+
+测试使用真实的应用、独立网络服务、示例库与兼容 API。本机服务收到三个单独批准的请求。原生窗口逐次打开任务、人工关口、用量、引证与导出确认。检查服务侧三次推理，并将窗口级证据与 Linux 上独立的导出往返检查分开记录。未启用时跳过本机推理。仅同仓库 PR 在正文显式勾选 `[x] LifeOS macOS local inference` 时才执行此额外 CI 步骤，其他测试不会安装模型。
+
+## 0.3 Apple 本机模型实测入口
+
+在支持 Apple 智能且已下载模型的 Apple Silicon Mac 上，先确认系统语言受支持，再执行 `LIFEOS_TEST_APPLE_GATEWAY=1 swift test --filter ProviderAppleLiveTests`。只使用测试中生成的合成指令和片段，覆盖 0.3 的模型网关。未启用环境变量时这不是一次设备推理验收。机器报告模型不可用时记录原因，不改用外部服务。

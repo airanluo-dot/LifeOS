@@ -1,0 +1,40 @@
+{
+  "dateUTC": "2026-12-29",
+  "platform": "Debian 13 x86_64",
+  "swift": "6.2.3",
+  "python": "3.12.14",
+  "cli": {
+    "mode": "debug",
+    "sha256": "d38c23be7e2f5d726e5043b9b714052d17763fa9abbe879a15dd2d5c84fcc907",
+    "scope": "Control resources CLI, not whole-suite acceptance"
+  },
+  "local": {
+    "log": "tools-code8-sdk.log",
+    "test": "Tools/test_control_resources.py <lifeos> --sdk"
+  },
+  "additionalSDK": {
+    "log": "tools-code8-sdk2.log",
+    "test": "Tools/test_control_resources.py verify_sdk over a second synthetic library, using Python SDK 2.4.1"
+  },
+  "publicGet": {
+    "log": "tools-code8-github.log",
+    "test": "Tools/test_control_resources.py <lifeos> --public-github",
+    "syntheticSource": {
+      "owner": "airanluo-dot",
+      "repository": "LifeOS",
+      "ref": "e6625a1b3826fa2f9e945ec2cec53d6cd95c7f41",
+      "subdirectory": "Examples/Extensions/Reading"
+    }
+  },
+  "byteScope": {
+    "log": "tools-source-scope.log",
+    "test": "Later focused interpreter check of DirectorySource, SourcePath and GitHubSource equality, separate from the CLI build"
+  },
+  "notTested": [
+    "native macOS UI",
+    "Keychain",
+    "macOS XPC",
+    "private repositories",
+    "GitHub writes"
+  ]
+}

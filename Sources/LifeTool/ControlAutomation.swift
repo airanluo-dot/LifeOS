@@ -14,6 +14,16 @@ extension ControlCommand {
         return try digest(writer.encode(value))
     }
 
+    /// A copied DB can have identical UUIDs, revisions and restored flags.
+    /// Bind the reviewed bytes to a physical file without printing its path,
+    /// inode or device number. This digest never substitutes for --read etc.
+    static func copyChecksum(_ operation: String, _ value: some Encodable, file: String,
+                             identity: String) throws -> String {
+        guard try ResourceCommand.fileIdentity(url(file), folder: false) == identity
+        else { throw ControlFailure.stalePreview }
+        return try checksum(["org.lifeos.control.approval/1", operation, identity, checksum(value)])
+    }
+
     static func edit(_ action: String, _ args: [String]) async throws {
         let store = ControlStore(library: try open(args[0]))
         let base = try pin(args[1])
@@ -94,9 +104,10 @@ extension ControlCommand {
     static func schedule(_ args: [String]) async throws {
         if args.isEmpty || args == ["help"] || args == ["--help"] {
             print("""
-            lifeos control schedule create DB WORKFLOW_URL NAME once UTC_MS INPUT_URL...
-            lifeos control schedule create DB WORKFLOW_URL NAME every NEXT_MS PERIOD_MS coalesce|skip INPUT_URL...
-            lifeos control schedule create DB WORKFLOW_URL NAME edits|network INPUT_URL...
+            lifeos control schedule create DB WORKFLOW_URL NAME once UTC_MS [INPUT_URL...]
+            lifeos control schedule create DB WORKFLOW_URL NAME every NEXT_MS PERIOD_MS coalesce|skip [INPUT_URL...]
+            lifeos control schedule create DB WORKFLOW_URL NAME edits INPUT_URL...
+            lifeos control schedule create DB WORKFLOW_URL NAME network [INPUT_URL...]
             lifeos control schedule tick DB RULE_URL [--network-restored]
             lifeos control schedule watch DB RULE_URL SECONDS
             lifeos control schedule review DB RULE_URL
@@ -107,11 +118,12 @@ extension ControlCommand {
             return
         }
         guard args.count >= 3 else { throw ToolFailure.usage }
+        let identity = try ResourceCommand.fileIdentity(url(args[1]), folder: false)
         let engine = ControlScheduler(library: try open(args[1], write: args[0] != "review"))
         let host = ControlSchedules(scheduler: engine)
         let base = try pin(args[2])
         switch (args[0], args.count) {
-        case ("create", 6...):
+        case ("create", 5...):
             var tail = args.dropFirst(5)
             let trigger: ControlTrigger
             switch args[4] {
@@ -145,7 +157,7 @@ extension ControlCommand {
                                      grants: plan.requiredTools.map { $0.agent.uuidString + "/" + $0.tool }.sorted(),
                                      excerpts: plan.excerpts, assignments: Dictionary(uniqueKeysWithValues:
                                         plan.assignments.map { ($0.key.uuidString, $0.value) }), recovered: plan.recovered)
-            let hash = try checksum(review)
+            let hash = try copyChecksum("schedule", review, file: args[1], identity: identity)
             if args[0] == "review" { return try json(CLIReview(sha256: hash, preview: review)) }
             guard let seconds = Int(args[3]), let count = Int(args[4]), (1...86_400).contains(seconds),
                   args[5] == "--review", args[6] == hash, args[7] == "--read", args[8] == "--write"

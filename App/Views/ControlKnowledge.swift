@@ -16,7 +16,7 @@ struct ControlKnowledge: View {
 
     var body: some View {
         KnowledgePane(resources: resources, onChange: onChange, onOpen: onOpen)
-            .id(ObjectIdentifier(resources))
+            .id(resources.knowledgeEpoch)
     }
 }
 
@@ -311,10 +311,12 @@ private struct KnowledgePane: View {
     }
 
     private func chooseFolder(name: String, space: Space, updating: KnowledgeBinding? = nil) {
+        let epoch = resources.knowledgeEpoch
         perform(reading: true) {
             guard let directory = await FilePanels.folder(tr("Choose the Markdown or JSON folder to preview."))
             else { return }
             try Task.checkCancellation()
+            guard resources.knowledgeEpoch == epoch else { throw KnowledgeError.stalePreview }
             let value = try await resources.stage(directory: directory, name: name, space: space, updating: updating)
             try show(value)
         }

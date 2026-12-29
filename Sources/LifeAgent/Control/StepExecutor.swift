@@ -145,7 +145,7 @@ struct StepExecutor: Sendable {
         func execute() async throws {
             switch node.kind {
             case .agent:
-                guard let worker, !material.inputs.isEmpty,
+                guard let worker, worker.format != .evidence || !material.inputs.isEmpty,
                       material.inputs.allSatisfy({ !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
                 else { throw ControlFailure.invalidScope }
                 if worker.profile.provider == .source { try await compare() }
@@ -178,7 +178,7 @@ struct StepExecutor: Sendable {
             guard let worker, host.approval.tools.contains(ToolGrant(agent: worker.id, tool: call.name)),
                   session.definitions.contains(where: { $0.id == call.name }) else { throw ControlFailure.toolDenied }
             var receipt = try proposed(.tool, name: call.name, payload: call.arguments,
-                                       bytes: material.bytes + call.arguments.count)
+                                       bytes: material.sourceBytes + call.arguments.count)
             try await host.journal.reserve(receipt, scope: material.scope)
             do {
                 try host.permit.check()
@@ -204,7 +204,8 @@ struct StepExecutor: Sendable {
         }
 
         private func compare() async throws {
-            var receipt = try proposed(.comparison, name: "lifeos.source", payload: controlData(material.inputs))
+            var receipt = try proposed(.comparison, name: "lifeos.source", payload: controlData(material.inputs),
+                                       bytes: material.sourceBytes)
             try await host.journal.reserve(receipt, scope: material.scope)
             do {
                 let (product, bytes) = try await report([])
@@ -322,7 +323,8 @@ struct StepExecutor: Sendable {
                     ? "List each citable source once in original order. For each, copy an exact contiguous quote as statement, with a single citation for that source. No paraphrases, prefixes or quotation marks."
                     : ""
                 let job = [agent.task, node.instruction, quoteRule].filter { !$0.isEmpty }.joined(separator: "\n")
-                let request = ModelRequest(role: agent.role, task: job, inputs: material.inputs, tools: tools, toolResults: results)
+                let request = ModelRequest(role: agent.role, task: job, inputs: material.inputs, tools: tools,
+                                           toolResults: results, format: agent.format, jsonKeys: agent.jsonKeys ?? [])
                 let prepared = try ModelGateway().prepare(profile: agent.profile, request: request)
                 let bytes = request.inputs.reduce(0) { $0 + $1.text.utf8.count } + results.reduce(0) { $0 + $1.utf8.count }
                 guard bytes <= agent.environment.maxInputBytes else { throw ControlFailure.budgetExceeded }
@@ -340,18 +342,31 @@ struct StepExecutor: Sendable {
                     try host.permit.check()
                     receipt.usage = reply.usage
                     receipt.resultDigest = digest(reply.receipt)
-                    receipt.outputBytes = try controlData(reply.findings).count +
-                        reply.toolCalls.reduce(0) { $0 + $1.arguments.count }
+                    if let document = reply.document { receipt.outputBytes = document.utf8.count }
+                    else {
+                        receipt.outputBytes = try controlData(reply.findings).count +
+                            reply.toolCalls.reduce(0) { $0 + $1.arguments.count }
+                    }
                     receipt.state = .completed
                     receipt.finishedMS = controlTime()
                     try receipt.validate()
                     if reply.toolCalls.isEmpty {
-                        guard !reply.findings.isEmpty else { throw ModelError(.invalidResponse) }
-                        let (product, _) = try await report(reply.findings)
+                        let product: StepProduct
+                        if agent.format == .evidence {
+                            guard !reply.findings.isEmpty, reply.document == nil else { throw ModelError(.invalidResponse) }
+                            (product, _) = try await report(reply.findings)
+                        } else {
+                            guard let body = reply.document, reply.findings.isEmpty else { throw ModelError(.invalidResponse) }
+                            try AgentOutputFormat.validateDocument(body, as: agent.format, jsonKeys: request.jsonKeys)
+                            let fields = ["outputFormat": agent.format.rawValue, "facts": "unverified",
+                                          "model": agent.profile.model, "provider": agent.profile.provider.rawValue]
+                            product = try await output(kind: ControlKind.result,
+                                content: Content(title: node.name, text: body, fields: fields), sources: material.sources)
+                        }
                         try await host.journal.complete(node, receipt: receipt, scope: material.scope, product: product)
                         return
                     }
-                    guard reply.findings.isEmpty, reply.toolCalls.count <= 8, !tools.isEmpty,
+                    guard reply.document == nil, reply.findings.isEmpty, reply.toolCalls.count <= 8, !tools.isEmpty,
                           reply.toolCalls.allSatisfy({ call in tools.contains { $0.name == call.name } })
                     else { throw ControlFailure.toolDenied }
                     try await host.journal.settled(receipt)

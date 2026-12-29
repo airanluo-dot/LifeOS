@@ -37,10 +37,16 @@ public struct ModelGateway: Sendable {
                                       credentialScope: credentialScope)
             let parser = Mutex(ChatResponse(prepared))
             try await send(op, authorize: authorize) { bytes in
-                let delta = try parser.withLock { try $0.feed(bytes) }
+                let delta = try parser.withLock { reply in
+                    do { return try reply.feed(bytes) }
+                    catch let issue as ModelError { throw reply.deliveryFailure(issue) }
+                }
                 if !delta.isEmpty && !Task.isCancelled { stream(delta) }
             }
-            let (result, delta) = try parser.withLock { try $0.finish() }
+            let (result, delta) = try parser.withLock { reply in
+                do { return try reply.finish() }
+                catch let issue as ModelError { throw reply.deliveryFailure(issue) }
+            }
             guard !Task.isCancelled else { throw ModelError(.outcomeUnknown) }
             if !delta.isEmpty { stream(delta) }
             return result

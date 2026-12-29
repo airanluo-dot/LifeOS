@@ -89,6 +89,18 @@ public enum ControlExchange {
             for item in items {
                 guard case let .object(entry) = item, entry["version"] == .literal("1")
                 else { throw ExchangeError.unsupportedVersion }
+                if key == "runs", let snapshot = entry["toolBindings"] {
+                    guard case let .array(bindings) = snapshot else { throw ExchangeError.malformed }
+                    for binding in bindings {
+                        guard case let .object(wrapper) = binding, wrapper["version"] == .literal("1") else {
+                            throw ExchangeError.unsupportedVersion
+                        }
+                    }
+                }
+                if key == "artifacts", case let .object(record) = entry["record"],
+                   let schema = record["schema"], schema != .literal("1") {
+                    throw ExchangeError.unsupportedVersion
+                }
             }
         }
         var remaining = ExchangeBudget.maximumValues
@@ -108,6 +120,22 @@ enum ExchangeValue: Equatable {
         "privatekey", "apitoken", "token", "clientsecret", "secretkey", "sessioncookie", "accesskey"
     ]
 
+    /// Match the checker's NFKD + letter/number policy on Unicode scalars.
+    /// Character-based filtering would keep invisible marks inside a letter.
+    private static func fieldName(_ key: String) -> String {
+        if key.utf8.allSatisfy({ $0 < 128 }) {
+            return key.lowercased().filter { $0.isLetter || $0.isNumber }
+        }
+        let text = key.decomposedStringWithCompatibilityMapping.lowercased()
+        return String(text.unicodeScalars.filter { scalar in
+            switch scalar.properties.generalCategory {
+            case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
+                 .decimalNumber, .letterNumber, .otherNumber: true
+            default: false
+            }
+        })
+    }
+
     func inspect(depth: Int = 0, remaining: inout Int) throws {
         guard depth <= ExchangeBudget.maximumDepth, remaining > 0 else { throw ExchangeError.quota }
         remaining -= 1
@@ -117,8 +145,7 @@ enum ExchangeValue: Equatable {
             for (key, value) in values {
                 guard key.utf8.count <= 512 else { throw ExchangeError.quota }
                 guard !key.utf8.contains(0) else { throw ExchangeError.malformed }
-                let normalized = key.lowercased().filter { $0.isLetter || $0.isNumber }
-                guard !Self.secrets.contains(normalized) else { throw ExchangeError.sensitive }
+                guard !Self.secrets.contains(Self.fieldName(key)) else { throw ExchangeError.sensitive }
                 try value.inspect(depth: depth + 1, remaining: &remaining)
             }
         case let .array(values):

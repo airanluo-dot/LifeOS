@@ -1323,3 +1323,64 @@
 "Only agents in this library copy using the same provider and URL share a key. Keys are excluded from exports." = "Only agents in this library copy using the same provider and URL share a key. Keys are excluded from exports.";
 "Remove this library copy’s key for this provider and URL. To revoke the token, also contact the provider." = "Remove this library copy’s key for this provider and URL. To revoke the token, also contact the provider.";
 "Save a Bearer token for this provider and URL in this library copy. The new key immediately replaces the existing one." = "Save a Bearer token for this provider and URL in this library copy. The new key immediately replaces the existing one.";
+
+// Agent Control Center
+"Cited evidence report" = "Cited evidence report";
+"Describe the expected output in Task. Generated documents and JSON are unverified." = "Describe the expected output in Task. Generated documents and JSON are unverified.";
+"Markdown document" = "Markdown document";
+"Output type" = "Output type";
+
+// Agent Control Center
+"Findings require an evidence review. Select Output Text for Markdown or JSON." = "Findings require an evidence review. Select Output Text for Markdown or JSON.";
+"Only mapped text is passed. For citations, assign sources or use References." = "Only mapped text is passed. For citations, assign sources or use References.";
+"Pass the source count without forwarding the excerpts." = "Pass the source count without forwarding the excerpts.";
+"Tool arguments are fixed. Use References to assign sources to a tool." = "Tool arguments are fixed. Use References to assign sources to a tool.";
+
+// Agent Control Center
+"Runs remaining" = "Runs remaining";
+"Sleep or Pause Running Tasks switches automatic runs to waiting for approval." = "Sleep or Pause Running Tasks switches automatic runs to waiting for approval.";
+
+// Agent Control Center
+"Control Archive" = "Control Archive";
+"Locate Source Item in Super Timeline" = "Locate Source Item in Super Timeline";
+"Locate Source Item in World Tree" = "Locate Source Item in World Tree";
+"Open in Agent Control Center" = "Open in Agent Control Center";
+"Schedule" = "Schedule";
+"Some tools are unavailable. Enable them or remove them from this Agent." = "Some tools are unavailable. Enable them or remove them from this Agent.";
+"Step Output" = "Step Output";
+"Unverified" = "Unverified";
+"Workflow Run" = "Workflow Run";
+
+// Agent Control Center
+"Assign sources or connect a References input to this step." = "Assign sources or connect a References input to this step.";
+"Tool and selection steps accept References or Order Only." = "Tool and selection steps accept References or Order Only.";
+
+// Agent Control Center
+"Adds a Qwen3 instruction. The service may ignore it. Changing models clears this option." = "Adds a Qwen3 instruction. The service may ignore it. Changing models clears this option.";
+"Ask Qwen3 to skip reasoning (/no_think)" = "Ask Qwen3 to skip reasoning (/no_think)";
+
+// Agent Control Center
+"Require every incoming branch" = "Require every incoming branch";
+"When this is off, one matching branch is enough. A failed dependency always blocks the step." = "When this is off, one matching branch is enough. A failed dependency always blocks the step.";
+
+// Agent Control Center
+"Control Center" = "Control Center";
+
+// Agent Control Center
+"Enter keys separated by commas to require exactly those text fields. Leave blank for any JSON object." = "Enter keys separated by commas to require exactly those text fields. Leave blank for any JSON object.";
+"JSON text fields" = "JSON text fields";
+"Select a JSON field declared by the upstream Agent." = "Select a JSON field declared by the upstream Agent.";
+"Use up to 16 distinct names of 1–64 letters (A–Z, a–z), digits or underscores. Start with a letter or underscore." = "Use up to 16 distinct names of 1–64 letters (A–Z, a–z), digits or underscores. Start with a letter or underscore.";
+
+// Agent Control Center
+"The tool definition changed. Restore the original version or start a new run with the current tools." = "The tool definition changed. Restore the original version or start a new run with the current tools.";
+
+// Agent Control Center
+"Open Output · %@" = "Open Output · %@";
+
+// Agent Control Center
+"Review three new Agents with these local model settings. Their sources, tools and requests need separate approval." = "Review three new Agents with these local model settings. Their sources, tools and requests need separate approval.";
+"Try This Model in Study Review…" = "Try This Model in Study Review…";
+
+// Agent Control Center
+"No directly assigned sources" = "No directly assigned sources";

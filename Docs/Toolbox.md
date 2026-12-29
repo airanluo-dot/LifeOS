@@ -171,6 +171,7 @@ func queryAfterReview(
 - `open` 只保留明确点名且启用的工具。`expected` 必须是本次请求允许的那组准确版本，包含安装代次。传入 `reviewed` 可以同时约束目录版本和物理副本。已打开的会话在每次请求前后都检查创建时的目录固定版本。输入限定同库 1 至 64 个互异的固定引用。权限还要与 Agent 空间、节点分配和工具能力取交集。打开资料库、选择目录或恢复旧档案都不会新建会话。
 - `runtime()` 的 `openSessions` 和 `activeRequests` 是当前宿主的瞬时计数。`await session.usage` 含正在执行的工具名、剩余次数、总响应字节余额、到期时间和关闭状态。历史以持久运行记录为准。
 - `await session.revoke()` 停止单次会话。`await registry.revokeAll()` 撤销该目录实例当前所有会话及正在申请的旧会话。使用 `disable(id)` 可持久停用一个工具，重新 `enable(id, approving: grants)` 需重新批准。禁止撤权后切换工具绕过拒绝。
+- 管理工具请使用“停用”或“卸载”。如果误把整个工具登记记录放入回收站，请先恢复该记录。永久清空后库内会保留擦除标记，原库无法再使用该登记标识，初始内置工具权限也不会复活。请用清空前的备份恢复到单独的资料库，再核对工具和授权。
 - `install` 也负责升级。使用 `rollback(id, to: version, approving: grants)` 从同库历史选回已知版本。每次升级、回退、重新启用或安装产生新代次。`uninstall(id)` 将扩展移出可用目录，保留其清单历史和摘要。已安装扩展上限 32 个，单库保留最多 128 个登记 ID，每个 ID 最多 256 个发布版摘要。
 - `ToolboxError` 的清单错误包括 `malformedManifest`、`incompatibleAPI`、`versionConflict`、`damagedCatalog`。运行错误包括 `permissionDenied`、`unavailable`、`invalidArguments`、`quotaExceeded`、`timeout`、`revoked`、`changed` 和 `invalidResponse`。并发提交与取消还可能返回 `LibraryError` 或 `CancellationError`。
 
@@ -190,6 +191,8 @@ func queryAfterReview(
 | `lifeos_evidence` | `index` 和可选的 `budget`。根来源、共同来源、循环、证据缺口及反证均返回批准序号。核验事实状态保持 `unverified` |
 
 模型的 `nextPage` 只在同一会话内有效，继续查询时将它作为 `page` 并重复其余参数。不得用 URL、UUID、旧会话游标或自定义范围替代输入序号。`ToolResult.references` 保留本次来源和命中的固定引用。`bytes` 与 `digest` 对应返回给模型的 JSON 文字。线上的 MCP 响应还包括协议封装，按完整响应扣除字节额度。两套调用都需要检查上限和失权，不能自动给模型扩大范围。
+
+导入的关系名或核验标签可能包含自由文本。模型只会收到宿主认识的关系类型和核验状态。未知关系以 `other` 表示，未知核验状态以 `unverified` 表示。此规则同样适用于多跳路径中的每一条关系。受信 MCP 客户端在明确获批的范围内仍可取得原始标签。
 
 ## 绑定及更新知识库
 
@@ -231,7 +234,7 @@ func confirm(_ preview: KnowledgePreview, selected: Set<UUID>, in library: Libra
 ### 文件和网络范围
 
 - 支持 UTF-8 Markdown、MD 与 JSON，要求原生解析器能完整建立定位表。每件最多 1 MiB，每次最多 16 MiB。最多 256 个文档、256 个库内目录，包含绑定根目录。相对路径最多 16 段、2,048 个 UTF-8 字节。目录扫描最多检查 16,384 个条目。拒绝越界路径、符号链接、硬链接、特殊文件、别名和包，跳过隐藏条目。实际文件读取通过已打开的父目录逐层解析，读前读后检查文件状态。
-- 远程只支持 GitHub.com 公开仓库。审批须展示精确 owner、repository、ref、子目录和目的地 `api.github.com`。只发只读 GET，先把 ref 固定到提交，再读树和入选文件后端的 blob，不发本地正文、认证令牌或系统书签。分支可用斜线分段，最多 8 段。子目录只在宿主筛选，不拼入网络路径。宿主逐次复核授权，拒绝重定向、截断的树、对象 ID 或长度不匹配的响应。请求都通过 [模型网络隔离层](Providers.md) 的仓库专用操作。
+- 远程只支持 GitHub.com 公开仓库。审批须展示精确 owner、repository、ref、子目录和目的地 `api.github.com`。只发只读 GET，先把 ref 固定到提交，再读树和入选文件对应的 blob，不发本地正文、认证令牌或系统书签。分支可用斜线分段，最多 8 段。子目录只在宿主按 UTF-8 原始字节筛选，不拼入网络路径。显示相同但编码不同的 Git 目录必须分别授权。宿主逐次复核授权，拒绝重定向、截断的树、对象 ID 或长度不匹配的响应。请求都通过 [模型网络隔离层](Providers.md) 的仓库专用操作。
 - 提交描述与单个 blob 的 JSON 各限 2 MiB，递归树 JSON 限 8 MiB、16,384 项。未认证的 GitHub API 有服务端限流。限流、断网、超限或权限过期时不提交半份结果。大库或私有仓库可选择本机已检出的资料子目录。不会自动读取 SSH、Git、GitHub CLI 或 Keychain 的登录信息。
 - 收到的 SHA 与大小用于检查同一批响应是否关联到预定对象。保存原件时使用 LifeCore 的 SHA-256。这里不验证 Git 提交签名、仓库所有权或资料真实性。请在预览中自行核对外部文本是否包含不应保存的内容。
 
@@ -256,6 +259,34 @@ python3 Tools/test_control_resources.py "$(swift build --show-bin-path)/lifeos"
 swift test --filter ControlResourcesTests
 ```
 
+默认测试使用隔离库和合成资料，不访问公网。覆盖两个 MCP 版本、模型序号投影、工具安装及撤权、跨进程版本冲突、重复请求、源文件更改、历史证据、图形视图共用的资料投影、完整资料包恢复及分叉。CLI 测试还在首次运行前和人工审批期间分别停用并重新启用工具，检查旧确认失效，重新批准后已完成的工具只保留一张回执。
+
 如果已安装 Python MCP SDK，可用 `python3 Tools/test_control_resources.py "$(swift build --show-bin-path)/lifeos" --sdk` 增测真实命令行和第三方客户端握手、三项工具发现、分页、阅读与独立扩展调用。
 
-测试使用隔离库和合成资料，覆盖两个 MCP 版本、送给模型的序号投影、安装与撤权、跨连接版本冲突、重复请求、源文件更改、历史证据、图形视图共用的资料投影、完整资料包恢复及分叉。GitHub 测试使用合成响应验证 URL、提交、目录树和 blob 的处理，未联系真实账号或公开服务。原生 UI、网络沙盒、Keychain 和实际第三方客户端的结果以本次独立验收报告为准。
+GitHub 单元测试使用合成响应。若允许访问 `api.github.com`，可单独执行下列命令。该选项明确批准两次只读访问，分别用于预览和提交前复核。每次读取公开仓库 `airanluo-dot/LifeOS` 的基线提交 `e6625a1b3826fa2f9e945ec2cec53d6cd95c7f41`、目录树和 `Examples/Extensions/Reading` 的两个合成 JSON 文件。脚本先核对主机、范围和两个已知 SHA-256，随后在临时库逐件用 `lifeos_read` 复核正文，最后解除绑定。不会发送令牌或本地正文。网络受限或 GitHub 限流时该项可能无法完成。
+
+```sh
+python3 Tools/test_control_resources.py "$(swift build --show-bin-path)/lifeos" --public-github
+```
+
+### 0.3.0 开发实测记录
+
+2026-12-29 在 Debian 13 x86_64、Swift 6.2.3、Python 3.12.14 上使用同一份 Debug 命令行程序完成下列实测。该次构建的 `lifeos` SHA-256 为 `d38c23be7e2f5d726e5043b9b714052d17763fa9abbe879a15dd2d5c84fcc907`。这是开发期间的二进制指纹，后续构建会变化。
+
+| 范围 | 实际操作与结果 |
+| --- | --- |
+| 本机隔离库 | `--sdk` 运行 68 条成功命令和 38 条预期拒绝。拒绝必须以受控错误退出。另经独立标准输入输出管道发送 4 帧 MCP，确认未选资料不可读、选中资料可读、另一进程停用工具后旧会话返回 1001。没有访问外部资料源。 |
+| 运行恢复 | 首次运行前和人工审批中分别停用并重新启用搜索工具。CLI 预览中的 `catalogRevision` 随目录版本变化，旧摘要两次均被拒绝。重新复核后任务完成，已完成工具步骤的回执保持不变，尝试次数为 1。 |
+| 开放格式 | 真实安装、升级、回退和卸载示例扩展。原始 JSON 按字节保留，YAML、Markdown、CSV、ZIP 导出后能提取相同清单。多扩展包需要显式选项，包中其他内容改变后旧批准失效。 |
+| 第三方 MCP 客户端 | Python SDK 1.29.0 协商 `2025-11-25`。另在独立目录用 SDK 2.4.1 调用同一脚本的 `verify_sdk`，协商 `2026-07-28`。两者都发现 3 项获准工具，完成两页搜索、正文读取和示例扩展调用，得到两行匹配。 |
+| 公开远端只读 | 单独运行 `--public-github`，11 条命令成功。分别批准预览和提交前复核，两次均从同一公开提交读取目录树和两个合成文件。检查原始字节和导入后 `lifeos_read` 的正文摘要，再解除绑定，绑定列表为空。 |
+
+公开样例的 `article.json` SHA-256 为 `577065cc871ca40bd5449a7a70ab92d489d843392241a1b332f7fef3e90279fe`，`manifest.json` 为 `9e33ef76d6fbba7d222b37f2dd4716265f5020e0ee8c0c47834577a55342b760`。可用以下命令从本地 Git 基线核对。
+
+```sh
+for file in article.json manifest.json; do
+    git show "e6625a1b3826fa2f9e945ec2cec53d6cd95c7f41:Examples/Extensions/Reading/$file" | shasum -a 256
+done
+```
+
+以上记录只覆盖工具、资料库和调度器的命令行联调。macOS 图形界面、系统授权窗口、XPC 网络隔离和 Keychain 需在 Mac 上另行验收。公开样例只验证无凭据的读取，未测试私有仓库登录、任何写入或推送。

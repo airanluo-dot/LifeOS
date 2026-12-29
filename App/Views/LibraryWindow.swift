@@ -187,11 +187,11 @@ struct LibraryWindow: View {
                 .accessibilityIdentifier("control.activity")
             }
             if workspace.context.browsing != .control {
-            Button { workspace.context.inspector.toggle() } label: {
-                Label(tr("Inspector"), systemImage: "sidebar.trailing")
-            }
-            .help(workspace.context.inspector ? tr("Hide Inspector") : tr("Show Inspector"))
-            .accessibilityIdentifier("library.inspector")
+                Button { workspace.context.inspector.toggle() } label: {
+                    Label(tr("Inspector"), systemImage: "sidebar.trailing")
+                }
+                .help(workspace.context.inspector ? tr("Hide Inspector") : tr("Show Inspector"))
+                .accessibilityIdentifier("library.inspector")
             }
         }
     }
@@ -280,7 +280,8 @@ private struct LibrarySidebar: View {
     private func group(_ title: String, _ destinations: [Destination]) -> some View {
         Section(title) {
             ForEach(destinations) { destination in
-                Label(destination.title, systemImage: destination.symbol)
+                Label(destination == .control ? tr("Control Center") : destination.title, systemImage: destination.symbol)
+                    .accessibilityLabel(destination.title)
                     .tag(destination)
                     .accessibilityIdentifier("sidebar.\(destination.rawValue)")
             }

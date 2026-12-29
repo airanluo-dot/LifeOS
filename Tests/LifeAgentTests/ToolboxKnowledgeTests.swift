@@ -20,6 +20,24 @@ private func call(_ session: ToolSession, query: String) async throws -> ToolRes
 
 @Suite("Knowledge snapshots, local-first provenance and explicit sync")
 struct ToolboxKnowledgeTests {
+    @Test func sourceVisibilityAndDepthRespectByteSeparators() throws {
+        let manager = FileManager.default
+        let root = try directory(manager.temporaryDirectory, UUID().uuidString)
+        defer { try? manager.removeItem(at: root) }
+        try save("HIDDEN", to: root, as: ".\u{301}hidden.md")
+        let hidden = try directory(root, ".\u{301}folder")
+        try save("HIDDEN", to: hidden, as: "article.json")
+        try save("Visible", to: root, as: "visible.md")
+        var reader = DirectorySource()
+        let source = try reader.snapshot(root)
+        #expect(source.documents.map(\.path) == ["visible.md"])
+        #expect(source.skipped == 2)
+        #expect(SourcePath.parent("lessons/\u{301}topic.md") == "lessons")
+        #expect(!SourcePath.valid(String(repeating: "a/\u{301}", count: 16) + "topic.md"))
+        let decoratedSeparator = "docs\\\u{301}nested"
+        #expect(!SourcePath.validLabel(decoratedSeparator))
+    }
+
     @Test func directoryToExactReferenceReviewAndPortableRecovery() async throws {
         let f = try await ReviewFixture.make()
         defer { f.close() }
@@ -278,6 +296,8 @@ private actor GitHubFixture {
             if variation == .unicodeDirectories {
                 nodes.append(["path": "Caf\u{e9}/Topic.md", "mode": "100644", "type": "blob",
                               "sha": blob, "size": data.count])
+                nodes.append(["path": "Caf\u{e9}/.\u{301}hidden.md", "mode": "100644", "type": "blob",
+                              "sha": String(repeating: "e", count: 40), "size": data.count])
                 nodes.append(["path": "Cafe\u{301}/Other.md", "mode": "100644", "type": "blob",
                               "sha": String(repeating: "d", count: 40), "size": data.count])
             }

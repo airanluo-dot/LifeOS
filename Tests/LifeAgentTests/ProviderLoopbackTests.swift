@@ -1,6 +1,9 @@
 import Dispatch
 import Foundation
 import Synchronization
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import Testing
 @testable import LifeAgent
 #if os(Linux)
@@ -45,6 +48,11 @@ private struct LoopbackFixture {
     }
 
     func release() { close(descriptor) }
+
+    var hasPendingConnection: Bool {
+        var ready = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
+        return poll(&ready, 1, 0) > 0 && (ready.revents & Int16(POLLIN)) != 0
+    }
 
     var profile: ModelProfile { ModelProfile(provider: .lmStudio, endpoint: endpoint, model: "local-mock", timeoutSeconds: 10) }
 
@@ -188,6 +196,8 @@ struct ProviderLoopbackTests {
         for (status, expected) in [
             (307, ModelError(.redirectDenied, httpStatus: 307)),
             (401, ModelError(.rejected, httpStatus: 401)),
+            (408, ModelError(.outcomeUnknown, httpStatus: 408)),
+            (409, ModelError(.outcomeUnknown, httpStatus: 409)),
             (429, ModelError(.rateLimited, httpStatus: 429, retryAfterSeconds: 4)),
             (503, ModelError(.outcomeUnknown, httpStatus: 503))
         ] {
@@ -202,6 +212,97 @@ struct ProviderLoopbackTests {
         }
     }
 
+    @Test func concurrentRedirectDecisionsNeverReachTheSecondService() async throws {
+        let prohibited = try LoopbackFixture()
+        defer { prohibited.release() }
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for status in [301, 302, 303, 307, 308] {
+                group.addTask {
+                    let fixture = try LoopbackFixture()
+                    let headers = ["Location: \(prohibited.endpoint)/blocked"]
+                    _ = fixture.serve(status: status, headers: headers, first: Data("PRIVATE".utf8))
+                    let gateway = ModelGateway()
+                    let preview = try gateway.prepare(profile: fixture.profile, request: ProviderFixture.request())
+                    let issue = ModelError(.redirectDenied, httpStatus: status)
+                    await #expect(throws: issue) { try await gateway.perform(preview, authorize: {}) }
+                }
+            }
+            try await group.waitForAll()
+        }
+        let missing = try LoopbackFixture()
+        _ = missing.serve(status: 307, first: Data())
+        await #expect(throws: ModelError(.redirectDenied, httpStatus: 307)) {
+            try await ModelGateway().discover(profile: missing.profile, authorize: {})
+        }
+        #expect(!prohibited.hasPendingConnection)
+    }
+
+    @Test func cancellingWhileRedirectBodyFinishesLeavesTheSessionUsable() async throws {
+        let prohibited = try LoopbackFixture()
+        defer { prohibited.release() }
+        let first = try LoopbackFixture()
+        let gateway = ModelGateway()
+        let preview = try gateway.prepare(profile: first.profile, request: ProviderFixture.request())
+        let gate = DispatchSemaphore(value: 0)
+        defer { gate.signal() }
+        let requests = first.serve(status: 307, headers: ["Location: \(prohibited.endpoint)/blocked"],
+                                   first: Data("body".utf8), second: Data("end".utf8), gate: gate)
+        let pending = Task { try await gateway.perform(preview, authorize: {}) }
+        var iterator = requests.makeAsyncIterator()
+        _ = try #require(await iterator.next())
+        gate.signal()
+        pending.cancel()
+        do {
+            _ = try await pending.value
+            Issue.record("A cancelled or rejected redirect must not succeed.")
+        } catch let issue as ModelError {
+            #expect(issue.kind == .outcomeUnknown || issue.kind == .redirectDenied)
+        }
+
+        let fresh = try LoopbackFixture()
+        _ = fresh.serve(first: Data(#"{"data":[{"id":"available"}]}"#.utf8))
+        let models = try await gateway.discover(profile: fresh.profile, authorize: {})
+        #expect(models == ["available"])
+        #expect(!prohibited.hasPendingConnection)
+    }
+
+    @Test func rateLimitDelaysRespectUnitsAndSchedulerLimits() async throws {
+        let gateway = ModelGateway()
+        for (header, delay) in [
+            ("Retry-After: Sun, 06 Nov 1994 08:49:37 GMT", 0),
+            ("retry-after-ms: 1501", 2),
+            ("Retry-After: 900000", 604_800)
+        ] {
+            let server = try LoopbackFixture()
+            let prepared = try gateway.prepare(profile: server.profile, request: ProviderFixture.request())
+            _ = server.serve(status: 429, headers: [header], first: Data("NEVER COPY".utf8))
+            let issue = ModelError(.rateLimited, httpStatus: 429, retryAfterSeconds: delay)
+            await #expect(throws: issue) { try await gateway.perform(prepared, authorize: {}) }
+        }
+    }
+
+    @Test func malformedPartialAndCompleteResponsesHaveDifferentRecoveryRules() async throws {
+        let gateway = ModelGateway()
+        let invalid = try ProviderFixture.event(#"{"findings":[]}"#, finish: true) + "data: [DONE]\n\n"
+        let limited = #"data: {"error":{"code":"rate_limit_exceeded","retry_after":23,"message":"PRIVATE"}}"# + "\n\n"
+        let partial = try ProviderFixture.event(#"{"findings":["#)
+        let hidden = #"data: {"choices":[{"delta":{"reasoning_content":"hidden"}}]}"# + "\n\n"
+        let noTrailer = try ProviderFixture.event(ProviderFixture.response, finish: true)
+        for (body, issue) in [
+            (partial + "data: {broken\n\n", ModelError(.outcomeUnknown)),
+            (noTrailer + "data: {broken\n\n", ModelError(.outcomeUnknown)),
+            (partial + limited, ModelError(.outcomeUnknown)),
+            (hidden + limited, ModelError(.outcomeUnknown)),
+            (invalid, ModelError(.invalidResponse)),
+            (limited, ModelError(.rateLimited, retryAfterSeconds: 23))
+        ] {
+            let server = try LoopbackFixture()
+            let prepared = try gateway.prepare(profile: server.profile, request: ProviderFixture.request())
+            _ = server.serve(headers: ["Content-Type: text/event-stream"], first: Data(body.utf8))
+            await #expect(throws: issue) { try await gateway.perform(prepared, authorize: {}) }
+        }
+    }
+
     @Test func preflightRejectionAndConnectionFailureAreDistinct() async throws {
         let reserved = try LoopbackFixture(listening: false)
         defer { reserved.release() }
@@ -210,7 +311,36 @@ struct ProviderLoopbackTests {
         await #expect(throws: ReviewError.revoked) {
             try await gateway.perform(prepared, authorize: { throw ReviewError.revoked })
         }
-        await #expect(throws: ModelError(.offline)) { try await gateway.perform(prepared, authorize: {}) }
+        #if os(macOS)
+        let clock = ContinuousClock()
+        let start = clock.now
+        #endif
+        do {
+            _ = try await gateway.perform(prepared, authorize: {})
+            Issue.record("An unlistened socket cannot produce a reply.")
+        } catch let error as ModelError {
+            // Darwin can silently drop SYNs on a bound, unlistened socket. If no
+            // refusal arrived before the deadline, the POST must stay unresolved.
+            #if os(macOS)
+            if error.kind == .outcomeUnknown {
+                #expect(start.duration(to: clock.now) >= .seconds(reserved.profile.timeoutSeconds - 1))
+                return
+            }
+            #endif
+            #expect(error == ModelError(.offline))
+        }
+    }
+
+    @Test func offlineNeedsPositiveEvidenceBeforeAutomaticRetry() {
+        for code in [URLError.Code.cannotConnectToHost, .cannotFindHost, .dnsLookupFailed, .notConnectedToInternet] {
+            #expect(DirectTransport.failureKind(code, posting: true, responded: false, sent: 0) == .offline)
+            #expect(DirectTransport.failureKind(code, posting: true, responded: true, sent: 0) == .outcomeUnknown)
+            #expect(DirectTransport.failureKind(code, posting: true, responded: false, sent: 1) == .outcomeUnknown)
+            #expect(DirectTransport.failureKind(code, posting: true, responded: false, sent: -1) == .outcomeUnknown)
+        }
+        for code in [URLError.Code.timedOut, .cancelled, .networkConnectionLost] {
+            #expect(DirectTransport.failureKind(code, posting: true, responded: false, sent: 0) == .outcomeUnknown)
+        }
     }
 
     @Test func cancellationAfterDispatchCannotBeRetriedAsOffline() async throws {

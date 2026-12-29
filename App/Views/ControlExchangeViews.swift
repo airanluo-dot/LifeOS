@@ -30,16 +30,7 @@ private struct ControlBundleContents: View {
             DisclosureGroup {
                 VStack(alignment: .leading, spacing: 9) {
                     ForEach(graph.nodes) { node in
-                        Label(node.name, systemImage: node.kind.editorSymbol).font(.subheadline.bold())
-                        Text(verbatim: node.editorSummary(value.agents))
-                        if !node.instruction.isEmpty { Text(verbatim: node.instruction) }
-                        if node.kind == .tool { Text(verbatim: node.arguments).font(.caption.monospaced()) }
-                        ForEach(graph.edges.filter { $0.to == node.id }) { edge in
-                            if let prior = graph.nodes.first(where: { $0.id == edge.from }) {
-                                Text(verbatim: prior.name + " · " + edge.route.editorTitle + " · " + edge.mapping.editorTitle)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
+                        ControlStepPlan(node: node, graph: graph, agents: value.agents)
                     }
                     ControlBudgetView(budget: graph.budget)
                 }.padding(.top, 8)
@@ -144,7 +135,9 @@ struct ControlExportSheet: View {
                 ForEach(ExchangeFormat.allCases, id: \.rawValue) { item in
                     Text(verbatim: item == .markdown ? "Markdown" : item.rawValue.uppercased()).tag(item)
                 }
-            }.pickerStyle(.segmented).accessibilityIdentifier("control.format")
+            }
+            .pickerStyle(.segmented).labelsHidden()
+            .accessibilityIdentifier("control.format")
             Text(tr("The file is unencrypted. Check instructions, service URLs, pinned references, receipts and any output text before sharing. No active grants or Keychain credentials are included."))
             Divider()
             ControlBundleContents(value: value)

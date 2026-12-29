@@ -48,8 +48,8 @@ actor WorkerSlots {
     }
 }
 
-/// A node is ready when every input port is settled and at least one edge is
-/// live. Branches suppressed by a predicate propagate "skipped"; failures
+/// A node waits for every predecessor, then evaluates any/all branch selection.
+/// Branches suppressed by a predicate propagate "skipped"; failures
 /// block their descendants and do not masquerade as a false condition.
 private struct WorkflowDriver: Sendable {
     let executor: StepExecutor
@@ -61,6 +61,35 @@ private struct WorkflowDriver: Sendable {
     private struct Finished: Sendable {
         let node: WorkflowNode
         let error: ExecutionIssue?
+    }
+
+    /// A decision is actionable only if the host can display its exact values.
+    /// Do not reserve a call or create a human receipt before actual approval.
+    private func requestDecision(_ node: WorkflowNode, in run: WorkflowRun) async throws -> String? {
+        do {
+            let material = try await plan.material(for: node, in: run)
+            try Task.checkCancellation()
+            try await journal.write("human.requested", scope: material.scope) { current in
+                guard material.bytes <= current.budget.maxBytes - current.spend.bytes else {
+                    throw ControlFailure.budgetExceeded
+                }
+                try current.change(node.id) { $0.state = .awaitingApproval }
+            }
+            return nil
+        } catch let error as ControlFailure where error == .invalidScope || error == .invalidMapping || error == .budgetExceeded {
+            // Pause, cancellation and revocation take priority. Use a checked
+            // write, including the permit check inside the final transaction.
+            try Task.checkCancellation()
+            try permit.check()
+            try await journal.write("step.failed") { current in
+                try current.change(node.id) { step in
+                    step.state = .failed
+                    step.error = error.rawValue
+                    step.finishedMS = controlTime()
+                }
+            }
+            return error.rawValue
+        }
     }
 
     func drive() async throws -> SavedRun {
@@ -77,7 +106,7 @@ private struct WorkflowDriver: Sendable {
                             guard run.step(node.id)?.state == .queued else { continue }
                             let edges = plan.graph.incoming[node.id] ?? []
                             guard edges.allSatisfy({ run.step($0.from)?.state.finished == true }) else { continue }
-                            if !edges.isEmpty && !edges.contains(where: { plan.isActive($0, in: run) }) {
+                            if !run.acceptsInputs(for: node, edges: edges) {
                                 try await journal.write("branch.skipped") { current in
                                     try current.change(node.id) {
                                         $0.state = .skipped
@@ -88,9 +117,7 @@ private struct WorkflowDriver: Sendable {
                             }
                             if node.kind == .approval {
                                 guard gate == node.id else {
-                                    try await journal.write("human.requested") { current in
-                                        try current.change(node.id) { $0.state = .awaitingApproval }
-                                    }
+                                    if let code = try await requestDecision(node, in: run), failure == nil { failure = code }
                                     continue
                                 }
                                 gate = nil
@@ -163,6 +190,7 @@ public actor ControlScheduler {
     private var pending: [UUID: Pending] = [:]
     private var active: [UUID: Active] = [:]
     private var stopped = false
+    private var reviewGeneration = UUID()
 
     public init(library: Library, gateway: ModelGateway = ModelGateway()) {
         store = ControlStore(library: library)
@@ -207,6 +235,7 @@ public actor ControlScheduler {
     }
 
     public func preview(_ base: Reference, validFor: TimeInterval = 600) async throws -> ControlTicket {
+        let generation = reviewGeneration
         guard !stopped, active[base.object] == nil, (1...3_600).contains(validFor)
         else { throw ControlFailure.busy }
         let saved = try await store.run(base.object)
@@ -215,8 +244,10 @@ public actor ControlScheduler {
         guard run.unsettled.isEmpty else { throw ControlFailure.reconciliationRequired }
         guard run.canRetry else { throw ControlFailure.blocked }
         guard (run.retryMS ?? 0) <= controlTime() else { throw ControlFailure.rateLimited }
-        let plan = try await ControlPlan.make(store: store, registry: registry, workflow: run.workflow, inputs: run.inputs)
+        let plan = try await ControlPlan.make(store: store, registry: registry, workflow: run.workflow,
+                                              inputs: run.inputs, resuming: run)
         let ticket = try await plan.review(saved, expires: .now.addingTimeInterval(validFor))
+        guard generation == reviewGeneration else { throw ControlFailure.revoked }
         guard !stopped, active[base.object] == nil else { throw ControlFailure.busy }
         pending = pending.filter { $0.value.ticket.expires > Date() && $0.value.deadline > .now }
         guard pending.count < 64 else { throw ControlFailure.busy }
@@ -268,7 +299,18 @@ public actor ControlScheduler {
                 let code = permit.timedOut ? ControlFailure.timedOut.rawValue : ControlFailure.revoked.rawValue
                 return try await Task { try await journal.finish(failure: code) }.value
             }
-            return try await driver.drive()
+            do { return try await driver.drive() }
+            catch LibraryError.conflict {
+                // A separate host may already have checkpointed this exact
+                // attempt. Never overwrite it or claim a later attempt.
+                // The observer cancels this job when a peer records recovery.
+                // Read that checkpoint in a fresh, read-only task just like the
+                // final write above, without inheriting cancelled task state.
+                let updated = try await Task { [store] in try await store.run(id) }.value
+                guard updated.value.approvalID == actual.id, updated.value.state != .running
+                else { throw ControlFailure.stalePreview }
+                return updated
+            }
         }
         active[id] = Active(permit: permit, job: job)
         let timeout = Task {
@@ -278,7 +320,25 @@ public actor ControlScheduler {
                 job.cancel()
             } catch { /* finished */ }
         }
-        defer { active[id] = nil; timeout.cancel(); permit.token.revoke() }
+        let observer = Task {
+            var stamp: Int64?
+            do {
+                while !Task.isCancelled {
+                    try await Task.sleep(for: .milliseconds(400))
+                    stamp = try await journal.observe(since: stamp)
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                permit.stop(.paused)
+                job.cancel()
+            }
+        }
+        defer {
+            active[id] = nil
+            timeout.cancel()
+            observer.cancel()
+            permit.token.revoke()
+        }
         return try await withTaskCancellationHandler {
             try await job.value
         } onCancel: {
@@ -377,6 +437,7 @@ public actor ControlScheduler {
     }
 
     public func stopAll(pause: Bool = false) async {
+        reviewGeneration = UUID()
         pending.removeAll()
         let jobs = Array(active.values)
         for worker in jobs {

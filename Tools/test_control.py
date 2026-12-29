@@ -100,6 +100,34 @@ def local_service(server, weights, temp):
         stdout.close()
 
 
+@contextlib.contextmanager
+def lm_studio(lms, weights, evidence):
+    """Opt-in isolated LM Studio instance. Never stop a server already running."""
+    def launch(*args, read=False):
+        proc = subprocess.run([str(lms), *args], stdin=subprocess.DEVNULL, capture_output=True, timeout=150)
+        require(proc.returncode == 0, f"LM Studio command failed: {args[0]}")
+        return json.loads(proc.stdout) if read else None
+
+    active = launch("ps", "--json", read=True)
+    require(len(active) == 1 and active[0].get("identifier") == MODEL, "load only the approved lifeos-qwen model")
+    current = active[0]
+    require(current["type"] == "llm" and current["sizeBytes"] == weights.stat().st_size
+            and current["path"].split("/")[-1] == weights.name, "LM Studio model metadata mismatch")
+    require(launch("server", "status", "--json", read=True).get("running") is False,
+            "this test needs a separate idle LM Studio server")
+    evidence["model"] = {key: current.get(key) for key in
+                         ("identifier", "modelKey", "contextLength", "quantization", "engine", "parallel")}
+    launch("server", "start", "--bind", "127.0.0.1", "--port", "1234")
+    try:
+        discovery = control("models", "list", "lmStudio", ENDPOINT)
+        found = control("models", "list", "lmStudio", ENDPOINT, "--confirm", discovery["sha256"])
+        require(MODEL in found, "LM Studio model discovery")
+        print("Verified LM Studio discovery on the numeric loopback address.", flush=True)
+        yield
+    finally:
+        launch("server", "stop")
+
+
 def run_pass(db, run, live, trace, negative=False):
     review = control("preview", db, run["ref"])
     preview = review["preview"]
@@ -159,7 +187,8 @@ def check_run(db, result, live, trace, output, evidence):
     require(index["version"] == 1 and len(index["entries"]) > 0, "citation index")
     require(report["links"][:3] == run["inputs"], "pinned citations")
     evidence["modelFindings"] = []
-    for finding, fragment in zip(index["entries"], report["fragments"], strict=True):
+    require(len(index["entries"]) == len(report["fragments"]), "each finding must have exactly one fragment")
+    for finding, fragment in zip(index["entries"], report["fragments"]):
         require(finding["fragment"] == fragment["id"], "anchor identity")
         require(all(0 < n <= 3 for n in finding["citations"]), "citation range")
         if finding["origin"] == "model":
@@ -190,16 +219,23 @@ def check_run(db, result, live, trace, output, evidence):
 
 
 def drive(args, temp):
-    live = bool(args.server)
+    executable = args.lms or args.server
+    live = bool(executable)
     setup = ["sample", temp / "Study"]
     evidence = {"provider": "source"}
     if live:
-        require(args.server.is_absolute() and args.weights and args.weights.is_absolute(), "use absolute paths")
+        require(executable.is_absolute() and args.weights and args.weights.is_absolute(), "use absolute paths")
         require(sha(args.weights) == WEIGHTS_SHA, "use only the verified synthetic-test model")
         with socket.socket() as port:
             port.bind(("127.0.0.1", 1234))  # The first attempt must fail before connection.
         setup += ["--local", MODEL, ENDPOINT]
-        evidence.update(provider="llama.cpp b7348 loopback", serverSHA256=sha(args.server), weightsSHA256=WEIGHTS_SHA)
+        if args.lms:
+            setup += ["--qwen-no-think"]
+            evidence["qwenNoThink"] = True
+        evidence.update(provider="LM Studio loopback" if args.lms else "llama.cpp loopback",
+                        weightsSHA256=WEIGHTS_SHA)
+        if args.server:
+            evidence.update(serverSHA256=sha(args.server))
     first = control(*setup)
     db = temp / "Study/LifeOS.sqlite"
     trace = []
@@ -212,7 +248,8 @@ def drive(args, temp):
         evidence["offlineFailures"] = len(failures)
         print("Offline checkpoint saved before server launch", flush=True)
         current = failed
-        server = local_service(args.server, args.weights, temp)
+        server = (lm_studio(args.lms, args.weights, evidence) if args.lms
+                  else local_service(args.server, args.weights, temp))
     else:
         current = first
         server = contextlib.nullcontext()
@@ -235,11 +272,13 @@ def drive(args, temp):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("executable", type=Path)
-    p.add_argument("--server", type=Path)
+    engines = p.add_mutually_exclusive_group()
+    engines.add_argument("--server", type=Path)
+    engines.add_argument("--lms", type=Path, help="Opt in to a separate LM Studio instance with the HTTP server stopped")
     p.add_argument("--weights", type=Path)
     p.add_argument("--record", type=Path)
     opts = p.parse_args()
     BIN = opts.executable.resolve(strict=True)
-    require(bool(opts.server) == bool(opts.weights), "specify both --server and --weights")
+    require(bool(opts.server or opts.lms) == bool(opts.weights), "specify exactly one server and its --weights")
     with tempfile.TemporaryDirectory(prefix="lifeos-control-") as scratch:
         drive(opts, Path(scratch))

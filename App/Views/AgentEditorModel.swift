@@ -5,7 +5,16 @@ private struct AgentModelGatewayKey: EnvironmentKey {
     static let defaultValue = ModelGateway()
 }
 
+private struct ConnectionEpochKey: EnvironmentKey {
+    static let defaultValue = UUID()
+}
+
 extension EnvironmentValues {
+    var connectionEpoch: UUID {
+        get { self[ConnectionEpochKey.self] }
+        set { self[ConnectionEpochKey.self] = newValue }
+    }
+
     var agentModelGateway: ModelGateway {
         get { self[AgentModelGatewayKey.self] }
         set { self[AgentModelGatewayKey.self] = newValue }
@@ -23,7 +32,7 @@ extension ModelProvider {
     }
 }
 
-private extension ModelResponseFormat {
+extension ModelResponseFormat {
     var agentTitle: String {
         switch self {
         case .jsonSchema: "JSON Schema"
@@ -36,6 +45,7 @@ private extension ModelResponseFormat {
 struct AgentEditorModel: View {
     @Binding var draft: AgentDraft
     @Environment(\.agentModelGateway) private var gateway
+    @Environment(\.connectionEpoch) private var connectionEpoch
     @State private var intent: ConnectionAction?
     @State private var credentialStatus: String?
     @State private var available: Bool?
@@ -77,6 +87,10 @@ struct AgentEditorModel: View {
                 settings
             }
         }
+        .onChange(of: connectionEpoch) { _, _ in
+            intent = nil
+            credentialStatus = nil
+        }
         .onChange(of: draft.profile.endpoint) { _, _ in credentialStatus = nil }
         .onChange(of: draft.profile.provider) { _, _ in credentialStatus = nil; available = nil }
         .sheet(item: $intent) { action in
@@ -116,6 +130,12 @@ struct AgentEditorModel: View {
             }
         }
         .accessibilityIdentifier("agent.format")
+        Toggle(tr("Ask Qwen3 to skip reasoning (/no_think)"), isOn: Binding(
+            get: { draft.value.profile.qwenNoThink == true },
+            set: { draft.value.profile.qwenNoThink = $0 ? true : nil }
+        ))
+        .help(tr("Adds a Qwen3 instruction. The service may ignore it. Changing models clears this option."))
+        .accessibilityIdentifier("agent.qwenNoThink")
         Text(tr("Choose a format the service supports. Switching models clears the price fields under Limits."))
             .font(.callout).foregroundStyle(.secondary)
     }

@@ -7,7 +7,7 @@ struct ExchangeYAML {
     private struct Line {
         let indent: Int
         let body: String
-        var sequence: Bool { body == "-" || body.hasPrefix("- ") }
+        var sequence: Bool { body == "-" || body.utf8.starts(with: [45, 32]) }
     }
 
     private var lines: ArraySlice<Line>
@@ -49,14 +49,16 @@ struct ExchangeYAML {
         }) else { throw ExchangeError.malformed }
         var lines: [Line] = []
         for raw in try ExchangeValue.lines(text) {
-            let body = raw.drop(while: { $0 == " " })
-            guard !body.isEmpty, body.first != "#" else { continue }
-            let indent = raw.utf8.count - body.utf8.count
+            // A combining mark at the start of a scalar can form a single
+            // Swift Character with the preceding space. Syntax is ASCII.
+            let body = raw.utf8.drop(while: { $0 == 32 })
+            guard !body.isEmpty, body.first != 35 else { continue }
+            let indent = raw.utf8.count - body.count
             guard indent <= 2 * ExchangeBudget.maximumDepth else { throw ExchangeError.quota }
-            let line = Line(indent: indent, body: String(body))
+            let line = Line(indent: indent, body: String(decoding: body, as: UTF8.self))
             // Normalize the common "- id: ..." spelling to a nested block.
-            if line.body.hasPrefix("- ") {
-                let rest = String(body.dropFirst(2))
+            if line.body.utf8.starts(with: [45, 32]) {
+                let rest = String(decoding: body.dropFirst(2), as: UTF8.self)
                 if try pair(rest) != nil {
                     lines.append(Line(indent: indent, body: "-"))
                     lines.append(Line(indent: indent + 2, body: rest))
@@ -89,7 +91,7 @@ struct ExchangeYAML {
             let raw: String
             if line.sequence {
                 key = ""
-                raw = String(line.body.dropFirst(2))
+                raw = String(decoding: line.body.utf8.dropFirst(2), as: UTF8.self)
             } else {
                 guard let pair = try Self.pair(line.body) else { throw ExchangeError.malformed }
                 (key, raw) = pair

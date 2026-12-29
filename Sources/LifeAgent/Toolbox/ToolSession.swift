@@ -51,9 +51,12 @@ public actor ToolSession {
         self.inputs = inputs
         self.attempts = maxCalls
         let builtins = Set(definitions.compactMap { ScopedReadTool(rawValue: $0.id) })
+        let checkpoint = CommitConstraints(current: catalog.map { [$0] } ?? [],
+                                           absent: catalog == nil ? [registry.catalogRef.object] : [])
         scoped = try ScopedToolSession(library: library, inputs: inputs, tools: builtins,
                                        extensions: definitions.filter { !$0.isBuiltin },
-                                       maxCalls: maxCalls, maxBytes: maxBytes, validFor: validFor)
+                                       maxCalls: maxCalls, maxBytes: maxBytes, validFor: validFor,
+                                       catalog: checkpoint)
     }
 
     public var usage: ToolSessionUsage {

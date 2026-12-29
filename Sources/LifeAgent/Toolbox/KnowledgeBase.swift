@@ -142,6 +142,7 @@ private struct Baseline: Sendable {
 public actor KnowledgeBase {
     private let library: Library
     private let fetch: RepositoryFetch
+    private nonisolated let lifetime = ReviewPermit(expires: .distantFuture)
 
     public init(library: Library) {
         self.library = library
@@ -156,10 +157,27 @@ public actor KnowledgeBase {
         self.fetch = fetch
     }
 
+    /// Synchronously invalidate this instance and every staged preview, including
+    /// copies held by other windows. A subsequent session uses a new KnowledgeBase.
+    public nonisolated func close() { lifetime.revoke() }
+
+    /// Include detached bindings in the owner-side CLI confirmation baseline.
+    /// An unrelated write must not invalidate review or change the receipt key.
+    public func latestEnrollment(named name: String) async throws -> Reference? {
+        var offset = 0
+        while true {
+            try lifetime.check()
+            let rows = try await library.list(kind: BindingData.kind, limit: 128, offset: offset)
+            if let record = rows.first(where: { $0.content.title == name }) { return record.ref }
+            if rows.count < 128 { return nil }
+            offset += rows.count
+        }
+    }
+
     public func bindings() async throws -> [KnowledgeBinding] {
         var offset = 0, seen = Set<UUID>(), values = [KnowledgeBinding]()
         while true {
-            try Task.checkCancellation()
+            try lifetime.check()
             let records = try await library.list(kind: BindingData.kind, limit: 128, offset: offset)
             for record in records where record.content.fields["binding"] == "active" && seen.insert(record.id).inserted {
                 let data = try BindingData.decode(record)
@@ -174,7 +192,9 @@ public actor KnowledgeBase {
 
     public func preview(directory: URL, name: String, space: Space = .study,
                         updating: Reference? = nil) async throws -> KnowledgePreview {
+        try lifetime.check()
         let base = try await baseline(name: name, space: space, github: nil, updating: updating)
+        try lifetime.check()
         var scan = DirectorySource()
         let source = try scan.snapshot(directory)
         return try await stage(source, name: name, base: base)
@@ -182,11 +202,13 @@ public actor KnowledgeBase {
 
     public func preview(github: GitHubSource, name: String, space: Space = .study,
                         updating: Reference? = nil, authorize: @escaping ModelAuthorization) async throws -> KnowledgePreview {
+        try lifetime.check()
         let base = try await baseline(name: name, space: space, github: github, updating: updating)
-        let source = try await github.snapshot(fetch: fetch) { [library] in
-            try Task.checkCancellation()
+        let source = try await github.snapshot(fetch: fetch) { [library, lifetime] in
+            try lifetime.check()
             if let updating, try await library.latest(updating).ref != updating { throw KnowledgeError.stalePreview }
             try await authorize()
+            try lifetime.check()
         }
         return try await stage(source, name: name, base: base)
     }
@@ -194,13 +216,14 @@ public actor KnowledgeBase {
     /// A stale preview cannot re-enable a detached binding. File originals, folder
     /// placement, old versions and the detach event remain available to the owner.
     public func detach(_ binding: Reference) async throws {
+        try lifetime.check()
         let record = try await library.latest(binding)
         guard binding == record.ref else { throw KnowledgeError.stalePreview }
         _ = try BindingData.decode(record)
         var content = record.content
         content.fields["binding"] = "detached"
         try await library.commit([.revise(base: binding, content: content)], reason: "knowledge.detach",
-                                 beforeCommit: { try Task.checkCancellation() })
+                                 beforeCommit: { [lifetime] in try lifetime.check() })
     }
 
     private func baseline(name: String, space: Space, github: GitHubSource?,
@@ -298,10 +321,12 @@ public actor KnowledgeBase {
             items.append(KnowledgeItem(id: UUID(), path: entry.path, bytes: 0, sourceDigest: nil, text: "", state: .missing,
                                        previous: previous.ref, match: .none, issue: nil, slot: slot, proposal: nil))
         }
+        try lifetime.check()
         let expires = Date.now.addingTimeInterval(600)
         return KnowledgePreview(id: UUID(), name: name, space: state.space, github: state.github,
                                 commitSHA: source.commitSHA, skipped: source.skipped, items: items, expires: expires,
-                                library: library, permit: ReviewPermit(expires: expires), prior: base, folders: folders)
+                                library: library, permit: ReviewPermit(expires: expires, parent: lifetime),
+                                prior: base, folders: folders)
     }
 }
 
@@ -388,6 +413,7 @@ extension KnowledgeBase {
     @discardableResult
     public func commit(_ preview: KnowledgePreview, selected: Set<UUID>,
                        request: UUID? = nil) async throws -> KnowledgeSync {
+        try lifetime.check()
         guard library === preview.library else { throw KnowledgeError.stalePreview }
         let permit = preview.permit
         try permit.check()
@@ -474,7 +500,10 @@ extension KnowledgeBase {
         }
         let result = try await library.commit(changes, originals: originals, reason: "knowledge.sync",
                                               request: request ?? preview.id,
-                                              beforeCommit: { try permit.check() })
+                                              beforeCommit: { [lifetime] in
+                                                  try lifetime.check()
+                                                  try permit.check()
+                                              })
         guard let record = result.last else { throw KnowledgeError.damagedBinding }
         let folder = result.first(where: { $0.id == root.pin.object })?.ref ?? root.current?.ref ?? root.pin
         return KnowledgeSync(binding: state.summary(record, folder: folder), records: Array(result.prefix(approved.count)))

@@ -79,6 +79,24 @@ struct ExchangeTests {
         #expect(ExchangeFormat(pathExtension: "rtf") == nil)
     }
 
+    @Test func yamlSequenceSpaceDoesNotConsumeTheFirstCombiningMark() throws {
+        let mark = "\u{0301}start"
+        let text = """
+        format: org.lifeos.control
+        version: 1
+        agents:
+        - version: 1
+          tags:
+          - \(mark)
+        workflows: []
+        tools: []
+        runs: []
+        artifacts: []
+        """
+        let data = try ControlExchange.decode(Data(text.utf8), as: .yaml)
+        #expect(data.range(of: Data(mark.utf8)) != nil)
+    }
+
     @Test func invalidEnvelopeOrSecretsNeverLeaveTheCodec() throws {
         for mutation in [
             (#""version":1"#, #""version":true"#), (#""version":1"#, #""version":1.0"#),
@@ -86,6 +104,11 @@ struct ExchangeTests {
             (#""version":1"#, #""version":1,"\u00e9":1,"e\u0301":2"#),
             (#""name":"=2+2""#, #""api-key":"synthetic""#), ("title", "PASS_word"), ("title", "accessToken"),
             ("title", "credential"), ("title", "privateKey"), ("title", "keychain"),
+            ("title", "api\u{200d}key"), ("title", "ＡＰＩ＿ＫＥＹ"), ("title", "pass\u{304}word"),
+            (#""charge":null"#, #""toolBindings":[{"version":1.0}]"#),
+            (#""charge":null"#, #""toolBindings":[{"version":2}]"#),
+            (#""charge":null"#, #""toolBindings":[{"manifest":"fixture"}]"#),
+            (#""citations":[1,2]"#, #""record":{"schema":true}"#),
             ("org.lifeos.control", "org.example.other"), ("workflows", "flows"),
             ("1.2e-6", "1e999"), ("1.2e-6", "1e-400"), ("1.2e-6", "01.0"), ("1.2e-6", "NaN"), ("1.2e-6", "1,"),
             ("001", #"\u0000"#), ("001", #"\ud800"#)

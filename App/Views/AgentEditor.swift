@@ -44,7 +44,7 @@ struct AgentEditor: View {
             Divider()
             actions.padding(.horizontal, 20).padding(.vertical, 12)
         }
-        .frame(minWidth: 595, idealWidth: 725, maxWidth: .infinity,
+        .frame(minWidth: 756, idealWidth: 790, maxWidth: .infinity,
                minHeight: 435, idealHeight: 590, maxHeight: .infinity)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("agent.editor")
@@ -91,12 +91,32 @@ struct AgentEditor: View {
         Section {
             LabeledContent(tr("Model"), value: draft.profile.usesNetwork
                            ? draft.profile.model : draft.profile.provider.agentTitle)
-            Toggle(tr("Require one exact quotation per original source"), isOn: Binding(
-                get: { draft.value.verbatimEvidence == true },
-                set: { draft.value.verbatimEvidence = $0 ? true : nil }
-            ))
+            Picker(tr("Output type"), selection: Binding(
+                get: { draft.value.format },
+                set: { draft.chooseOutput($0) }
+            )) {
+                ForEach(AgentOutputFormat.allCases, id: \.self) { format in Text(format.controlTitle).tag(format) }
+            }
             .disabled(draft.profile.provider == .source)
-            .accessibilityIdentifier("agent.verbatim")
+            .accessibilityIdentifier("agent.outputFormat")
+            if draft.value.format == .evidence {
+                Toggle(tr("Require one exact quotation per original source"), isOn: Binding(
+                    get: { draft.value.verbatimEvidence == true },
+                    set: { draft.value.verbatimEvidence = $0 ? true : nil }
+                ))
+                .disabled(draft.profile.provider == .source)
+                .accessibilityIdentifier("agent.verbatim")
+            } else {
+                if draft.value.format == .json {
+                    TextField(tr("JSON text fields"), text: $draft.jsonKeyList, prompt: Text(verbatim: "excerpt,topic"))
+                        .font(.body.monospaced())
+                        .accessibilityIdentifier("agent.jsonKeys")
+                    Text(tr("Enter keys separated by commas to require exactly those text fields. Leave blank for any JSON object."))
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                Text(tr("Describe the expected output in Task. Generated documents and JSON are unverified."))
+                    .font(.callout).foregroundStyle(.secondary)
+            }
             LabeledContent(tr("Pinned memory"), value: String(draft.value.memory.count))
             LabeledContent(tr("Selected tools"), value: String(draft.value.tools.count))
         } footer: {
@@ -280,7 +300,7 @@ private enum AgentTab: String, CaseIterable {
 private extension AgentDraft.Issue {
     var section: AgentTab {
         switch self {
-        case .name, .role, .task, .invalid: .instructions
+        case .name, .role, .task, .jsonKeys, .invalid: .instructions
         case .endpoint, .model, .connection: .model
         case .scope: .sources
         case .tools: .tools
@@ -293,6 +313,7 @@ private extension AgentDraft.Issue {
         case .name: tr("Enter a name up to 256 UTF-8 bytes.")
         case .role: tr("Enter a role up to 8,192 UTF-8 bytes.")
         case .task: tr("Enter a task up to 8,192 UTF-8 bytes.")
+        case .jsonKeys: tr("Use up to 16 distinct names of 1–64 letters (A–Z, a–z), digits or underscores. Start with a letter or underscore.")
         case .model: tr("Enter a valid model ID.")
         case .endpoint: tr("Check the provider and service URL.")
         case .connection: tr("Review and allow this connection under Model.")

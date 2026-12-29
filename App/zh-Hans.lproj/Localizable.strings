@@ -1323,3 +1323,64 @@
 "Only agents in this library copy using the same provider and URL share a key. Keys are excluded from exports." = "只有本资料库副本中使用相同提供商和地址的智能体共用密钥。导出不含密钥。";
 "Remove this library copy’s key for this provider and URL. To revoke the token, also contact the provider." = "移除本资料库副本中此提供商和地址的密钥。若需撤销令牌，请同时在提供商处操作。";
 "Save a Bearer token for this provider and URL in this library copy. The new key immediately replaces the existing one." = "为本资料库副本中的此提供商和地址保存 Bearer 令牌。新密钥立即替换现有密钥。";
+
+// Agent Control Center
+"Cited evidence report" = "引证报告";
+"Describe the expected output in Task. Generated documents and JSON are unverified." = "请在「任务」中说明期望的输出内容。模型生成的文档和 JSON 均未经核实。";
+"Markdown document" = "Markdown 文档";
+"Output type" = "输出类型";
+
+// Agent Control Center
+"Findings require an evidence review. Select Output Text for Markdown or JSON." = "仅引证报告包含核对结果。Markdown 或 JSON 请选「输出正文」。";
+"Only mapped text is passed. For citations, assign sources or use References." = "仅传递映射后的文本。如需引用，请分配来源或选择「引用」。";
+"Pass the source count without forwarding the excerpts." = "传递来源数量，不传递摘录原文。";
+"Tool arguments are fixed. Use References to assign sources to a tool." = "工具参数固定。请用「引用」向工具分配来源。";
+
+// Agent Control Center
+"Runs remaining" = "剩余运行次数";
+"Sleep or Pause Running Tasks switches automatic runs to waiting for approval." = "休眠或暂停运行中的任务后，自动运行会改为等待审批。";
+
+// Agent Control Center
+"Control Archive" = "控制文档归档";
+"Locate Source Item in Super Timeline" = "在超级时间线定位原始资料";
+"Locate Source Item in World Tree" = "在世界树定位原始资料";
+"Open in Agent Control Center" = "在智能体控制中心打开";
+"Schedule" = "计划";
+"Some tools are unavailable. Enable them or remove them from this Agent." = "部分工具不可用。请启用这些工具，或从当前智能体的工具列表中移除它们。";
+"Step Output" = "步骤产物";
+"Unverified" = "未经核实";
+"Workflow Run" = "工作流运行";
+
+// Agent Control Center
+"Assign sources or connect a References input to this step." = "请为此步骤指定资料，或接入一条“引用”连线。";
+"Tool and selection steps accept References or Order Only." = "工具和保存选择步骤只接受“引用”或“仅依赖顺序”。";
+
+// Agent Control Center
+"Adds a Qwen3 instruction. The service may ignore it. Changing models clears this option." = "添加一条 Qwen3 指令。服务可能忽略它。切换模型后会清除此选项。";
+"Ask Qwen3 to skip reasoning (/no_think)" = "请求 Qwen3 跳过推理（/no_think）";
+
+// Agent Control Center
+"Require every incoming branch" = "要求所有输入分支成立";
+"When this is off, one matching branch is enough. A failed dependency always blocks the step." = "关闭时，只要有一条分支命中即可继续。依赖步骤失败时会一直等待。";
+
+// Agent Control Center
+"Control Center" = "智能体控制中心";
+
+// Agent Control Center
+"Enter keys separated by commas to require exactly those text fields. Leave blank for any JSON object." = "用逗号分隔字段名。设置后，输出只能包含这些文本字段。留空则接受任意 JSON 对象。";
+"JSON text fields" = "JSON 文本字段";
+"Select a JSON field declared by the upstream Agent." = "请选择上游智能体声明的 JSON 字段。";
+"Use up to 16 distinct names of 1–64 letters (A–Z, a–z), digits or underscores. Start with a letter or underscore." = "最多填写 16 个不同的字段名。每个名称限 1–64 个英文字母、数字或下划线，须以字母或下划线开头。";
+
+// Agent Control Center
+"The tool definition changed. Restore the original version or start a new run with the current tools." = "工具定义已变更。请恢复原版本，或使用当前工具新建运行。";
+
+// Agent Control Center
+"Open Output · %@" = "打开产物 · %@";
+
+// Agent Control Center
+"Review three new Agents with these local model settings. Their sources, tools and requests need separate approval." = "核对三位采用此本机模型配置的新智能体。它们的资料、工具和请求仍须分别批准。";
+"Try This Model in Study Review…" = "用此模型体验学习复盘…";
+
+// Agent Control Center
+"No directly assigned sources" = "无直接分配的来源";

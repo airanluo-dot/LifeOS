@@ -29,7 +29,18 @@ struct WorkflowDraft {
 
     init(_ value: WorkflowDefinition) {
         self.value = value
+        self.value.nodes = value.nodes.map(Self.editorNode)
         selection = value.nodes.first.map { .node($0.id) }
+    }
+
+    /// Only a fixed tool step has an argument editor. Never carry an
+    /// invisible, previously typed invocation into the saved definition.
+    private static func editorNode(_ node: WorkflowNode) -> WorkflowNode {
+        guard node.kind != .tool else { return node }
+        var result = node
+        result.tool = ""
+        result.arguments = "{}"
+        return result
     }
 
     var canUndo: Bool { !earlier.isEmpty }
@@ -92,6 +103,7 @@ struct WorkflowDraft {
     mutating func update(_ node: WorkflowNode) {
         guard let i = value.nodes.firstIndex(where: { $0.id == node.id }) else { return }
         let old = value.nodes[i]
+        let node = Self.editorNode(node)
         let text = [\WorkflowNode.name, \.instruction, \.operand, \.arguments].first {
             old[keyPath: $0] != node[keyPath: $0]
         }
@@ -122,7 +134,7 @@ struct WorkflowDraft {
         let source = sourceID.flatMap { self.node($0) }
         guard sourceID == nil || (source != nil && canConnect), !child || source != nil,
               mapping != .findings || source?.kind == .agent else { return nil }
-        var next = node
+        var next = Self.editorNode(node)
         let point = firstSpace(after: source)
         next.x = point.x
         next.y = point.y

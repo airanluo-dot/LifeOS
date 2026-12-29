@@ -1,6 +1,16 @@
 import Foundation
 import LifeAgent
 
+extension AgentOutputFormat {
+    var controlTitle: String {
+        switch self {
+        case .evidence: tr("Cited evidence report")
+        case .markdown: tr("Markdown document")
+        case .json: tr("JSON object")
+        }
+    }
+}
+
 extension StepState {
     var controlTitle: String {
         switch self {
@@ -54,6 +64,8 @@ func controlExplanation(_ code: String) -> String {
     case "declined": return tr("The request was declined. Start a new task to try again.")
     case "expired", "revoked": return tr("Permission expired or was revoked. Review the remaining work again.")
     case "timedOut", "timeout": return tr("The time limit was reached. Check the receipts before resuming.")
+    case "versionConflict":
+        return tr("The tool definition changed. Restore the original version or start a new run with the current tools.")
     case "toolDenied", "permissionDenied", "invalidArguments":
         return tr("Check tool availability, arguments and permissions for this Agent.")
     case "contextExceeded": return tr("The full request exceeds the model context. Reduce the selection or edit the model limits.")

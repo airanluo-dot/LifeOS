@@ -35,6 +35,7 @@ extension ControlCommand {
     Run without approval flags for a review. Check its sha256, tools, capabilities and exact input order.
     FILE accepts tool JSON and control bundles in JSON, YAML, Markdown, CSV or ZIP.
     Use --tool NAME to pick one extension from a bundle. No other definitions are installed.
+    If tools.enableRequired is returned, review and approve tools enable separately.
     PIN is a pinned lifeos:// URL. Use one-based index in a call file and the approved ref in MCP.
     Only the approved mcp command consumes stdin. Never give the MCP client the host approval channel.
     """

@@ -36,6 +36,14 @@ final class ControlCenterUITests: XCTestCase {
             }
             element.click()
         }
+        @MainActor func mode(_ key: String, title: String) throws {
+            let tabs = try require("control.runMode")
+            let match = NSPredicate(format: "identifier == %@ OR title == %@ OR label == %@",
+                                    "control.mode." + key, title, title)
+            let tab = tabs.descendants(matching: .any).matching(match).firstMatch
+            guard tab.waitForExistence(timeout: 8) else { throw Failure.unavailable(key) }
+            tab.click()
+        }
         @MainActor func capture(_ title: String) {
             let photo = XCTAttachment(screenshot: window.screenshot())
             photo.name = title
@@ -59,6 +67,12 @@ final class ControlCenterUITests: XCTestCase {
         XCTAssertFalse(install.isEnabled)
         try press("control.acceptImport")
         try press("control.install")
+        try press("control.editWorkflow")
+        try press("workflow.fit")
+        _ = try require("workflow.tile.condition")
+        capture("Workflow Editor · three agents and branch routes")
+        try press("workflow.cancel")
+        XCTAssertTrue(item("workflow.editor").waitForNonExistence(timeout: 10))
         try press("control.runWorkflow")
         try press("control.exampleInputs")
         try press("control.prepare")
@@ -83,6 +97,14 @@ final class ControlCenterUITests: XCTestCase {
         capture("Control Center · completed and skipped branches")
         try press("control.history")
         try press("control.historyClose")
+        try mode("receipts", title: "回执")
+        let call = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "control.call.")).firstMatch
+        XCTAssertTrue(call.waitForExistence(timeout: 8))
+        capture("Control Center · submitted receipts")
+        try mode("usage", title: "用量")
+        _ = try require("control.usage")
+        capture("Control Center · local comparison budget")
         try press("control.runExport")
         let full = app.menuItems["运行及全部产物…"].firstMatch
         if full.waitForExistence(timeout: 3) { full.click() }
@@ -92,5 +114,34 @@ final class ControlCenterUITests: XCTestCase {
         capture("Control Center · review a full workflow export")
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(item("control.format").waitForNonExistence(timeout: 8))
+        try mode("outputs", title: "产物")
+        let output = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND (label CONTAINS %@ OR title CONTAINS %@)",
+            "control.pin.", "生成引证报告", "生成引证报告")).firstMatch
+        guard output.waitForExistence(timeout: 12) else { throw Failure.unavailable("report output") }
+        capture("Control Center · outputs with fixed revisions")
+        output.click()
+        _ = try require("reader.title.artifact")
+        _ = try require("reader.report")
+        capture("Control Center · report and origin")
+        try press("control.origin")
+        _ = try require("control.completed")
+        try mode("outputs", title: "产物")
+        guard output.waitForExistence(timeout: 12) else { throw Failure.unavailable("return to report") }
+        output.click()
+        let report = try require("reader.report")
+        let citation = report.descendants(matching: .link)
+            .matching(NSPredicate(format: "label == %@", "[1]")).firstMatch
+        guard citation.waitForExistence(timeout: 10) else { throw Failure.unavailable("audio citation") }
+        XCTAssertTrue(citation.identifier.hasPrefix("lifeos://library/"))
+        XCTAssertTrue(citation.identifier.contains("fragment="))
+        if citation.isEnabled { citation.click() }
+        else { citation.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click() }
+        _ = try require("reader.title.audio")
+        let position = try require("reader.location")
+        let text = [position.label, position.title, position.value as? String ?? ""].joined(separator: " ")
+        XCTAssertTrue(text.contains("1:15") && text.contains("1:20"))
+        _ = try require("media.play")
+        capture("Control Center · original second audio clip")
     }
 }

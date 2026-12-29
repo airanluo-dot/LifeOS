@@ -18,6 +18,25 @@ public struct ControlTool: Codable, Equatable, Sendable {
     }
 }
 
+extension WorkflowRun {
+    /// The first approval binds the full graph. Subsequent approvals can grant
+    /// less, but cannot change any definition that could still be invoked.
+    /// Registration generations are local to each approval. Compare the exact
+    /// manifest bytes so rolling back and explicitly reauthorizing is possible.
+    func checkToolBindings(against current: [ToolDefinition], declared: Set<String>? = nil) throws {
+        var frozen = [String: ControlTool]()
+        for item in toolBindings {
+            let id = try item.definition().id
+            guard frozen.updateValue(item, forKey: id) == nil else { throw ControlFailure.invalidRun }
+        }
+        if let declared, Set(frozen.keys) != declared { throw ControlFailure.invalidRun }
+        for tool in current {
+            guard let item = frozen[tool.id] else { throw ControlFailure.invalidRun }
+            guard try item.manifest.utf8.elementsEqual(tool.manifest()) else { throw ToolboxError.versionConflict }
+        }
+    }
+}
+
 /// A read-only snapshot. Foreign library references are kept for provenance;
 /// import never creates a live artifact or trusts a foreign receipt as local.
 public struct ControlArtifact: Codable, Equatable, Sendable {
@@ -30,7 +49,7 @@ public struct ControlArtifact: Codable, Equatable, Sendable {
         try validate()
     }
 
-    func validate() throws {
+    func validate(sourceCount: Int? = nil) throws {
         let data = record.content
         guard version == 1, record.schema == 1, record.space != .restricted,
               [ControlKind.result, "artifact", "selection"].contains(record.kind),
@@ -41,10 +60,7 @@ public struct ControlArtifact: Codable, Equatable, Sendable {
               data.links.allSatisfy({ $0.library == record.library && $0.revision != nil }),
               data.fragments.count <= 10_000, Set(data.fragments.map(\.id)).count == data.fragments.count
         else { throw ControlFailure.invalidExchange }
-        if record.kind == "artifact" {
-            guard let first = data.fragments.first else { throw ControlFailure.invalidExchange }
-            _ = try FindingIndex.sources(for: record.ref(first.id), in: record)
-        }
+        try BundleConsistency.validate(record, sourceCount: sourceCount)
     }
 }
 
@@ -70,33 +86,19 @@ public struct ControlBundle: Codable, Equatable, Sendable {
 
     public func validate() throws {
         guard format == "org.lifeos.control", version == 1 else { throw ControlFailure.unsupportedVersion }
+        guard agents.count <= 256, workflows.count <= 128, tools.count <= 128, runs.count <= 128,
+              artifacts.count <= 4096 else { throw ControlFailure.invalidExchange }
         let definitions = try tools.map { try $0.definition() }
         let ids = agents.map(\.id) + workflows.map(\.id) + runs.map(\.id)
-        guard agents.count <= 256, workflows.count <= 128, tools.count <= 128, runs.count <= 128,
-              artifacts.count <= 4096, !(ids.isEmpty && tools.isEmpty && artifacts.isEmpty),
-              Set(ids).count == ids.count, Set(definitions.map(\.id)).count == tools.count,
+        guard !(ids.isEmpty && tools.isEmpty && artifacts.isEmpty), Set(ids).count == ids.count,
+              Set(definitions.map(\.id)).count == tools.count,
               Set(artifacts.map(\.record.ref)).count == artifacts.count else { throw ControlFailure.invalidExchange }
         for agent in agents { try agent.validate() }
         let byID = Dictionary(uniqueKeysWithValues: agents.map { ($0.id, $0) })
         for graph in workflows {
             try ControlStore.validate(graph, agents: graph.agentIDs.compactMap { byID[$0] })
         }
-        for item in runs {
-            try item.validate(library: item.workflow.library)
-            if let graph = workflows.first(where: { $0.id == item.workflow.object }) {
-                guard graph.name == item.name, graph.budget == item.budget, graph.nodes.map(\.id) == item.steps.map(\.id)
-                else { throw ControlFailure.invalidExchange }
-            }
-        }
-        for item in artifacts {
-            try item.validate()
-            let output = item.record
-            if let run = runs.first(where: { $0.id.uuidString == output.content.fields["runID"] }) {
-                guard run.outputs.contains(output.ref), run.steps.contains(where: {
-                    $0.id.uuidString == output.content.fields["stepID"]
-                }) else { throw ControlFailure.invalidExchange }
-            }
-        }
+        try BundleConsistency.validate(self, definitions: definitions)
     }
 
     public func encoded(as format: ExchangeFormat) throws -> Data {
@@ -119,6 +121,7 @@ public struct ControlImport: Sendable, Identifiable {
     public let checksum: String
     fileprivate let data: Data
     fileprivate let library: Library
+    fileprivate let destinations: [UUID: Reference]
 
     public var needsRebinding: [AgentDefinition] {
         bundle.agents.filter { !$0.pins.isEmpty || $0.profile.isRemote }
@@ -182,7 +185,14 @@ extension ControlStore {
 
     public func reviewImport(_ bytes: Data, as format: ExchangeFormat) throws -> ControlImport {
         let bundle = try ControlBundle.decode(bytes, as: format)
-        return ControlImport(id: UUID(), bundle: bundle, format: format, checksum: digest(bytes), data: bytes, library: library)
+        // Reserve fresh identities in the preview, not on each attempt to
+        // install it. A repeated confirmation then hits the same command receipt.
+        let ids = bundle.agents.map(\.id) + bundle.workflows.map(\.id)
+        let destinations = Dictionary(uniqueKeysWithValues: ids.map {
+            ($0, Reference(library: library.id, object: UUID(), revision: UUID()))
+        })
+        return ControlImport(id: UUID(), bundle: bundle, format: format, checksum: digest(bytes),
+                             data: bytes, library: library, destinations: destinations)
     }
 
     /// One atomic import. All executable definitions get new identities. Local
@@ -200,10 +210,11 @@ extension ControlStore {
                                        "trust": "unverified", "checksum": preview.checksum],
                               original: preview.checksum)
         var changes: [Change] = [.create(id: preview.id, kind: ControlKind.imported, space: .restricted, content: archive)]
-        var agents = [Reference](), workflows = [Reference](), mapping = [UUID: Reference]()
+        var agents = [Reference](), workflows = [Reference]()
+        let mapping = preview.destinations
         for var item in source.agents {
-            let id = item.id, next = UUID(), rev = UUID()
-            item.id = next
+            guard let ref = mapping[item.id], let rev = ref.revision else { throw ControlFailure.invalidExchange }
+            item.id = ref.object
             if !item.pins.isEmpty {
                 item.enabled = false
                 item.memory = []
@@ -211,10 +222,8 @@ extension ControlStore {
             }
             if item.profile.isRemote { item.enabled = false }
             try item.validate(library: library.id)
-            let ref = Reference(library: library.id, object: next, revision: rev)
             agents.append(ref)
-            mapping[id] = ref
-            changes.append(.insert(id: next, revision: rev, kind: ControlKind.agent, space: .restricted,
+            changes.append(.insert(id: item.id, revision: rev, kind: ControlKind.agent, space: .restricted,
                                    content: try Self.agentContent(item)))
         }
         for var graph in source.workflows {
@@ -222,10 +231,10 @@ extension ControlStore {
             for index in graph.nodes.indices {
                 if let id = graph.nodes[index].agentID { graph.nodes[index].agentID = mapping[id]?.object }
             }
-            graph.id = UUID()
+            guard let ref = mapping[graph.id], let rev = ref.revision else { throw ControlFailure.invalidExchange }
+            graph.id = ref.object
             try graph.validate()
-            let rev = UUID()
-            workflows.append(Reference(library: library.id, object: graph.id, revision: rev))
+            workflows.append(ref)
             changes.append(.insert(id: graph.id, revision: rev, kind: ControlKind.workflow, space: .restricted,
                                    content: try Self.workflowContent(graph, links: pins)))
         }

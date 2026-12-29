@@ -28,10 +28,10 @@ struct ControlRunDetail: View {
                 }
                 controls
                 Picker(tr("Run details"), selection: $mode) {
-                    Text(tr("Steps")).tag(0)
-                    Text(tr("Receipts")).tag(1)
-                    Text(tr("Outputs")).tag(2)
-                    Text(tr("Usage")).tag(3)
+                    Text(tr("Steps")).tag(0).accessibilityIdentifier("control.mode.steps")
+                    Text(tr("Receipts")).tag(1).accessibilityIdentifier("control.mode.receipts")
+                    Text(tr("Outputs")).tag(2).accessibilityIdentifier("control.mode.outputs")
+                    Text(tr("Usage")).tag(3).accessibilityIdentifier("control.mode.usage")
                 }
                 .pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("control.runMode")
                 switch mode {
@@ -180,7 +180,9 @@ struct ControlRunDetail: View {
                         .buttonStyle(.plain).accessibilityIdentifier("control.step." + step.id.uuidString)
                         if let output = step.output {
                             Button { nav.open(output) } label: { Image(systemName: "arrow.up.right.square") }
-                                .buttonStyle(.borderless).accessibilityLabel(tr("Open Output"))
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel(fmt("Open Output · %@", step.name))
+                                .accessibilityIdentifier("control.output." + step.id.uuidString)
                         }
                     }
                     if let error = step.error { InlineIssue(text: controlExplanation(error)) }
@@ -219,6 +221,7 @@ struct ControlRunDetail: View {
             if run.receipts.isEmpty { Text(tr("No calls recorded.")).foregroundStyle(.secondary) }
             ForEach(run.receipts.reversed()) { receipt in
                 ControlCallDetail(receipt: receipt, step: run.step(receipt.nodeID)?.name ?? "")
+                    .accessibilityIdentifier("control.call." + receipt.id.uuidString)
                 Divider()
             }
             if let hash = run.approvalDigest {
@@ -244,6 +247,8 @@ struct ControlRunDetail: View {
     private var usage: some View {
         VStack(alignment: .leading, spacing: 14) {
             ControlBudgetView(budget: run.budget, spend: run.spend)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("control.usage")
             Text(tr("Measured usage comes from provider receipts. Estimates use the configured prices. Unknown charges are never shown as zero."))
                 .font(.callout).foregroundStyle(.secondary)
             ForEach(ControlModelTotal.aggregate(run)) { total in
