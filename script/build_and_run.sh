@@ -14,7 +14,7 @@ if [[ $(uname -s) != Darwin || $(uname -m) != arm64 ]] || ! command -v xcodebuil
 fi
 sdk="$(xcrun --sdk macosx --show-sdk-version)"
 if [[ ${sdk%%.*} -lt 27 ]]; then echo "macOS 27 SDK required, found $sdk" >&2; exit 69; fi
-dd="$PWD/DerivedData"
+dd="${LIFEOS_DERIVED_DATA:-$PWD/DerivedData}"
 bundle="$dd/Build/Products/$configuration/LifeOS.app"
 binary="$bundle/Contents/MacOS/LifeOS"
 if [[ "$mode" != --build ]]; then

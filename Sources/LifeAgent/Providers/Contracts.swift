@@ -46,6 +46,12 @@ public struct ModelProfile: Codable, Equatable, Sendable {
 
     public func validate() throws { try check(requireModel: true) }
 
+    /// Display these exact, canonical URLs before approving discovery or changing a Keychain entry.
+    public func serviceURL(chat: Bool) throws -> URL {
+        guard usesNetwork else { throw ModelError(.invalidProfile) }
+        return try ServiceRoot(endpoint, loopbackOnly: provider == .lmStudio).url(forChat: chat)
+    }
+
     func check(requireModel: Bool) throws {
         guard (256...1_048_576).contains(contextTokens), (1...65_536).contains(maxOutputTokens),
               maxOutputTokens < contextTokens, (1...600).contains(timeoutSeconds),
@@ -55,7 +61,8 @@ public struct ModelProfile: Codable, Equatable, Sendable {
         else { throw ModelError(.invalidProfile) }
         switch provider {
         case .apple, .source:
-            guard endpoint.isEmpty, model == (provider == .apple ? "default" : "source")
+            guard endpoint.isEmpty, model == (provider == .apple ? "default" : "source"),
+                  provider != .apple || responseFormat == .jsonSchema
             else { throw ModelError(.invalidProfile) }
         case .lmStudio, .compatible:
             _ = try ServiceRoot(endpoint, loopbackOnly: provider == .lmStudio)
@@ -66,6 +73,7 @@ public struct ModelProfile: Codable, Equatable, Sendable {
         (1...256).contains(value.utf8.count)
             && value == value.trimmingCharacters(in: .whitespacesAndNewlines)
             && value.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil
+            && !value.unicodeScalars.contains(where: { $0.properties.isBidiControl })
     }
 
     func cost(input: Int, output: Int) -> Double? {

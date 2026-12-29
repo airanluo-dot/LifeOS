@@ -13,7 +13,7 @@ func fmt(_ key: String, _ arguments: CVarArg...) -> String {
 
 enum Destination: String, Codable, CaseIterable, Identifiable, Sendable {
     case overview, library, timeline, worldTree, superTimeline, projects, boards, connections
-    case claims, bookmarks, selections, trails, agents, reviews, reports
+    case claims, bookmarks, selections, trails, control, agents, reviews, reports
 
     var id: String { rawValue }
 
@@ -28,6 +28,7 @@ enum Destination: String, Codable, CaseIterable, Identifiable, Sendable {
         case .bookmarks: "bookmark"
         case .selections: "selection"
         case .trails: "trail"
+        case .control: "org.lifeos.control.run"
         case .agents: "run"
         case .reviews: "review"
         case .reports: "artifact"
@@ -48,6 +49,7 @@ enum Destination: String, Codable, CaseIterable, Identifiable, Sendable {
         case .bookmarks: tr("Bookmarks")
         case .selections: tr("Saved Selections")
         case .trails: tr("Trails")
+        case .control: tr("Agent Control Center")
         case .agents: tr("Agent Center")
         case .reviews: tr("Reviews")
         case .reports: tr("Reports")
@@ -68,6 +70,7 @@ enum Destination: String, Codable, CaseIterable, Identifiable, Sendable {
         case .bookmarks: "bookmark"
         case .selections: "rectangle.stack"
         case .trails: "point.topleft.down.to.point.bottomright.curvepath"
+        case .control: "point.3.connected.trianglepath.dotted"
         case .agents: "cpu"
         case .reviews: "checkmark.circle"
         case .reports: "doc.richtext"

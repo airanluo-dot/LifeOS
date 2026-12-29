@@ -188,6 +188,7 @@ public actor ScopedToolSession {
     private var used = Set<RequestID>()
     private var pages = [UUID: Page]()
     private var jobs = [RequestID: Task<Output, Error>]()
+    private var running = [RequestID: String]()
     private var cancelled = Set<RequestID>()
 
     public init(library: Library, inputs: [Reference],
@@ -223,7 +224,7 @@ public actor ScopedToolSession {
     public var activeRequestCount: Int { jobs.count }
 
     var usage: ToolSessionUsage {
-        ToolSessionUsage(activeRequests: jobs.count, remainingCalls: remainingCalls,
+        ToolSessionUsage(activeTools: running.values.sorted(), remainingCalls: remainingCalls,
                          remainingBytes: remainingBytes, expires: expiry, closed: expired || phase == .closed)
     }
 
@@ -305,6 +306,8 @@ public actor ScopedToolSession {
                     let query = requiresQuery ? try args.string("query", maximum: 512) : nil
                     command = .transform(ref, tool: addon, query: query)
                 } else { throw RPCIssue.params }
+                running[id] = name
+                defer { running[id] = nil }
                 return await run(command, id: id)
             default:
                 throw RPCIssue.method

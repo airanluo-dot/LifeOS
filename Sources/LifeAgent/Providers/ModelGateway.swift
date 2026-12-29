@@ -4,7 +4,11 @@ import Synchronization
 /// The host owns approvals, budget reservations and reconciliation. This adapter performs
 /// exactly one prepared operation. It cannot open a library, choose another model or run a tool.
 public struct ModelGateway: Sendable {
-    public init() {}
+    /// A local physical copy identifier supplied by the trusted app. Never derive
+    /// it from a portable library UUID, a model profile or an imported manifest.
+    private let credentialScope: UUID?
+
+    public init(credentialScope: UUID? = nil) { self.credentialScope = credentialScope }
 
     /// Verify the embedded, authenticated service without a library, credential or HTTP request.
     public func verifyIsolation() async throws {
@@ -29,7 +33,8 @@ public struct ModelGateway: Sendable {
             return try await AppleAgentModel.perform(prepared, stream: stream)
         case .compatible, .lmStudio:
             let op = TransportRequest(.chat, service: profile.endpoint, loopbackOnly: profile.provider == .lmStudio,
-                                      id: prepared.id, payload: prepared.payload, timeout: profile.timeoutSeconds)
+                                      id: prepared.id, payload: prepared.payload, timeout: profile.timeoutSeconds,
+                                      credentialScope: credentialScope)
             let parser = Mutex(ChatResponse(prepared))
             try await send(op, authorize: authorize) { bytes in
                 let delta = try parser.withLock { try $0.feed(bytes) }
@@ -52,7 +57,7 @@ public struct ModelGateway: Sendable {
             return ["default"]
         case .lmStudio, .compatible:
             let op = TransportRequest(.models, service: profile.endpoint, loopbackOnly: profile.provider == .lmStudio,
-                                      timeout: profile.timeoutSeconds)
+                                      timeout: profile.timeoutSeconds, credentialScope: credentialScope)
             let data = try await collect(op, authorize: authorize)
             let result = try ProviderPrompt.checked(data, maxBytes: op.maxBytes, maxKeys: 16_384)
             guard let values = result["data"] as? [[String: Any]], values.count <= 4_096, result["error"] == nil
@@ -68,21 +73,22 @@ public struct ModelGateway: Sendable {
         }
     }
 
-    /// Bind a key to the exact configured service root. Passing nil removes only that key.
+    /// Bind a key to a physical copy, provider and service root. Passing nil removes only that key.
     public func setCredential(_ key: String?, for profile: ModelProfile) async throws {
         guard profile.usesNetwork else { throw ModelError(.invalidProfile) }
         try profile.check(requireModel: false)
         let operation = TransportRequest(key == nil ? .deleteCredential : .saveCredential, service: profile.endpoint,
                                          loopbackOnly: profile.provider == .lmStudio,
-                                         payload: key.map { Data($0.utf8) } ?? Data())
+                                         payload: key.map { Data($0.utf8) } ?? Data(), credentialScope: credentialScope)
         try await send(operation, authorize: {}) { _ in throw ModelError(.invalidResponse) }
     }
 
     public func hasCredential(for profile: ModelProfile) async throws -> Bool {
-        guard profile.usesNetwork else { return false }
+        guard profile.usesNetwork, let credentialScope else { return false }
         try profile.check(requireModel: false)
         let operation = TransportRequest(.hasCredential, service: profile.endpoint,
-                                         loopbackOnly: profile.provider == .lmStudio, maxBytes: 1)
+                                         loopbackOnly: profile.provider == .lmStudio, maxBytes: 1,
+                                         credentialScope: credentialScope)
         let response = try await collect(operation, authorize: {})
         guard response == Data([0]) || response == Data([1]) else { throw ModelError(.credentialUnavailable) }
         return response == Data([1])

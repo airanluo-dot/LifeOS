@@ -32,10 +32,11 @@ struct ServiceRoot: Sendable {
               !input.contains("%"), !input.contains("\\"), !input.contains("@"),
               let components = URLComponents(string: input), components.string == input,
               let scheme = components.scheme, ["http", "https"].contains(scheme),
-              let name = components.host?.lowercased(), components.query == nil, components.fragment == nil,
+              let host = components.host?.lowercased(), components.query == nil, components.fragment == nil,
               components.user == nil, components.password == nil,
               components.percentEncodedPath == components.path
         else { throw ModelError(.invalidEndpoint) }
+        let name = host == "::1" ? "[::1]" : host
         local = name == "127.0.0.1" || name == "[::1]"
         guard local || (!loopbackOnly && scheme == "https" && Self.dnsName(name)) else {
             throw ModelError(.invalidEndpoint)
@@ -68,21 +69,44 @@ struct ServiceRoot: Sendable {
         else { throw ModelError(.invalidEndpoint) }
         return value
     }
+
+    #if os(Linux)
+    /// FoundationNetworking uses libcurl, which can proxy numeric loopback addresses.
+    /// Never change process-global proxy settings or trust a DNS-name exception for a literal IP.
+    func verifyLoopbackBypass(_ environment: [String: String]) throws {
+        guard local else { return }
+        let tls = canonical.hasPrefix("https://")
+        let proxies = (tls ? ["https_proxy", "HTTPS_PROXY"] : ["http_proxy"]) + ["all_proxy", "ALL_PROXY"]
+        guard proxies.contains(where: { environment[$0]?.isEmpty == false }) else { return }
+        let host = canonical.hasPrefix((tls ? "https://" : "http://") + "[::1]") ? "::1" : "127.0.0.1"
+        let exceptions = environment["no_proxy"] ?? environment["NO_PROXY"] ?? ""
+        let addresses = exceptions.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        guard exceptions == "*" || addresses.contains(host) else { throw ModelError(.invalidEndpoint) }
+    }
+    #endif
 }
 
 enum RepositoryURL {
     static func validate(_ url: URL) throws {
-        let path = url.pathComponents
         let root = "https://api.github.com/repos/"
-        guard url.absoluteString.utf8.count <= 512, url.absoluteString.hasPrefix(root),
-              url.baseURL == nil, (6...7).contains(path.count),
-              path.dropFirst().allSatisfy(ServiceRoot.safeSegment)
+        let raw = url.absoluteString
+        guard raw.utf8.count <= 512, raw.hasPrefix(root), url.baseURL == nil
         else { throw ModelError(.invalidEndpoint) }
-        let route = path.dropFirst(2).joined(separator: "/")
-        if path.count == 6, path[4] == "commits", url.absoluteString == root + route { return }
-        if path.count == 7, path[4] == "git", path[6].count == 40, path[6].allSatisfy(\.isHexDigit) {
-            if path[5] == "trees", url.absoluteString == root + route + "?recursive=1" { return }
-            if path[5] == "blobs", url.absoluteString == root + route { return }
+        let path = String(raw.dropFirst(root.count)).components(separatedBy: "/")
+        guard (4...5).contains(path.count), ServiceRoot.safeSegment(path[0]), ServiceRoot.safeSegment(path[1])
+        else { throw ModelError(.invalidEndpoint) }
+        // A branch is one path parameter. Escaped slashes avoid confusing a multi-part ref
+        // with subresources like /commits/{sha}/comments.
+        if path.count == 4, path[2] == "commits" {
+            let ref = path[3].components(separatedBy: "%2F")
+            if ref.count <= 8, ref.allSatisfy(ServiceRoot.safeSegment) { return }
+        }
+        if path.count == 5, path[2] == "git" {
+            let sha = String(path[4].prefix(40))
+            guard sha.count == 40, sha.utf8.count == 40, sha.allSatisfy(\.isHexDigit)
+            else { throw ModelError(.invalidEndpoint) }
+            if path[3] == "trees", path[4] == sha + "?recursive=1" { return }
+            if path[3] == "blobs", path[4] == sha { return }
         }
         throw ModelError(.invalidEndpoint)
     }
@@ -102,9 +126,10 @@ struct TransportRequest: Codable, Sendable {
     let payload: Data
     let timeout: Int
     let maxBytes: Int
+    let credentialScope: UUID?
 
     init(_ operation: Operation, service: String, loopbackOnly: Bool = false, id: UUID = UUID(),
-         payload: Data = Data(), timeout: Int = 60, maxBytes: Int = 2_097_152) {
+         payload: Data = Data(), timeout: Int = 60, maxBytes: Int = 2_097_152, credentialScope: UUID? = nil) {
         self.operation = operation
         self.service = service
         self.loopbackOnly = loopbackOnly
@@ -112,6 +137,7 @@ struct TransportRequest: Codable, Sendable {
         self.payload = payload
         self.timeout = timeout
         self.maxBytes = maxBytes
+        self.credentialScope = credentialScope
     }
 
     func check() throws {
@@ -119,20 +145,30 @@ struct TransportRequest: Codable, Sendable {
             throw ModelError(.invalidInput)
         }
         if operation == .probe {
-            guard payload.isEmpty, service.isEmpty else { throw ModelError(.invalidInput) }
+            guard payload.isEmpty, service.isEmpty, credentialScope == nil else { throw ModelError(.invalidInput) }
             return
         }
         if operation == .repository {
-            guard payload.isEmpty, let url = URL(string: service) else { throw ModelError(.invalidEndpoint) }
+            guard payload.isEmpty, credentialScope == nil, let url = URL(string: service)
+            else { throw ModelError(.invalidEndpoint) }
             try RepositoryURL.validate(url)
             return
         }
-        _ = try ServiceRoot(service, loopbackOnly: loopbackOnly)
+        let root = try ServiceRoot(service, loopbackOnly: loopbackOnly)
+        #if os(Linux)
+        if operation == .chat || operation == .models {
+            try root.verifyLoopbackBypass(ProcessInfo.processInfo.environment)
+        }
+        #else
+        _ = root
+        #endif
         switch operation {
         case .chat:
             guard (1...1_048_576).contains(payload.count) else { throw ModelError(.tooLarge) }
         case .saveCredential:
-            guard Self.validToken(payload) else { throw ModelError(.credentialUnavailable) }
+            guard credentialScope != nil, Self.validToken(payload) else { throw ModelError(.credentialUnavailable) }
+        case .deleteCredential, .hasCredential:
+            guard credentialScope != nil, payload.isEmpty else { throw ModelError(.credentialUnavailable) }
         default:
             guard payload.isEmpty else { throw ModelError(.invalidInput) }
         }

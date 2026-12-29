@@ -71,7 +71,14 @@ private final class NetworkWorker: NSObject, NetworkRequesting, @unchecked Senda
 }
 
 private final class NetworkListener: NSObject, NSXPCListenerDelegate {
+    private let hostRequirement: String
+
+    init(hostRequirement: String) { self.hostRequirement = hostRequirement }
+
     func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
+        // The service singleton is backed by xpc_main, not a connection. Set the
+        // requirement on each suspended peer before exporting or resuming it.
+        connection.setCodeSigningRequirement(hostRequirement)
         let worker = NetworkWorker(connection)
         connection.exportedInterface = NSXPCInterface(with: NetworkRequesting.self)
         connection.exportedObject = worker
@@ -86,8 +93,7 @@ private final class NetworkListener: NSObject, NSXPCListenerDelegate {
 let appURL = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 guard let requirement = try? NetworkPeer.requirement(at: appURL, identifier: NetworkPeer.app)
 else { exit(70) }
-private let delegate = NetworkListener()
+private let delegate = NetworkListener(hostRequirement: requirement)
 let listener = NSXPCListener.service()
-listener.setConnectionCodeSigningRequirement(requirement)
 listener.delegate = delegate
 withExtendedLifetime(delegate) { listener.resume() }

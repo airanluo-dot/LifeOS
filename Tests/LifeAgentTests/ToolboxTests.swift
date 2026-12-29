@@ -235,3 +235,157 @@ struct ToolboxTests {
         #expect(try await call(fresh, "read", #"{"index":1}"#).status == "exact")
     }
 }
+
+extension ToolboxTests {
+    @Test func validationUsesTheSameScopeAndLimitsAsInvocation() throws {
+        let read = try #require(ToolRegistry.builtins.first { $0.id == "lifeos_read" })
+        try read.validateArguments(Data(#"{"index":2}"#.utf8), inputCount: 2)
+        #expect(throws: ToolboxError.invalidArguments) {
+            try read.validateArguments(Data(#"{"index":2}"#.utf8), inputCount: 1)
+        }
+        let explore = try #require(ToolRegistry.builtins.first { $0.id == "lifeos_explore" })
+        try explore.validateArguments(Data(#"{"index":1,"depth":8,"targetIndex":2,"kinds":["cites"]}"#.utf8))
+        for bad in [
+            #"{"index":1,"depth":9}"#, #"{"index":1,"depth":true}"#,
+            #"{"index":1,"kinds":["cites","cites"]}"#, #"{"index":1,"target":"a"}"#,
+            #"{"index":1,"direction":"all"}"#, #"{"index":1,"page":0}"#
+        ] {
+            #expect(throws: ToolboxError.invalidArguments) { try explore.validateArguments(Data(bad.utf8)) }
+        }
+        let lines = try ToolDefinition.decode(manifest())
+        #expect(throws: ToolboxError.invalidArguments) {
+            try lines.validateArguments(Data(#"{"index":1,"query":""}"#.utf8))
+        }
+    }
+
+    @Test func declarativeVariantsAreBoundedAndCannotReadUnselectedSources() async throws {
+        let f = try await ReviewFixture.make()
+        defer { f.close() }
+        let record = try await f.library.commit([
+            .create(kind: "note", content: Content(title: "Test", text: "# A\na α a\n## B\nnot # a heading\nA"))
+        ], reason: "synthetic")[0]
+        let registry = ToolRegistry(library: f.library)
+        #expect(try await registry.checkpoint() == nil)
+        let root = registry.catalogRef
+        try await f.library.checkConstraints(CommitConstraints(absent: [root.object]))
+        var heads = try object(manifest())
+        heads["id"] = "org_example_headings"
+        heads["operation"] = "headings"
+        heads["maxResults"] = 1
+        heads["caseSensitive"] = nil
+        let outline = try await registry.install(JSONSerialization.data(withJSONObject: heads), approving: [.readSelection])
+        let checkpoint = try #require(try await registry.checkpoint())
+        #expect(checkpoint.latest == root)
+        await #expect(throws: LibraryError.conflict) {
+            try await f.library.checkConstraints(CommitConstraints(absent: [root.object]))
+        }
+        var counts = try object(manifest())
+        counts["id"] = "org_example_count"
+        counts["operation"] = "countOccurrences"
+        counts["maxResults"] = nil
+        let frequency = try await registry.install(JSONSerialization.data(withJSONObject: counts), approving: [.readSelection])
+        await #expect(throws: LibraryError.conflict) {
+            try await f.library.checkConstraints(CommitConstraints(current: [checkpoint]))
+        }
+        let active = try await registry.open(inputs: [record.ref], tools: [outline.id, frequency.id])
+        let lines = try await active.invoke(name: outline.id, arguments: Data(#"{"index":1}"#.utf8))
+        #expect(try body(lines)["matches"] as? [String] == ["# A"])
+        #expect(try body(lines)["truncated"] as? Bool == true)
+        let matches = try await active.invoke(name: frequency.id, arguments: Data(#"{"index":1,"query":"A"}"#.utf8))
+        #expect(try body(matches)["count"] as? Int == 6)
+        #expect(!matches.text.contains("heading"))
+        await #expect(throws: ToolboxError.invalidArguments) {
+            try await active.invoke(name: frequency.id, arguments: Data(#"{"index":2,"query":"A"}"#.utf8))
+        }
+        let status = try await registry.runtime()
+        #expect(status.first { $0.id == frequency.id }?.openSessions == 1)
+        #expect(status.first { $0.id == outline.id }?.activeRequests == 0)
+        await registry.revokeAll()
+        #expect(try await registry.runtime().allSatisfy { $0.openSessions == 0 })
+    }
+
+    @Test func restoredCatalogCanBeReviewedButOldGrantsAreNotRecovered() async throws {
+        let f = try await ReviewFixture.make()
+        defer { f.close() }
+        let registry = ToolRegistry(library: f.library)
+        let tool = try await registry.install(manifest(), approving: [.readSelection])
+        let parent = try #require(try await registry.checkpoint())
+        #expect(await f.library.resolve(parent, as: .selection([parent])) == .unavailable)
+        #expect(try await f.library.original(parent) == manifest())
+        let session = try await registry.open(inputs: [f.inputs[0]], tools: [tool.id], expected: [tool])
+        let archive = f.directory.appendingPathComponent("Tools.lifeos")
+        try await f.library.export(to: archive)
+        let copy = try await Library.restore(from: archive, to: f.directory.appendingPathComponent("restored.sqlite"))
+        let other = ToolRegistry(library: copy)
+        #expect(try await other.runtime().allSatisfy { $0.openSessions == 0 })
+        #expect(try await other.catalog().last == tool)
+        #expect(try await copy.original(parent) == manifest())
+        try await registry.uninstall(tool.id)
+        #expect(await session.usage.closed)
+        #expect(try await copy.check().issueCount == 0)
+        #expect(try await f.library.read(f.inputs[0]) == f.audio)
+        let oldRecord = try await f.library.read(parent)
+        #expect(oldRecord.content.fields["action"] == "install")
+    }
+}
+
+extension ToolboxTests {
+    @Test func restoringCatalogBytesCannotRestoreCrossProcessSessionOrReview() async throws {
+        let f = try await ReviewFixture.make()
+        defer { f.close() }
+        let owner = ToolRegistry(library: f.library)
+        let client = ToolRegistry(library: try Library(at: f.directory.appendingPathComponent("library.sqlite")))
+        let item = try await owner.install(manifest(), approving: [.readSelection])
+        let reviewed = try await client.snapshotCatalog()
+        let original = try #require(reviewed.ref)
+        let session = try await client.open(inputs: f.inputs, tools: [item.id], expected: [item], reviewed: reviewed)
+        try await owner.disable(item.id)
+        let disabled = try #require(try await owner.checkpoint())
+        let replacement = try await f.library.restoreRevision(original, replacing: disabled)
+        #expect(replacement.ref != original)
+        #expect(try await client.catalog().contains(item))
+        #expect(try await client.runtime().allSatisfy { $0.openSessions == 0 })
+        await #expect(throws: ToolboxError.changed) {
+            try await session.invoke(name: item.id, arguments: Data(#"{"index":1,"query":"先试"}"#.utf8))
+        }
+        #expect(await session.usage.closed)
+        await #expect(throws: ToolboxError.changed) {
+            try await client.open(inputs: f.inputs, tools: [item.id], expected: [item], reviewed: reviewed)
+        }
+        let renewed = try await client.snapshotCatalog()
+        let fresh = try await client.open(inputs: f.inputs, tools: [item.id], reviewed: renewed)
+        let response = try await fresh.invoke(name: item.id, arguments: Data(#"{"index":1,"query":"先试"}"#.utf8))
+        #expect(response.references == [f.inputs[0]])
+    }
+}
+
+extension ToolboxTests {
+    @Test func portableToolPackagesExtractInertDeclarationsWithoutImportingOtherObjects() async throws {
+        let f = try await ReviewFixture.make()
+        defer { f.close() }
+        let registry = ToolRegistry(library: f.library)
+        let item = try await registry.install(manifest(), approving: [.readSelection])
+        let second = try ToolDefinition.decode(changing(sampleID, to: "fixture_second"))
+        let graph = try ControlBundle.study()
+        let mixed = try ControlBundle(agents: graph.agents, workflows: graph.workflows,
+                                      tools: [ControlTool(ToolRegistry.builtins[0]), ControlTool(item), ControlTool(second)])
+        let checkpoint = try await registry.checkpoint()
+        for format in ExchangeFormat.allCases {
+            let package = try ToolExchange.encode(item, as: format)
+            let tools = try ToolExchange.candidates(package, as: format)
+            #expect(tools.count == 1)
+            #expect(!tools[0].enabled && tools[0].generation == nil)
+            #expect(try tools[0].manifest() == manifest())
+            if format == .json { #expect(try package == manifest()) }
+            let candidates = try ToolExchange.candidates(mixed.encoded(as: format), as: format)
+            #expect(candidates.map(\.id) == [item.id, second.id])
+            #expect(candidates.allSatisfy { !$0.enabled && $0.generation == nil })
+        }
+        #expect(try await registry.checkpoint() == checkpoint)
+        #expect(try await registry.catalog().filter { !$0.isBuiltin } == [item])
+        #expect(try await f.library.list(kind: ControlKind.imported).isEmpty)
+        #expect(throws: ToolboxError.permissionDenied) {
+            try ToolExchange.candidates(ToolRegistry.builtins[0].manifest(), as: .json)
+        }
+    }
+}

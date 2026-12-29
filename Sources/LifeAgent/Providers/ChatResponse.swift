@@ -1,18 +1,20 @@
+import CoreFoundation
 import Foundation
 import LifeCore
 
 /// A stream is provisional UI feedback only. Never display raw provider events, tool arguments,
 /// reasoning fields or other untrusted metadata. Decode complete UTF-8/JSON escapes across chunks.
 private struct PublicStatements {
+    private enum Path { case root, findings, finding, statement, other }
+    private var path = [Path]()
     private var inString = false
     private var escaped = false
     private var token = ""
-    private var key = false
-    private var awaitingValue = false
+    private var key: Path?
+    private var awaitingValue: Path?
     private var capturing = false
     private var sent = ""
     private var first = true
-    private var started = false
     private var stopped = false
 
     mutating func append(_ delta: String) -> String {
@@ -22,7 +24,10 @@ private struct PublicStatements {
             if inString {
                 if !escaped, scalar == "\"" {
                     if capturing { emitted += visibleSuffix() }
-                    key = !capturing && token == "\"statement"
+                    // Only $.findings[*].statement can be previewed. In particular,
+                    // a "statement" field in tool or reasoning metadata stays hidden.
+                    if path.last == .root && token == "\"findings" { key = .findings }
+                    if path.last == .finding && token == "\"statement" && !capturing { key = .statement }
                     inString = false
                     capturing = false
                 } else {
@@ -31,18 +36,25 @@ private struct PublicStatements {
                     escaped = !escaped && scalar == "\\"
                 }
             } else if !scalar.properties.isWhitespace {
-                if !started {
-                    started = true
-                    guard scalar == "{" else { stopped = true; break }
-                }
-                if scalar == "\"" {
+                if path.isEmpty && scalar != "{" { stopped = true; break }
+                switch scalar {
+                case "{":
+                    path.append(path.isEmpty ? .root : path.last == .findings ? .finding : .other)
+                case "[":
+                    path.append(awaitingValue == .findings ? .findings : .other)
+                case "}", "]":
+                    path.removeLast()
+                    if path.isEmpty { stopped = true }
+                case "\"":
                     inString = true
                     token = "\""
                     sent = ""
-                    capturing = awaitingValue
+                    capturing = awaitingValue == .statement
+                default: break
                 }
-                awaitingValue = key && scalar == ":"
-                key = false
+                if path.count > 16 { stopped = true }
+                awaitingValue = scalar == ":" ? key : nil
+                key = nil
             }
         }
         if capturing && !escaped && !stopped { emitted += visibleSuffix() }
@@ -53,7 +65,7 @@ private struct PublicStatements {
         guard let value = try? JSONDecoder().decode(String.self, from: Data((token + "\"").utf8)),
               value.utf8.count <= 1_024, value.utf8.starts(with: sent.utf8),
               value.utf8.count > sent.utf8.count, value.rangeOfCharacter(from: .controlCharacters) == nil,
-              !value.contains("<"), !value.contains(">"), !value.contains("://"),
+              !["<", ">", "[", "]", "://"].contains(where: value.contains),
               !value.unicodeScalars.contains(where: { $0.properties.isBidiControl }) else { return "" }
         let prefix = sent.isEmpty && !first ? "\n" : ""
         let suffix = String(decoding: value.utf8.dropFirst(sent.utf8.count), as: UTF8.self)
@@ -211,7 +223,7 @@ struct ChatResponse: Sendable {
             measured = (input, output)
         }
         if let cost = fields["cost_usd"] {
-            guard let number = cost as? NSNumber, String(cString: number.objCType) != "c",
+            guard let number = cost as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
                   (0...1_000_000).contains(number.doubleValue) else { throw bad }
             reportedUSD = number.doubleValue
         }

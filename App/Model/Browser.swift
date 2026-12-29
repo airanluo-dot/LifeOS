@@ -55,6 +55,7 @@ struct WindowContext: Codable, Sendable {
     var showsOverview: Bool { browsing == .overview && listSelection.isEmpty }
     var canNavigateBack: Bool { navigation.canBack || showsOverview && navigation.current != nil }
     var focus: Reference? {
+        if browsing == .control { return nil }
         if browsing.isSpatial {
             guard let current = navigation.current, listSelection.contains(current.ref) else { return nil }
             return current.ref

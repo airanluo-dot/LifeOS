@@ -52,6 +52,7 @@ final class OpenLibrary {
     var generation = 0
     var liveRuns = Set<UUID>()
     let reminder = ReviewReminder()
+    let control: ControlSession
     let atlasMemo = AtlasMemo()
     private let folder: FolderAccess
 
@@ -60,6 +61,7 @@ final class OpenLibrary {
     fileprivate init(location: LibraryLocation, store: Library, folder: FolderAccess) {
         self.location = location
         self.store = store
+        self.control = ControlSession(library: store, credentialScope: location.id)
         self.folder = folder
     }
 

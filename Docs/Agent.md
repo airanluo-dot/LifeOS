@@ -109,3 +109,18 @@ swift test -c release --filter BatchSessionTests
 - 模型文件 SHA-256 为 `7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5`。本次使用的 Ubuntu x64 压缩包 SHA-256 为 `49068268746f11c6da2678986900b3900e0f3aae224720f7f9112857f46b9fdf`。
 - 2026-12-26，Debian 13 x86_64、Swift 6.2.3、AMD EPYC 9V74 云主机、CPU 两线程、种子 123、温度 0。使用库中的合成录音、PDF 和待核主张。模型单独给出「先试两周」对应第一项、「周三晚复习」对应第二项、长期持续时间证据不足并引用两项。测试断言检查模型原始结构化结果，另行检查宿主逐字核对和档案恢复。完整 A–G 的根包实测用时 40.803 秒，含后续周六决定、订正并重排录音转录、关联影响、书签、路径、选择、恢复与原件逐字节核对。时长包含真实模型推理与数据往返，不是 Mac 性能指标。早期 1.5B 模型曾把主张本身作为结论或唯一证据，已加入拒绝和回归测试。
 - 真实推理运行在本地 CPU 的测试适配器内，Mac 应用没有嵌入该运行时。此 Linux 模型测试未执行 Apple 系统模型、Mac 图形交互、云端联调或真实外发。合成文本的结果不能外推为通用事实核验准确率。
+
+## 0.3.0 控制中心的显式本机模型入口
+
+仅限隔离的合成资料、下文指定权重和本机回环服务。使用已校验的 b7348 与 Qwen3-4B-Q4_K_M.gguf。资料排除、逐工具授权和引用检查均由正式引擎执行。禁止传入私人资料、真实凭据和外部服务地址。
+
+- [本机模型与工具多轮验收](Providers.md#本机工具往返验收) 独立运行 `LIFEOS_TEST_MODEL_GATEWAY=1 swift test --filter ProviderLiveTests`。
+- [多 Agent 故障恢复与导出](ControlCenter.md#本机模型端到端验收) 通过 `lifeos control sample` 新建独立合成库，按说明在本机端口先拒绝连接，再加载模型并恢复同一运行。不得在数据库中改写回执或以固定回复充当推理结果。
+
+仅在已核验上列本地二进制和权重、127.0.0.1 的 1234 端口未占用时，显式运行下述集成用例。脚本只创建新的临时库，不接受已有库路径或自定义网络地址，结束时关闭服务。省略 `--server` 与 `--weights` 时仅运行确定性的原文核对。
+
+```sh
+swift build --product lifeos
+python3 Tools/test_control.py "$(swift build --show-bin-path)/lifeos" \
+  --server /absolute/path/llama-server --weights /absolute/path/Qwen3-4B-Q4_K_M.gguf
+```

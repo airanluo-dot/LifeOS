@@ -69,7 +69,7 @@ struct SourceReview {
 
     var title: String { chinese ? "证据复核草稿" : "Evidence review draft" }
 
-    func render() -> (text: String, fragments: [Fragment], index: FindingIndex) {
+    func render(remote: Bool = false) -> (text: String, fragments: [Fragment], index: FindingIndex) {
         var text = ""
         var fragments = [Fragment]()
         var entries = [FindingIndex.Entry]()
@@ -84,7 +84,11 @@ struct SourceReview {
             text += finding.statement + suffix + "\n"
         }
         if !observations.isEmpty {
-            text += chinese ? "本地模型判断（待核对）\n" : "Local model findings (unverified)\n"
+            if remote {
+                text += chinese ? "远程模型判断（待核对）\n" : "Remote model findings (unverified)\n"
+            } else {
+                text += chinese ? "本地模型判断（待核对）\n" : "Local model findings (unverified)\n"
+            }
             for row in observations { add(row, origin: .model) }
             text += "\n"
         }

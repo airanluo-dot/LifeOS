@@ -1,0 +1,96 @@
+import XCTest
+
+/// Always create an isolated synthetic library through the shipping UI. This
+/// path tests deterministic comparison and does not require an inference server.
+final class ControlCenterUITests: XCTestCase {
+    private enum Failure: Error { case unavailable(String) }
+
+    @MainActor
+    func testStudyWorkflowWithHumanDecision() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        app.activate()
+        let window = app.windows.firstMatch
+        XCTAssertTrue(window.waitForExistence(timeout: 30))
+
+        @MainActor func item(_ id: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(identifier: id).firstMatch
+        }
+        @MainActor func require(_ id: String, timeout: TimeInterval = 12) throws -> XCUIElement {
+            let element = item(id)
+            guard element.waitForExistence(timeout: timeout) else { throw Failure.unavailable(id) }
+            return element
+        }
+        @MainActor func press(_ id: String) throws {
+            let element = try require(id)
+            guard element.wait(for: \.isEnabled, toEqual: true, timeout: 6) else { throw Failure.unavailable(id) }
+            if !element.isHittable {
+                let pane = app.scrollViews.containing(.any, identifier: id).firstMatch
+                if pane.exists {
+                    for _ in 0..<8 where !element.isHittable {
+                        pane.scroll(byDeltaX: 0, deltaY: element.frame.midY > pane.frame.midY ? -170 : 170)
+                    }
+                }
+            }
+            element.click()
+        }
+        @MainActor func capture(_ title: String) {
+            let photo = XCTAttachment(screenshot: window.screenshot())
+            photo.name = title
+            photo.lifetime = .keepAlways
+            add(photo)
+        }
+
+        if item("welcome.example").waitForExistence(timeout: 4) {
+            try press("welcome.example")
+        } else {
+            try press("library.switcher")
+            let example = app.menuItems["体验独立示例"].firstMatch
+            guard example.waitForExistence(timeout: 8) else { throw Failure.unavailable("example library") }
+            example.click()
+        }
+        _ = try require("reader.title.claim", timeout: 20)
+        _ = try require("reference.open.waveform")
+        app.typeKey("3", modifierFlags: [.option, .command])
+        try press("control.tryStudy")
+        let install = try require("control.install")
+        XCTAssertFalse(install.isEnabled)
+        try press("control.acceptImport")
+        try press("control.install")
+        try press("control.runWorkflow")
+        try press("control.exampleInputs")
+        try press("control.prepare")
+        try press("control.approveRun")
+        try press("control.grantRead")
+        try press("control.grantWrite")
+        let start = try require("control.start")
+        XCTAssertFalse(start.isEnabled)
+        try press("control.grant.lifeos_search")
+        capture("Control Center · approved inputs and tools")
+        try press("control.start")
+        _ = try require("control.awaitingDecision", timeout: 30)
+        capture("Control Center · running tree at the human decision")
+        try press("control.approveRun")
+        _ = try require("control.grantDecision")
+        XCTAssertFalse(item("control.grant.lifeos_search").exists)
+        try press("control.grantDecision")
+        try press("control.grantRead")
+        try press("control.grantWrite")
+        try press("control.start")
+        _ = try require("control.completed", timeout: 30)
+        capture("Control Center · completed and skipped branches")
+        try press("control.history")
+        try press("control.historyClose")
+        try press("control.runExport")
+        let full = app.menuItems["运行及全部产物…"].firstMatch
+        if full.waitForExistence(timeout: 3) { full.click() }
+        else { try press("control.exportRun") }
+        _ = try require("control.format")
+        XCTAssertFalse(try require("control.saveExport").isEnabled)
+        capture("Control Center · review a full workflow export")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(item("control.format").waitForNonExistence(timeout: 8))
+    }
+}

@@ -44,6 +44,8 @@ enum AppleAgentModel {
             do { output.yield(.success(try await generate(prepared, stream: stream))) }
             catch let error as ModelError { output.yield(.failure(error)) }
             catch is CancellationError { output.yield(.failure(ModelError(.cancelled))) }
+            catch let error as LanguageModelError { output.yield(.failure(classify(error))) }
+            catch is SystemLanguageModel.Error { output.yield(.failure(ModelError(.unavailable))) }
             catch { output.yield(.failure(ModelError(.invalidResponse))) }
         }
         let timer = Task {
@@ -64,6 +66,21 @@ enum AppleAgentModel {
     }
 
     #if canImport(FoundationModels) && os(macOS)
+    /// Do not forward framework debug descriptions, refusal text or provider metadata.
+    static func classify(_ error: LanguageModelError) -> ModelError {
+        switch error {
+        case .rateLimited(let detail):
+            let retry = detail.resetDate.map { Int(max(0, min(86_400, ceil($0.timeIntervalSinceNow)))) }
+            return ModelError(.rateLimited, retryAfterSeconds: retry)
+        case .contextSizeExceeded: return ModelError(.contextExceeded)
+        case .timeout: return ModelError(.timedOut)
+        case .refusal, .guardrailViolation: return ModelError(.rejected)
+        case .unsupportedCapability, .unsupportedGenerationGuide, .unsupportedLanguageOrLocale,
+             .unsupportedTranscriptContent: return ModelError(.capabilityUnavailable)
+        default: return ModelError(.invalidResponse)
+        }
+    }
+
     private static func generate(_ prepared: PreparedModelRequest, stream: @escaping ModelStream) async throws -> ModelReply {
         let profile = prepared.profile
         let model = SystemLanguageModel.default
@@ -91,7 +108,12 @@ enum AppleAgentModel {
             guard raw.count <= 131_072 else { throw ModelError(.tooLarge) }
             if let row = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
                let findings = row["findings"] as? [[String: Any]] {
-                let current = findings.compactMap { $0["statement"] as? String }.joined(separator: "\n")
+                let statements = findings.compactMap { $0["statement"] as? String }
+                guard statements.count <= 32, statements.allSatisfy({ text in
+                    text.utf8.count <= 1_024 && text.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil
+                        && !text.contains("[") && !text.contains("]")
+                }) else { continue }
+                let current = statements.joined(separator: "\n")
                 if current.utf8.count > emitted.utf8.count, current.utf8.starts(with: emitted.utf8),
                    !current.contains("<"), !current.contains(">"), !current.contains("://"),
                    !current.unicodeScalars.contains(where: { $0.properties.isBidiControl }) {

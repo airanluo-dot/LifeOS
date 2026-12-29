@@ -234,7 +234,7 @@ extension ToolDefinition {
             required.append("query")
         }
         if action == .search || action == .explore {
-            if indexed { fields["page"] = ["type": "integer", "minimum": 1] }
+            if indexed { fields["page"] = ["type": "integer", "minimum": 1, "maximum": 512] }
             else { fields["cursor"] = ["type": "string", "format": "uuid"] }
         }
         return ["type": "object", "properties": fields, "required": required, "additionalProperties": false]
@@ -288,5 +288,47 @@ extension ToolDefinition {
             else { fields["nextCursor"] = ["type": "string", "format": "uuid"] }
         }
         return ["type": "object", "properties": fields, "required": ["status"], "additionalProperties": false]
+    }
+}
+
+extension ToolDefinition {
+    /// Used by the editor as an early diagnostic. Invocation still parses and
+    /// checks against the session's real scope and MCP validates the wire frame.
+    public func validateArguments(_ data: Data, inputCount: Int = 64) throws {
+        _ = try modelArguments(data, inputCount: inputCount)
+    }
+
+    func modelArguments(_ data: Data, inputCount: Int) throws -> ToolFields {
+        let schema = input(indexed: true)
+        guard (0...64).contains(inputCount), let fields = try? MCPFrame.decode(data),
+              let allowed = schema["properties"] as? ToolFields, let required = schema["required"] as? [String],
+              Set(fields.keys).isSubset(of: allowed.keys), Set(required).isSubset(of: fields.keys)
+        else { throw ToolboxError.invalidArguments }
+        func validKind(_ kind: String) -> Bool { (1...160).contains(kind.utf8.count) && !kind.contains("\0") }
+        for (key, value) in fields {
+            let valid: Bool
+            switch key {
+            case "query":
+                valid = (value as? String).map {
+                    (action == .search || !$0.isEmpty) && $0.utf8.count <= 512 && !$0.contains("\0")
+                } ?? false
+            case "kind": valid = (value as? String).map(validKind) ?? false
+            case "kinds":
+                valid = (value as? [String]).map {
+                    $0.count <= 8 && Set($0).count == $0.count && $0.allSatisfy(validKind)
+                } ?? false
+            case "direction":
+                valid = ["outgoing", "incoming", "either"].contains(value as? String ?? "")
+            case "index", "targetIndex":
+                valid = MCPFrame.integer(value).map { $0 > 0 && $0 <= inputCount } ?? false
+            case "limit": valid = (1...16).contains(MCPFrame.integer(value) ?? 0)
+            case "budget": valid = (1...128).contains(MCPFrame.integer(value) ?? 0)
+            case "depth": valid = (1...8).contains(MCPFrame.integer(value) ?? 0)
+            case "page": valid = (1...512).contains(MCPFrame.integer(value) ?? 0)
+            default: valid = false
+            }
+            guard valid else { throw ToolboxError.invalidArguments }
+        }
+        return fields
     }
 }

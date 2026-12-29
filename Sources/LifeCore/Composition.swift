@@ -68,6 +68,29 @@ private struct OriginMap: Codable {
             (r.kind == "task" && content.fields["task"] != nil) {
             content.payload = try remapPayload(data, to: library)
         }
+        // Versioned host definitions have ordinary pinned references plus a
+        // few typed, library-local identities. Node, edge, operation and
+        // receipt UUIDs live inside a workflow and must never be renumbered.
+        if r.schema == 1, content.fields["control"] == "1" {
+            let hostKinds = ["org.lifeos.control.agent", "org.lifeos.control.workflow",
+                             "org.lifeos.control.run", "org.lifeos.control.schedule"]
+            if hostKinds.contains(r.kind), let payload = content.payload,
+               var body = try structured(JSONSerialization.jsonObject(with: payload), to: library) as? [String: Any],
+               body["version"] as? Int == 1 {
+                if let id = body["id"] as? String { body["id"] = remapObject(id) }
+                if let nodes = body["nodes"] as? [[String: Any]] {
+                    body["nodes"] = nodes.map { node in
+                        var value = node
+                        if let id = value["agentID"] as? String { value["agentID"] = remapObject(id) }
+                        return value
+                    }
+                }
+                content.payload = try JSONSerialization.data(withJSONObject: body,
+                                                             options: [.sortedKeys, .withoutEscapingSlashes])
+            }
+            if ["selection", "org.lifeos.control.result"].contains(r.kind),
+               let id = content.fields["runID"] { content.fields["runID"] = remapObject(id) }
+        }
         if r.kind == OriginMap.kind, let payload = content.payload {
             // Flatten the inherited routing table to the new identities without touching source IDs.
             var ancestor = try JSONDecoder().decode(OriginMap.self, from: payload)

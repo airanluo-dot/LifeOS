@@ -12,7 +12,8 @@ public struct ToolResult: Sendable, Equatable {
 }
 
 public struct ToolSessionUsage: Sendable, Equatable {
-    public let activeRequests: Int
+    public let activeTools: [String]
+    public var activeRequests: Int { activeTools.count }
     public let remainingCalls: Int
     public let remainingBytes: Int
     public let expires: Date
@@ -23,7 +24,9 @@ public struct ToolSessionUsage: Sendable, Equatable {
 /// implementation and quota. Never give the raw 'handle' channel to a model.
 public actor ToolSession {
     public nonisolated let definitions: [ToolDefinition]
+    nonisolated let catalog: Reference?
     private let registry: ToolRegistry
+    private let generation: UUID
     private let scoped: ScopedToolSession
     private var inputs: [Reference]
     private var revoked = false
@@ -31,9 +34,11 @@ public actor ToolSession {
     private var pages = [Int: String]()
     private var nextPage = 1
 
-    init(registry: ToolRegistry, library: Library, inputs: [Reference], definitions: [ToolDefinition],
-         maxCalls: Int, maxBytes: Int, validFor: TimeInterval) throws {
+    init(registry: ToolRegistry, generation: UUID, catalog: Reference?, library: Library, inputs: [Reference],
+         definitions: [ToolDefinition], maxCalls: Int, maxBytes: Int, validFor: TimeInterval) throws {
         self.registry = registry
+        self.generation = generation
+        self.catalog = catalog
         self.definitions = definitions
         self.inputs = inputs
         self.attempts = maxCalls
@@ -46,7 +51,7 @@ public actor ToolSession {
     public var usage: ToolSessionUsage {
         get async {
             let state = await scoped.usage
-            return ToolSessionUsage(activeRequests: state.activeRequests,
+            return ToolSessionUsage(activeTools: state.activeTools,
                                     remainingCalls: min(attempts, state.remainingCalls),
                                     remainingBytes: state.remainingBytes,
                                     expires: state.expires, closed: revoked || state.closed)
@@ -63,17 +68,18 @@ public actor ToolSession {
     private func check() async throws {
         try Task.checkCancellation()
         guard !revoked else { throw ToolboxError.revoked }
-        guard try await registry.stillEnabled(definitions) else {
+        guard try await registry.stillEnabled(definitions, generation: generation, catalog: catalog) else {
             await revoke()
             throw ToolboxError.changed
         }
-        guard !revoked, !(await scoped.usage.closed), !revoked else { throw ToolboxError.revoked }
+        let state = await scoped.usage
+        guard !revoked, !state.closed else { throw ToolboxError.revoked }
         try Task.checkCancellation()
     }
 
     private func exchange(_ frame: Data) async throws -> Data? {
         try await check()
-        let reply = await scoped.handle(frame)
+        guard let reply = await scoped.handle(frame) else { return nil }
         try await check()
         return reply
     }
@@ -81,7 +87,10 @@ public actor ToolSession {
     /// A closed grant suppresses data in flight. Subsequent requests receive the
     /// same closed-session error as the standalone ScopedToolSession.
     public func handle(_ frame: Data) async -> Data? {
-        if revoked { return await scoped.handle(frame) }
+        if revoked {
+            await scoped.revoke()
+            return await scoped.handle(frame)
+        }
         do { return try await exchange(frame) }
         catch is CancellationError { return nil }
         catch {
@@ -101,14 +110,7 @@ public actor ToolSession {
     }
 
     private func request(_ tool: ToolDefinition, arguments: Data, id: Int) throws -> (Data, Set<Reference>, Int?) {
-        guard var fields = try? MCPFrame.decode(arguments),
-              let schema = try? MCPFrame.decode(tool.inputSchema),
-              let allowed = schema["properties"] as? ToolFields, let required = schema["required"] as? [String],
-              Set(fields.keys).isSubset(of: allowed.keys), Set(required).isSubset(of: fields.keys),
-              ["index", "targetIndex", "limit", "budget", "depth", "page"].allSatisfy({
-                  fields[$0] == nil || MCPFrame.integer(fields[$0]) != nil
-              }) else { throw ToolboxError.invalidArguments }
-
+        var fields = try tool.modelArguments(arguments, inputCount: inputs.count)
         var used = Set<Reference>()
         for (key, wireName) in [("index", "ref"), ("targetIndex", "target")] {
             guard let raw = fields.removeValue(forKey: key) else { continue }

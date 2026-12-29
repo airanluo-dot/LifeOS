@@ -55,12 +55,14 @@ def inspect(path):
             service = base + "XPCServices/LifeOSNetwork.xpc/Contents/"
             network = plistlib.loads(bundle.read(service + "Info.plist"))
             require(network["CFBundleIdentifier"] == "dev.airanluo.LifeOS.Network", "XPC identity")
+            require(network["CFBundleExecutable"] == "LifeOSNetwork", "XPC executable")
             require(network["CFBundlePackageType"] == "XPC!", "XPC bundle type")
             require(network["XPCService"]["ServiceType"] == "Application", "XPC service type")
             for field in ("LSMinimumSystemVersion", "CFBundleVersion", "CFBundleShortVersionString"):
                 require(network[field] == info[field], "XPC " + field)
             ats = network.get("NSAppTransportSecurity", {})
-            require(ats == {"NSAllowsLocalNetworking": True}, "XPC transport policy")
+            loopback = {host: {"NSExceptionAllowsInsecureHTTPLoads": True} for host in ("127.0.0.1", "::1")}
+            require(ats == {"NSExceptionDomains": loopback}, "XPC transport policy")
             require(not any(n.startswith(service) and ("LifeCore" in n or "Fixtures" in n) for n in names),
                     "library content in XPC service")
             inspect_macho(bundle, service, "LifeOSNetwork")

@@ -40,21 +40,26 @@ public actor Library {
         let author: String
         let reason: String
         let validating: [Reference]
+        var constraints: CommitConstraints? = nil
     }
 
     @discardableResult
     public func commit(_ changes: [Change], originals: [Data] = [], author: String = "user",
         reason: String, request: UUID = UUID(), validating: [Reference] = [],
-        beforeCommit: (@Sendable () throws -> Void)? = nil
+        constraints: CommitConstraints? = nil, beforeCommit: (@Sendable () throws -> Void)? = nil
     ) throws -> [Record] {
         guard !changes.isEmpty, !author.isEmpty, !reason.isEmpty else { throw LibraryError.invalidCommand }
         guard originals.allSatisfy({ $0.count <= 256 * 1024 * 1024 }) else { throw LibraryError.tooLarge }
         let files = originals.map(digest)
         let fingerprint = try digest(encode(RequestBody(changes: changes, files: files, author: author,
-                                                      reason: reason, validating: validating)))
+                                                      reason: reason, validating: validating, constraints: constraints)))
         return try db.transaction(write: true) {
-            try apply(changes, originals: originals, files: files, author: author, reason: reason,
-                      request: request, fingerprint: fingerprint, validating: validating, beforeCommit: beforeCommit)
+            if let constraints { try checkConstraints(constraints) }
+            let applied = try apply(changes, originals: originals, files: files, author: author, reason: reason,
+                      request: request, fingerprint: fingerprint, validating: validating, beforeCommit: nil)
+            if let constraints { try checkConstraints(constraints) }
+            try beforeCommit?()
+            return applied
         }
     }
 
@@ -231,6 +236,12 @@ public actor Library {
         _ = try fetch(ref)
         return try db.run("SELECT snapshot,checksum FROM revisions WHERE object=? ORDER BY seq DESC",
                           [.id(ref.object)]).map(Self.decode)
+    }
+
+    /// A cheap invalidation token for other windows or a coordinating CLI.
+    /// It is never exposed through an Agent capability.
+    public func changeSequence() throws -> Int64 {
+        try db.scalar("SELECT COALESCE(MAX(seq), 0) FROM revisions")?.int ?? 0
     }
 
     public func changes(after sequence: Int64, limit: Int) throws -> [(Int64, Record)] {

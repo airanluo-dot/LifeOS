@@ -23,16 +23,17 @@ enum DirectTransport {
             destination = url
         } else {
             let root = try ServiceRoot(request.service, loopbackOnly: request.loopbackOnly)
+            let binding = ModelCredentials.binding(request, root: root)
             switch request.operation {
             case .saveCredential:
-                return try ModelCredentials.set(root, bytes: request.payload)
+                return try ModelCredentials.set(binding, bytes: request.payload)
             case .deleteCredential:
-                return try ModelCredentials.set(root, bytes: nil)
+                return try ModelCredentials.set(binding, bytes: nil)
             case .hasCredential:
-                return try consume(Data([try ModelCredentials.token(root) == nil ? 0 : 1]))
+                return try consume(Data([try ModelCredentials.token(binding) == nil ? 0 : 1]))
             case .models, .chat:
                 destination = try root.url(forChat: request.operation == .chat)
-                token = try ModelCredentials.token(root)
+                token = try ModelCredentials.token(binding)
             case .probe, .repository: throw ModelError(.invalidEndpoint)
             }
         }
@@ -117,6 +118,22 @@ private final class TransportDelegate: NSObject, URLSessionDataDelegate {
                     newRequest new: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
         sink.finish(throwing: ModelError(.redirectDenied, httpStatus: response.statusCode))
         completionHandler(nil)
+    }
+
+    /// The only application credential is the explicitly bound bearer token.
+    /// Trust evaluation remains the operating system's job. Never supply Basic,
+    /// Digest, integrated credentials or a client identity to a challenge.
+    func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        #if os(macOS)
+        if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust {
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
+        #endif
+        let status = (challenge.failureResponse as? HTTPURLResponse)?.statusCode
+        sink.finish(throwing: ModelError(.rejected, httpStatus: status))
+        completionHandler(.cancelAuthenticationChallenge, nil)
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,

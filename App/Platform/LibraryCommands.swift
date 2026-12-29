@@ -63,6 +63,9 @@ struct LibraryCommands: Commands {
             Button(tr("Super Timeline")) { workspace?.changeDestination(.superTimeline) }
                 .keyboardShortcut("2", modifiers: [.option, .command])
                 .disabled(!opened)
+            Button(tr("Agent Control Center")) { workspace?.changeDestination(.control) }
+                .keyboardShortcut("3", modifiers: [.option, .command])
+                .disabled(!opened)
             if let workspace, workspace.context.browsing.isSpatial {
                 Button(tr("Zoom In")) { workspace.atlasCommand = AtlasCommand(.zoomIn) }
                     .keyboardShortcut("=", modifiers: .command)
@@ -79,7 +82,24 @@ struct LibraryCommands: Commands {
                 workspace?.context.inspector.toggle()
             }
             .keyboardShortcut("i", modifiers: [.command, .control])
-            .disabled(!opened)
+            .disabled(!opened || workspace?.context.browsing == .control)
+        }
+        CommandMenu(tr("Agent")) {
+            Button(tr("New Agent…")) { workspace?.openControl(.newAgent) }
+                .keyboardShortcut("a", modifiers: [.command, .option, .shift])
+                .disabled(!opened)
+            Button(tr("New Workflow…")) { workspace?.openControl(.newWorkflow) }
+                .keyboardShortcut("w", modifiers: [.command, .option, .shift])
+                .disabled(!opened)
+            Button(tr("Import Definitions…")) { workspace?.openControl(.importFile) }
+                .disabled(!opened)
+            Divider()
+            Button(tr("Pause Running Tasks")) {
+                guard let control = workspace?.session?.control else { return }
+                Task { await control.pauseAll() }
+            }
+            .keyboardShortcut(".", modifiers: [.command, .option])
+            .disabled(workspace?.session?.control.active.isEmpty != false)
         }
         CommandMenu(tr("Navigate")) {
             Button(tr("Back")) { workspace?.back() }

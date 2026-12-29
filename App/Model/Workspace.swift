@@ -58,6 +58,7 @@ final class Workspace {
     var localOrder: [Reference] = []
     var atlasOrder: AtlasOrder?
     var findRequest = UUID()
+    var controlCommand: ControlCommandRequest?
     var atlasCommand: AtlasCommand?
     var importFolderRequest: Reference?
     var previewRequest = UUID()
@@ -302,7 +303,7 @@ final class Workspace {
         guard self.session === session, openRequest == request else { return }
         switch resolved {
         case .exact(let excerpt), .historical(let excerpt):
-            let reader = destination ?? (context.browsing.isSpatial ? .library : nil)
+            let reader = destination ?? (context.browsing.isSpatial || context.browsing == .control ? .library : nil)
             context.navigate(to: excerpt.ref, reason: reason, as: reader)
         case .offline: throw LibraryError.offline
         case .deleted: throw LibraryError.deleted
