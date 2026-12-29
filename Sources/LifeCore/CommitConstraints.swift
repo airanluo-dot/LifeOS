@@ -29,6 +29,11 @@ public struct CommitConstraints: Encodable, Sendable, Equatable {
 extension Library {
     public func checkConstraints(_ constraints: CommitConstraints) throws {
         try db.transaction {
+            if !constraints.absent.isEmpty {
+                let absent = Set(constraints.absent)
+                guard try !erasureMarkers().contains(where: { !$0.objects.isDisjoint(with: absent) })
+                else { throw LibraryError.conflict }
+            }
             for object in constraints.absent {
                 if try db.scalar("SELECT 1 FROM revisions WHERE object=? LIMIT 1", [.id(object)]) != nil {
                     throw LibraryError.conflict

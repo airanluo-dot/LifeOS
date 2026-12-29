@@ -27,6 +27,13 @@ public struct GitHubSource: Sendable, Equatable, Codable {
         try validate()
     }
 
+    // Git tree paths are byte strings. Swift's default String equality also
+    // matches canonically equivalent names, which can be distinct directories.
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.owner == rhs.owner && lhs.repository == rhs.repository && lhs.ref == rhs.ref
+            && lhs.subdirectory.utf8.elementsEqual(rhs.subdirectory.utf8)
+    }
+
     public func validate() throws {
         let letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-".utf8
         let token = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-".utf8
@@ -264,10 +271,10 @@ extension GitHubSource {
         var skipped = 0, remaining = SourcePath.maxTotal
         for entry in source.tree {
             try Task.checkCancellation()
-            guard entry.path.hasPrefix(prefix), entry.type == "blob", SourcePath.accepts(entry.path),
+            guard entry.path.utf8.starts(with: prefix.utf8), entry.type == "blob", SourcePath.accepts(entry.path),
                   !entry.path.split(separator: "/").contains(where: { $0.hasPrefix(".") && $0 != ".." && $0 != "." })
             else { skipped += 1; continue }
-            let path = String(entry.path.dropFirst(prefix.count))
+            let path = String(decoding: entry.path.utf8.dropFirst(prefix.utf8.count), as: UTF8.self)
             guard SourcePath.valid(path), ["100644", "100755"].contains(entry.mode),
                   paths.insert(path).inserted, Self.validSHA(entry.sha), let size = entry.size
             else { throw KnowledgeError.invalidRepositoryResponse }

@@ -34,6 +34,14 @@ public actor ToolSession {
     private var pages = [Int: String]()
     private var nextPage = 1
 
+    // Imported relation predicates and status labels can contain arbitrary text.
+    // They are metadata, not part of the excerpt shown for model approval.
+    private static let predicates: Set<String> = [
+        "cites", "supports", "contradicts", "context", "dependsOn", "updates", "supersedes", "mentions",
+        "topic", "derivedFrom", "uses", "summarizes", "transcribes", "translationOf", "excerptOf", "generatedFrom"
+    ]
+    private static let verification: Set<String> = ["unverified", "verified", "confirmed", "disputed", "rejected"]
+
     init(registry: ToolRegistry, generation: UUID, catalog: Reference?, library: Library, inputs: [Reference],
          definitions: [ToolDefinition], maxCalls: Int, maxBytes: Int, validFor: TimeInterval) throws {
         self.registry = registry
@@ -68,9 +76,12 @@ public actor ToolSession {
     private func check() async throws {
         try Task.checkCancellation()
         guard !revoked else { throw ToolboxError.revoked }
-        guard try await registry.stillEnabled(definitions, generation: generation, catalog: catalog) else {
+        do {
+            guard try await registry.stillEnabled(definitions, generation: generation, catalog: catalog)
+            else { throw ToolboxError.changed }
+        } catch {
             await revoke()
-            throw ToolboxError.changed
+            throw error
         }
         let state = await scoped.usage
         guard !revoked, !state.closed else { throw ToolboxError.revoked }
@@ -181,7 +192,13 @@ public actor ToolSession {
                 case "items", "hops", "path":
                     guard let list = value as? [ToolFields] else { throw ToolboxError.invalidResponse }
                     fields[key] = try list.map(clean)
-                case "status", "kind", "text", "textTruncated", "verification", "reversed", "truncated",
+                case "kind" where source["from"] != nil:
+                    guard let predicate = value as? String else { throw ToolboxError.invalidResponse }
+                    fields[key] = Self.predicates.contains(predicate) ? predicate : "other"
+                case "verification":
+                    guard let status = value as? String else { throw ToolboxError.invalidResponse }
+                    fields[key] = Self.verification.contains(status) ? status : "unverified"
+                case "status", "kind", "text", "textTruncated", "reversed", "truncated",
                      "inspected", "visited", "depthBoundary", "facts", "matches", "count":
                     fields[key] = value
                 case "nextCursor": break

@@ -49,7 +49,7 @@ private struct LoopbackFixture {
     var profile: ModelProfile { ModelProfile(provider: .lmStudio, endpoint: endpoint, model: "local-mock", timeoutSeconds: 10) }
 
     func serve(status: Int = 200, headers: [String] = [], first: Data, second: Data? = nil,
-               gate: DispatchSemaphore? = nil) -> AsyncStream<Data> {
+               gate: DispatchSemaphore? = nil, keepAlive: Bool = false) -> AsyncStream<Data> {
         let (requests, continuation) = AsyncStream<Data>.makeStream()
         let listener = descriptor
         DispatchQueue.global(qos: .userInitiated).async {
@@ -67,7 +67,7 @@ private struct LoopbackFixture {
             continuation.yield(received)
             let fields = ["HTTP/1.1 \(status) Fixture",
                           "Content-Length: \(first.count + (second?.count ?? 0))",
-                          "Connection: close"] + headers
+                          keepAlive ? "Connection: keep-alive" : "Connection: close"] + headers
             let head = fields.joined(separator: "\r\n") + "\r\n\r\n"
             Self.writeAll(Data(head.utf8) + first, to: client)
             if let gate {
@@ -117,6 +117,25 @@ private struct LoopbackFixture {
 
 @Suite("Provider HTTP loopback")
 struct ProviderLoopbackTests {
+    @Test func persistentConnectionsKeepConcurrentResultsSeparate() async throws {
+        let first = try LoopbackFixture()
+        let second = try LoopbackFixture()
+        let gate = DispatchSemaphore(value: 0)
+        defer { gate.signal(); gate.signal() }
+        let one = first.serve(first: Data(#"{"data":[{"id":"alpha"}]}"#.utf8), gate: gate, keepAlive: true)
+        let two = second.serve(first: Data(#"{"data":[{"id":"beta"}]}"#.utf8), gate: gate, keepAlive: true)
+        let gateway = ModelGateway(credentialScope: UUID())
+        async let alice = gateway.discover(profile: first.profile, authorize: {})
+        async let bob = gateway.discover(profile: second.profile, authorize: {})
+        let replies = try await (alice, bob)
+        #expect(replies.0 == ["alpha"] && replies.1 == ["beta"])
+        for source in [one, two] {
+            var iterator = source.makeAsyncIterator()
+            let wire = String(decoding: try #require(await iterator.next()), as: UTF8.self)
+            #expect(!wire.lowercased().contains("authorization:"))
+        }
+    }
+
     @Test func modelDiscoveryUsesNoInferenceOrCredentials() async throws {
         let server = try LoopbackFixture()
         let requests = server.serve(headers: ["Content-Type: application/json"], first: Data(

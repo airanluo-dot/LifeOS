@@ -93,6 +93,11 @@ public actor ToolRegistry {
         do { record = try await library.read(catalogRef) }
         catch LibraryError.unavailable {
             if let reviewed, reviewed.library !== library || reviewed.ref != nil { throw ToolboxError.changed }
+            // A purge leaves an erasure marker. Only a genuinely unused object
+            // can authorize the initial built-ins. Otherwise a pre-installation
+            // session could outlive disable + erase by another process.
+            do { try await library.checkConstraints(CommitConstraints(absent: [catalogRef.object])) }
+            catch LibraryError.conflict { throw ToolboxError.changed }
             return (nil, Catalog())
         }
         if let reviewed, reviewed.library !== library || reviewed.ref != record.ref { throw ToolboxError.changed }

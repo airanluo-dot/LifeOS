@@ -237,7 +237,9 @@ struct ToolboxKnowledgeTests {
 }
 
 private actor GitHubFixture {
-    enum Variation: Sendable { case success, truncated, mismatch, symlink, invalidPath, invalidBlob, oversized, duplicate }
+    enum Variation: Sendable {
+        case success, truncated, mismatch, symlink, invalidPath, invalidBlob, oversized, duplicate, unicodeDirectories
+    }
     let variation: Variation
     private(set) var calls = [String]()
     private(set) var approvals = 0
@@ -273,6 +275,12 @@ private actor GitHubFixture {
                 entry
             ]
             if variation == .duplicate { nodes.append(entry) }
+            if variation == .unicodeDirectories {
+                nodes.append(["path": "Caf\u{e9}/Topic.md", "mode": "100644", "type": "blob",
+                              "sha": blob, "size": data.count])
+                nodes.append(["path": "Cafe\u{301}/Other.md", "mode": "100644", "type": "blob",
+                              "sha": String(repeating: "d", count: 40), "size": data.count])
+            }
             object = ["sha": variation == .mismatch ? blob : tree, "truncated": variation == .truncated, "tree": nodes]
         case root + "git/blobs/" + blob:
             object = ["sha": blob, "size": data.count, "encoding": "base64",
@@ -286,6 +294,23 @@ private actor GitHubFixture {
 }
 
 extension ToolboxKnowledgeTests {
+    @Test func githubScopesSubdirectoriesByExactUTF8Bytes() async throws {
+        let f = try await ReviewFixture.make()
+        defer { f.close() }
+        let approved = try GitHubSource(owner: "fixture", repository: "study", ref: "review", subdirectory: "Caf\u{e9}")
+        let distinct = try GitHubSource(owner: "fixture", repository: "study", ref: "review", subdirectory: "Cafe\u{301}")
+        #expect(approved != distinct)
+        let fixture = GitHubFixture(.unicodeDirectories)
+        let kb = KnowledgeBase(library: f.library) { try await fixture.get($0, limit: $1, authorize: $2) }
+        let preview = try await kb.preview(github: approved, name: "GitHub", authorize: {})
+        #expect(preview.items.map(\.path) == ["Topic.md"])
+        let saved = try await kb.commit(preview, selected: preview.suggested)
+        await #expect(throws: KnowledgeError.conflict) {
+            try await kb.preview(github: distinct, name: "GitHub", updating: saved.binding.ref, authorize: {})
+        }
+        #expect(await fixture.calls.count == 3)
+    }
+
     @Test func publicGitHubProtocolPinsCommitAndNeedsFreshAuthorization() async throws {
         let f = try await ReviewFixture.make()
         defer { f.close() }

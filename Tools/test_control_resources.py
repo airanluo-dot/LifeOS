@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Black-box tool and knowledge tests. Only an isolated temporary synthetic library is touched."""
+import argparse
 from contextlib import contextmanager
 from hashlib import sha256
 import json
-import argparse
 from pathlib import Path
 import selectors
 import subprocess
@@ -38,7 +38,10 @@ class Client:
         result = subprocess.run(self.program + list(args), input=b"", timeout=45, capture_output=True)
         assert HIDDEN.encode() not in result.stderr
         if reject:
-            assert result.returncode != 0 and not result.stdout, (args[0:2], result.returncode)
+            assert result.returncode == 1 and not result.stdout and result.stderr.startswith(b"LifeOS: "), (
+                args[0:2], result.returncode, result.stderr.decode())
+            if isinstance(reject, str):
+                assert result.stderr.decode().strip() == "LifeOS: " + reject, result.stderr.decode()
             self.negative += 1
             return
         assert result.returncode == 0, (args[0:2], result.stderr.decode())
@@ -120,10 +123,48 @@ async def verify_sdk(command, inputs):
         return {"sdk": sdk, "protocol": protocol, "tools": len(catalog)}
 
 
+def verify_reapproval(client, db, initial):
+    """Every call starts a new process. A restored declaration is not an old grant."""
+    pin = initial["ref"]
+    first = client.run("preview", db, pin)
+    grants = first["preview"]["requiredTools"]
+    assert len(grants) == 1 and grants[0].endswith("/lifeos_search")
+
+    def revoke_then_enable():
+        client.approve(["tools", "disable", db, "lifeos_search"])
+        client.run("preview", db, pin, reject="toolDenied")
+        client.approve(["tools", "enable", db, "lifeos_search"], "--allow", "searchSelection")
+        return client.run("preview", db, pin)
+
+    def command(review):
+        return ["run", db, pin, "--review", review["sha256"], "--read", "--write"]
+
+    reviewed = revoke_then_enable()
+    assert first["preview"]["tools"] == reviewed["preview"]["tools"]
+    assert first["sha256"] != reviewed["sha256"] and reviewed["preview"]["catalogRevision"]
+    client.run(*command(first), "--tool", grants[0], reject="stalePreview")
+    pending = client.run(*command(reviewed), "--tool", grants[0])
+    assert pending["value"]["state"] == "awaitingApproval"
+    pin = pending["ref"]
+    prior = client.run("preview", db, pin)
+    renewed = revoke_then_enable()
+    assert prior["sha256"] != renewed["sha256"] and renewed["preview"]["requiredTools"] == []
+    gate = ["--gate", renewed["preview"]["gate"]["id"]]
+    client.run(*command(prior), *gate, reject="stalePreview")
+    client.run(*command(renewed), *gate, "--tool", grants[0], reject="toolDenied")
+    resumed = client.run(*command(renewed), *gate)
+    assert resumed["value"]["state"] == "completed"
+    tool = [r for r in pending["value"]["receipts"] if r["kind"] == "tool"]
+    assert len(tool) == 1 and tool[0]["state"] == "completed"
+    assert tool == [r for r in resumed["value"]["receipts"] if r["kind"] == "tool"]
+    assert resumed["value"]["steps"][0]["attempt"] == 1
+
+
 def verify(client, root, use_sdk=False):
     demo = root / "Demo"
-    client.run("sample", demo)
+    initial = client.run("sample", demo)
     db = demo / "LifeOS.sqlite"
+    verify_reapproval(client, db, initial)
     tool = FIXTURE / "tool.json"
     allow = ["--allow", "readSelection"]
     installed = client.run("tools", "list", db)

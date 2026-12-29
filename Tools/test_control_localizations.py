@@ -36,7 +36,12 @@ def main():
     for key in english:
         if FORMAT.findall(english[key]) != FORMAT.findall(chinese[key]):
             raise ValueError(f"Invalid argument order in {key}")
+    # The synchronized Xcode group compiles Model and Views in the same module.
+    basenames = set()
     for source in APP.rglob("*.swift"):
+        if source.name.casefold() in basenames:
+            raise ValueError(f"Duplicate Swift filename in macOS target: {source.name}")
+        basenames.add(source.name.casefold())
         for raw in re.findall(r"\b(?:tr|fmt)\(\s*(" + QUOTED + ")", source.read_text(encoding="utf-8")):
             if "\\(" in raw or json.loads(raw) not in english:
                 raise ValueError(f"{source}: missing or interpolated key {raw}")

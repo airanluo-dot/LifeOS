@@ -330,6 +330,31 @@ extension ToolboxTests {
 }
 
 extension ToolboxTests {
+    @Test func erasingDisabledCatalogCannotReviveAnInitialGrant() async throws {
+        let f = try await ReviewFixture.make()
+        defer { f.close() }
+        let owner = ToolRegistry(library: f.library)
+        let client = ToolRegistry(library: try Library(at: f.directory.appendingPathComponent("library.sqlite")))
+        let first = try await client.snapshotCatalog()
+        #expect(first.ref == nil)
+        let session = try await client.open(inputs: f.inputs, tools: ["lifeos_read"], reviewed: first)
+        try await owner.disable("lifeos_read")
+        let disabled = try #require(try await owner.checkpoint())
+        try await f.library.setTrashed(disabled, true)
+        let plan = try await f.library.previewEmptyTrash()
+        try #require(plan.items.map(\.object) == [owner.catalogRef.object])
+        try await f.library.emptyTrash(confirming: plan)
+        #expect(await f.library.resolve(owner.catalogRef) == .deleted)
+        await #expect(throws: ToolboxError.changed) {
+            try await call(session, "read", #"{"index":1}"#)
+        }
+        #expect(await session.usage.closed)
+        await #expect(throws: ToolboxError.changed) {
+            try await client.open(inputs: f.inputs, tools: ["lifeos_read"], reviewed: first)
+        }
+        #expect(try await f.library.read(f.claim.ref) == f.claim)
+    }
+
     @Test func restoringCatalogBytesCannotRestoreCrossProcessSessionOrReview() async throws {
         let f = try await ReviewFixture.make()
         defer { f.close() }
@@ -387,5 +412,44 @@ extension ToolboxTests {
         #expect(throws: ToolboxError.permissionDenied) {
             try ToolExchange.candidates(ToolRegistry.builtins[0].manifest(), as: .json)
         }
+    }
+}
+
+extension ToolboxTests {
+    @Test func modelUsesFiniteRelationMetadataWhileMCPPreservesTheApprovedEdge() async throws {
+        let f = try await ReviewFixture.make()
+        defer { f.close() }
+        let foreign = "https://example.invalid/UNREVIEWED"
+        let relation = Edge(from: f.claim.ref, to: f.inputs[0], kind: foreign, status: "PRIVATE METADATA")
+        let citation = Edge(from: f.inputs[0], to: f.inputs[1], kind: "cites", status: "verified")
+        let edges = try await f.library.commit([
+            .create(kind: "relation", content: Content(title: "INTERNAL", edge: relation)),
+            .create(kind: "relation", content: Content(title: "INTERNAL", edge: citation))
+        ], reason: "synthetic")
+        let registry = ToolRegistry(library: f.library)
+        let session = try await registry.open(inputs: f.inputs + edges.map(\.ref),
+                                              tools: ["lifeos_neighbors", "lifeos_explore"])
+        let projected = try await call(session, "neighbors", #"{"index":3,"direction":"outgoing"}"#)
+        let row = try #require((try body(projected)["items"] as? [Fields])?.first)
+        #expect(row["kind"] as? String == "other")
+        #expect(row["verification"] as? String == "unverified")
+        let resultPath = try await call(session, "explore", #"{"index":3,"targetIndex":2,"direction":"outgoing"}"#)
+        let path = try #require(try body(resultPath)["path"] as? [Fields])
+        #expect(path.compactMap { $0["kind"] as? String } == ["other", "cites"])
+        #expect(path.compactMap { $0["verification"] as? String } == ["unverified", "verified"])
+        for item in [projected, resultPath] {
+            #expect(!item.text.contains("lifeos:"))
+            #expect(!item.text.contains("example.invalid"))
+            #expect(!item.text.contains("PRIVATE"))
+            #expect(!item.references.contains(f.secret.ref))
+        }
+        let arguments: Fields = ["ref": f.claim.ref.url.absoluteString, "direction": "outgoing"]
+        let frame = try rpc(1, "tools/call", ["name": "lifeos_neighbors", "arguments": arguments])
+        let raw = try #require(await session.handle(frame))
+        let result = try #require(try object(raw)["result"] as? Fields)
+        let payload = try #require(result["structuredContent"] as? Fields)
+        let wire = try #require((payload["items"] as? [Fields])?.first)
+        #expect(wire["kind"] as? String == foreign)
+        #expect(wire["verification"] as? String == relation.status)
     }
 }

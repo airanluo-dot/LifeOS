@@ -4,8 +4,28 @@ import FoundationNetworking
 #endif
 import Synchronization
 
-/// One ephemeral connection per operation. No ambient cookies, URL credentials, retries or redirects.
+/// No ambient cookies, URL credentials, retries or redirects. Credentialed requests
+/// get independent ephemeral sessions inside the macOS service.
 enum DirectTransport {
+    private static func configuration(timeout: TimeInterval) -> URLSessionConfiguration {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
+        configuration.urlCache = nil
+        configuration.urlCredentialStorage = nil
+        configuration.timeoutIntervalForResource = timeout
+        configuration.timeoutIntervalForRequest = timeout
+        return configuration
+    }
+
+    #if os(Linux)
+    // swift-corelibs-foundation 6.2 can retain its _MultiHandle from a socket-close
+    // callback while destroying an idle TLS connection pool. Use a process-lifetime
+    // ephemeral session for anonymous CLI requests, with a different delegate per task.
+    private static let anonymousSession = URLSession(configuration: configuration(timeout: 600),
+                                                     delegate: AnonymousRouter(), delegateQueue: nil)
+    #endif
+
     static func execute(_ request: TransportRequest, consume: @escaping @Sendable (Data) throws -> Void) async throws {
         try request.check()
         guard !Task.isCancelled else { throw ModelError(.cancelled) }
@@ -53,13 +73,17 @@ enum DirectTransport {
             message.httpMethod = "GET"
             message.setValue("application/json", forHTTPHeaderField: "Accept")
         }
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.httpCookieStorage = nil
-        configuration.httpShouldSetCookies = false
-        configuration.urlCache = nil
-        configuration.urlCredentialStorage = nil
-        configuration.timeoutIntervalForResource = seconds
-        configuration.timeoutIntervalForRequest = seconds
+        let (chunks, continuation) = AsyncThrowingStream<Data, Error>.makeStream()
+        let delegate = TransportDelegate(request: request, sink: continuation)
+        #if os(Linux)
+        let task = anonymousSession.dataTask(with: message)
+        task.delegate = delegate
+        defer {
+            continuation.finish()
+            task.cancel()
+        }
+        #else
+        let configuration = Self.configuration(timeout: seconds)
         #if os(macOS)
         configuration.waitsForConnectivity = false
         // A local endpoint must not become an outbound request through a configured HTTP proxy.
@@ -70,14 +94,13 @@ enum DirectTransport {
             ]
         }
         #endif
-        let (chunks, continuation) = AsyncThrowingStream<Data, Error>.makeStream()
-        let delegate = TransportDelegate(request: request, sink: continuation)
         let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
         let task = session.dataTask(with: message)
         defer {
             continuation.finish()
             session.invalidateAndCancel()
         }
+        #endif
         guard !Task.isCancelled else { throw ModelError(.cancelled) }
         task.resume()
         let timeout = Task {
@@ -103,6 +126,42 @@ enum DirectTransport {
           catch { throw interrupted }
     }
 }
+
+#if os(Linux)
+/// Corelibs delivers some callbacks directly to the task delegate and others to
+/// the session delegate. Route the latter by task identity, never by address or order.
+private final class AnonymousRouter: NSObject, URLSessionDataDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest new: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        guard let target = task.delegate as? TransportDelegate else { completionHandler(nil); return }
+        target.urlSession(session, task: task, willPerformHTTPRedirection: response,
+                          newRequest: new, completionHandler: completionHandler)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        guard let target = task.delegate as? TransportDelegate else {
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            return
+        }
+        target.urlSession(session, task: task, didReceive: challenge, completionHandler: completionHandler)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                    completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
+        guard let target = dataTask.delegate as? TransportDelegate else { completionHandler(.cancel); return }
+        target.urlSession(session, dataTask: dataTask, didReceive: response, completionHandler: completionHandler)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        (dataTask.delegate as? TransportDelegate)?.urlSession(session, dataTask: dataTask, didReceive: data)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        (task.delegate as? TransportDelegate)?.urlSession(session, task: task, didCompleteWithError: error)
+    }
+}
+#endif
 
 private final class TransportDelegate: NSObject, URLSessionDataDelegate {
     let request: TransportRequest
@@ -139,7 +198,7 @@ private final class TransportDelegate: NSObject, URLSessionDataDelegate {
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                     completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
         guard let http = response as? HTTPURLResponse, response.url == dataTask.originalRequest?.url else {
-            sink.finish(throwing: ModelError(.invalidResponse))
+            sink.finish(throwing: ModelError(request.operation == .chat ? .outcomeUnknown : .invalidResponse))
             completionHandler(.cancel)
             return
         }
@@ -148,16 +207,20 @@ private final class TransportDelegate: NSObject, URLSessionDataDelegate {
             let kind: ModelError.Kind = switch status {
             case 300..<400: .redirectDenied
             case 429: .rateLimited
+            // A proxy can time out while upstream generation continues. An
+            // idempotency conflict may denote a previously accepted operation.
+            case 408, 409: request.operation == .chat ? .outcomeUnknown : .rejected
             case 400..<500: .rejected
             default: request.operation == .chat ? .outcomeUnknown : .invalidResponse
             }
-            let delay = status == 429 ? Self.retryAfter(http.value(forHTTPHeaderField: "Retry-After")) : nil
+            let delay = status == 429 ? Self.retryAfter(http) : nil
             sink.finish(throwing: ModelError(kind, httpStatus: status, retryAfterSeconds: delay))
             completionHandler(.cancel)
             return
         }
         guard response.expectedContentLength <= request.maxBytes else {
-            sink.finish(throwing: ModelError(.tooLarge))
+            sink.finish(throwing: ModelError(request.operation == .chat ? .outcomeUnknown : .tooLarge,
+                                              httpStatus: status))
             completionHandler(.cancel)
             return
         }
@@ -173,7 +236,7 @@ private final class TransportDelegate: NSObject, URLSessionDataDelegate {
             return true
         }
         guard withinLimit else {
-            sink.finish(throwing: ModelError(.tooLarge))
+            sink.finish(throwing: ModelError(request.operation == .chat ? .outcomeUnknown : .tooLarge))
             dataTask.cancel()
             return
         }
@@ -206,14 +269,20 @@ private final class TransportDelegate: NSObject, URLSessionDataDelegate {
         }
     }
 
-    static func retryAfter(_ value: String?) -> Int? {
-        guard let value, value.utf8.count <= 128 else { return nil }
-        if let seconds = Int(value), seconds >= 0 { return min(seconds, 86_400) }
+    static func retryAfter(_ response: HTTPURLResponse) -> Int? {
+        let limit = 604_800 // The scheduler records up to seven days.
+        guard let value = response.value(forHTTPHeaderField: "Retry-After") else {
+            guard let raw = response.value(forHTTPHeaderField: "retry-after-ms"),
+                  let milliseconds = Int(raw), milliseconds >= 0 else { return nil }
+            return (min(milliseconds, limit * 1_000) + 999) / 1_000
+        }
+        guard value.utf8.count <= 128 else { return nil }
+        if let seconds = Int(value), seconds >= 0 { return min(seconds, limit) }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
         formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
         guard let date = formatter.date(from: value) else { return nil }
-        return min(max(Int(ceil(date.timeIntervalSinceNow)), 0), 86_400)
+        return min(max(Int(ceil(date.timeIntervalSinceNow)), 0), limit)
     }
 }
