@@ -78,6 +78,14 @@ private struct OriginMap: Codable {
                var body = try structured(JSONSerialization.jsonObject(with: payload), to: library) as? [String: Any],
                body["version"] as? Int == 1 {
                 if let id = body["id"] as? String { body["id"] = remapObject(id) }
+                if let tools = body["approvedTools"] as? [String] {
+                    // These are historic actor/tool pairs, never transferable permission.
+                    // Their actor belongs to the library, unlike a workflow node.
+                    body["approvedTools"] = tools.map { pair in
+                        guard let separator = pair.firstIndex(of: "/") else { return pair }
+                        return remapObject(String(pair[..<separator])) + String(pair[separator...])
+                    }.sorted()
+                }
                 if let nodes = body["nodes"] as? [[String: Any]] {
                     body["nodes"] = nodes.map { node in
                         var value = node

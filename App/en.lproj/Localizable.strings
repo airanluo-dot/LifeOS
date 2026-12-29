@@ -711,7 +711,7 @@
 "Network service unavailable" = "Network service unavailable";
 "Checks the signed service without sending data or reading keys." = "Checks the signed service without sending data or reading keys.";
 
-/* Agent Control Center */
+// Agent Control Center
 "%@ %lld" = "%@ %lld";
 "%@ copy" = "%@ copy";
 "%@ · %@" = "%@ · %@";
@@ -1317,3 +1317,9 @@
 "Workflows" = "Workflows";
 "Write step results, receipts and outputs to this library." = "Write step results, receipts and outputs to this library.";
 "Zero rounds prevents model tool requests. The workflow also limits total calls, tokens and spending." = "Zero rounds prevents model tool requests. The workflow also limits total calls, tokens and spending.";
+
+// Agent Control Center
+"Check this library copy for a key matching this provider and URL. Only the isolated service can read it." = "Check this library copy for a key matching this provider and URL. Only the isolated service can read it.";
+"Only agents in this library copy using the same provider and URL share a key. Keys are excluded from exports." = "Only agents in this library copy using the same provider and URL share a key. Keys are excluded from exports.";
+"Remove this library copy’s key for this provider and URL. To revoke the token, also contact the provider." = "Remove this library copy’s key for this provider and URL. To revoke the token, also contact the provider.";
+"Save a Bearer token for this provider and URL in this library copy. The new key immediately replaces the existing one." = "Save a Bearer token for this provider and URL in this library copy. The new key immediately replaces the existing one.";

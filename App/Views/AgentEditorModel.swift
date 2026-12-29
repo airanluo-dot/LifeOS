@@ -162,7 +162,7 @@ struct AgentEditorModel: View {
         } header: {
             Text(tr("Keychain"))
         } footer: {
-            Text(tr("Agents using this exact service URL share one key. Keychain changes take effect immediately and are excluded from exports."))
+            Text(tr("Only agents in this library copy using the same provider and URL share a key. Keys are excluded from exports."))
         }
     }
 }
@@ -183,9 +183,9 @@ private enum ConnectionAction: String, Identifiable {
     var details: String {
         switch self {
         case .discover: tr("Send a GET request to this address with its saved key, if any. No library content or instructions will be sent.")
-        case .check: tr("Check whether this service has a key on this Mac. The key stays in the isolated service.")
-        case .save: tr("Save a Bearer token for this service on this Mac. This replaces any existing key for all agents using the same URL.")
-        case .remove: tr("Remove the saved key for all agents using this URL. To revoke the token, also contact the provider.")
+        case .check: tr("Check this library copy for a key matching this provider and URL. Only the isolated service can read it.")
+        case .save: tr("Save a Bearer token for this provider and URL in this library copy. The new key immediately replaces the existing one.")
+        case .remove: tr("Remove this library copy’s key for this provider and URL. To revoke the token, also contact the provider.")
         }
     }
 }

@@ -105,6 +105,7 @@ actor RunJournal {
             let configuration: Reference
             let assignments: [String: [Reference]]
             let tools: [String]
+            let catalogRevision: Reference?
             let capabilities: [ToolDefinition]
             let localService: Bool
             let externalConfirmation: Bool
@@ -117,7 +118,8 @@ actor RunJournal {
         let names = approval.tools.map { $0.agent.uuidString + "/" + $0.tool }.sorted()
         let assignments = Dictionary(uniqueKeysWithValues: ticket.assignments.map { ($0.key.uuidString, $0.value) })
         let basis = Binding(id: ticket.id, base: ticket.run.ref, configuration: ticket.workflow.ref, assignments: assignments,
-                            tools: names, capabilities: ticket.tools, localService: approval.loopback,
+                            tools: names, catalogRevision: ticket.catalogRevision,
+                            capabilities: ticket.tools, localService: approval.loopback,
                             externalConfirmation: approval.requestRemoteApproval, recovered: approval.confirmedRecovery,
                             gate: approval.gate, expiresMS: expiry)
         let fingerprint = digest(try controlData(basis))

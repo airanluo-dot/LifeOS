@@ -711,7 +711,7 @@
 "Network service unavailable" = "网络服务不可用";
 "Checks the signed service without sending data or reading keys." = "仅检查本机已签名的服务，不会外发资料或读取密钥。";
 
-/* Agent Control Center */
+// Agent Control Center
 "%@ %lld" = "%@ %lld";
 "%@ copy" = "%@ 副本";
 "%@ · %@" = "%@ · %@";
@@ -1317,3 +1317,9 @@
 "Workflows" = "工作流";
 "Write step results, receipts and outputs to this library." = "将步骤结果、回执及产物写入此资料库。";
 "Zero rounds prevents model tool requests. The workflow also limits total calls, tokens and spending." = "设为零可禁止模型提出工具请求。工作流还会限制总调用次数、令牌数和费用。";
+
+// Agent Control Center
+"Check this library copy for a key matching this provider and URL. Only the isolated service can read it." = "检查本资料库副本中是否已为此提供商和地址保存密钥。只有隔离服务会读取密钥。";
+"Only agents in this library copy using the same provider and URL share a key. Keys are excluded from exports." = "只有本资料库副本中使用相同提供商和地址的智能体共用密钥。导出不含密钥。";
+"Remove this library copy’s key for this provider and URL. To revoke the token, also contact the provider." = "移除本资料库副本中此提供商和地址的密钥。若需撤销令牌，请同时在提供商处操作。";
+"Save a Bearer token for this provider and URL in this library copy. The new key immediately replaces the existing one." = "为本资料库副本中的此提供商和地址保存 Bearer 令牌。新密钥立即替换现有密钥。";

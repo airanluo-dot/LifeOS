@@ -72,7 +72,7 @@ extension ControlCommand {
         let profile = ModelProfile(provider: provider, endpoint: args[2], model: "discovery")
         try profile.validate()
         let request = ["provider": provider.rawValue, "root": profile.endpoint, "method": "GET models",
-                       "credential": "Keychain if configured for this service"]
+                       "credential": "anonymous (CLI has no access to app Keychain)"]
         let fingerprint = try checksum(request)
         if args.count == 3 { return try json(CLIReview(sha256: fingerprint, preview: request)) }
         guard args[3] == "--confirm", args[4] == fingerprint else { throw ControlFailure.approvalRequired }
