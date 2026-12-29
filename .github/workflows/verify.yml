@@ -15,18 +15,18 @@ permissions:
 jobs:
   contracts:
     runs-on: ubuntu-24.04
-    timeout-minutes: 22
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           persist-credentials: false
-      - run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev libssl-dev
+      - run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev libssl-dev zlib1g-dev
       - run: ./script/validate.sh
 
   mac-build:
     if: github.event_name != 'push' || github.ref_name == 'main'
     runs-on: xcode-27
-    timeout-minutes: 32
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
@@ -44,9 +44,16 @@ jobs:
           test "$(sw_vers -productVersion | cut -d. -f1)" -eq 27
           mkdir -p "$RUNNER_TEMP/Windows"
           for configuration in Debug Release; do
-            xcodebuild -project LifeOS.xcodeproj -scheme LifeOS -configuration "$configuration" \
-              -derivedDataPath "$RUNNER_TEMP/DerivedData" -destination 'generic/platform=macOS' build
             app="$RUNNER_TEMP/DerivedData/Build/Products/$configuration/LifeOS.app"
+            if [[ "$configuration" == Debug ]]; then
+              LIFEOS_DERIVED_DATA="$RUNNER_TEMP/DerivedData" CONFIGURATION=Debug ./script/build_and_run.sh --verify
+              verified="$(pgrep -fx "$app/Contents/MacOS/LifeOS" | head -n 1)"
+              kill -TERM "$verified"
+              sleep 2
+            else
+              xcodebuild -project LifeOS.xcodeproj -scheme LifeOS -configuration "$configuration" \
+                -derivedDataPath "$RUNNER_TEMP/DerivedData" -destination 'generic/platform=macOS' build
+            fi
             test "$(lipo -archs "$app/Contents/MacOS/LifeOS")" = arm64
             test "$(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist")" = 27.0
             codesign --verify --strict --deep "$app"
@@ -82,7 +89,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
       - name: Review evidence through the native interface
-        timeout-minutes: 14
+        timeout-minutes: 28
         run: |
           xcodebuild test -project LifeOS.xcodeproj -scheme LifeOS -configuration Debug \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" -destination 'platform=macOS,arch=arm64' \
