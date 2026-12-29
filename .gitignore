@@ -62,6 +62,8 @@ fastlane/screenshots/**/*.png
 fastlane/test_output
 
 # Local build products and private libraries
+__pycache__/
+*.pyc
 .DS_Store
 .swiftpm/
 dist/

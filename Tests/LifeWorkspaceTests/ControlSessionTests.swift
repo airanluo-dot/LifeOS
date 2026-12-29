@@ -51,6 +51,21 @@ struct ControlSessionTests {
         host.submit(review, approval: ControlApproval(read: true, write: true, gate: review.gate?.id))
         try await wait { host.runs.first?.value.state == .completed && host.active.isEmpty }
         let done = try #require(host.runs.first)
+        // The finder reads run metadata only, never the underlying text or evidence identifiers.
+        let rows = [done, paused]
+        let findTool = ControlRunFilter(text: "  LIFEOS_SEARCH  ", state: .completed)
+        let hit = try #require(try findTool.apply(to: rows).first)
+        #expect(hit.id == done.id && hit.matchedField == "lifeos_search" && hit.state == .completed)
+        let operation = try #require(done.value.receipts.first)
+        let lookup = ControlRunFilter(text: operation.id.uuidString.lowercased(), state: .awaitingApproval)
+        let earlier = try lookup.apply(to: rows)
+        #expect(earlier.count == 1 && earlier.first?.state == .awaitingApproval)
+        #expect(try ControlRunFilter(text: "  ").apply(to: rows).count == 2)
+        #expect(try ControlRunFilter(text: "先试两周").apply(to: rows).isEmpty)
+        #expect(try ControlRunFilter(text: pins[0].object.uuidString).apply(to: rows).isEmpty)
+        #expect(try ControlRunFilter(text: done.id.uuidString, state: .failed).apply(to: rows).isEmpty)
+        let step = try #require(done.value.steps.last)
+        #expect(try ControlRunFilter(text: step.name).apply(to: rows).count == 2)
         let export = try await host.store.bundle(for: done.ref, includeOutputs: true)
         #expect(export.artifacts.count == 7)
         #expect(try ControlBundle.decode(export.encoded(as: .zip), as: .zip) == export)

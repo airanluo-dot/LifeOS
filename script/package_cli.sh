@@ -23,7 +23,7 @@ mkdir -p "$package/Examples/Control" "$package/Docs" "$package/Schemas" "$packag
 ditto "$bin/lifeos" "$package/lifeos"
 ditto "$bin/LifeOS_LifeCore.bundle" "$package/LifeOS_LifeCore.bundle"
 rm -rf "$build"
-cp Examples/Control/{Study,Document}.json "$package/Examples/Control/"
+cp Examples/Control/{Study,Document,ModelTool}.json "$package/Examples/Control/"
 ditto Examples/Toolbox "$package/Examples/Toolbox"
 cp Docs/{Providers,Exchange,Toolbox,ControlArchitecture,ControlCenter,ControlSDK,WorkflowEditor}.md "$package/Docs/"
 cp Schemas/{control,tool}-v1.schema.json "$package/Schemas/"
@@ -45,6 +45,7 @@ for doc in "$copy"/Examples/Control/*.json; do
 done
 (cd "$work/Expanded" && python3 -B "$OLDPWD/Tools/test_control.py" "$copy/lifeos")
 python3 -B Tools/test_control_documents.py "$copy/lifeos"
+python3 -B Tools/test_control_tool.py "$copy/lifeos"
 mv -f "$work/$name.zip" "$dist/"
 (cd "$dist" && shasum -a 256 "$name.zip" | tee "$name.zip.sha256")
 echo "Verified $dist/$name.zip"

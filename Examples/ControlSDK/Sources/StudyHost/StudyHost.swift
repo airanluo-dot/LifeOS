@@ -118,18 +118,33 @@ enum StudyHost {
             let ref: String
             let state: String
             let history: [Revision]
+            let historyPages: Int
             let steps: [StepRun]
             let receipts: [ControlReceipt]
             let spend: ControlSpend
             let zipSHA256: String?
         }
-        let history = try await store.history(of: saved.ref).reversed().map {
-            Revision(ref: $0.ref.url.absoluteString, recordedMS: $0.recordedMS,
-                     state: $0.value.state.rawValue, receiptCount: $0.value.receipts.count)
+        // Keep only the summary across pages. The cursor is a pinned version,
+        // so a concurrently appended checkpoint cannot shift the next page.
+        var history: [Revision] = []
+        var pages = 0
+        var cursor: Reference? = saved.ref
+        while let anchor = cursor {
+            try Task.checkCancellation()
+            let page = try await store.historyPage(of: anchor, limit: 12)
+            guard page.items.first?.ref == anchor else { throw HostError.checkpoint }
+            history.append(contentsOf: page.items.map {
+                Revision(ref: $0.ref.url.absoluteString, recordedMS: $0.recordedMS,
+                         state: $0.value.state.rawValue, receiptCount: $0.value.receipts.count)
+            })
+            pages += 1
+            cursor = page.next
         }
+        history.reverse()
         guard history.last?.ref == saved.ref.url.absoluteString else { throw HostError.checkpoint }
         try printJSON(Inspection(ref: saved.ref.url.absoluteString, state: saved.value.state.rawValue,
-                                 history: history, steps: saved.value.steps, receipts: saved.value.receipts,
+                                 history: history, historyPages: pages,
+                                 steps: saved.value.steps, receipts: saved.value.receipts,
                                  spend: saved.value.spend, zipSHA256: checksum))
     }
 

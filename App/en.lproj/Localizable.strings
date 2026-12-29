@@ -1384,3 +1384,31 @@
 
 // Agent Control Center
 "No directly assigned sources" = "No directly assigned sources";
+
+// Agent Control Center
+"%lld checkpoints loaded" = "%lld checkpoints loaded";
+"Load Earlier Checkpoints" = "Load Earlier Checkpoints";
+
+// Agent Control Center
+"Attempt" = "Attempt";
+"Calls without pricing" = "Calls without pricing";
+"Completed calls" = "Completed calls";
+"Cost against budget" = "Cost against budget";
+"Measured usage comes from provider receipts. Estimated tokens are covered by the reservation. Prices are in USD. Unknown charges are never shown as zero." = "Measured usage comes from provider receipts. Estimated tokens are covered by the reservation. Prices are in USD. Unknown charges are never shown as zero.";
+"Operation ID" = "Operation ID";
+"Request fingerprint" = "Request fingerprint";
+"Result fingerprint" = "Result fingerprint";
+
+// Agent Control Center
+"%lld matches in %lld loaded runs" = "%lld matches in %lld loaded runs";
+"All statuses" = "All statuses";
+"Clear Filters" = "Clear Filters";
+"Find a Run" = "Find a Run";
+"Name, step, model, tool, error code or ID" = "Name, step, model, tool, error code or ID";
+"No matching runs" = "No matching runs";
+"Open Run" = "Open Run";
+"Run status" = "Run status";
+
+// Agent Control Center
+"Hide Workflow Inspector" = "Hide Workflow Inspector";
+"Show Workflow Inspector" = "Show Workflow Inspector";

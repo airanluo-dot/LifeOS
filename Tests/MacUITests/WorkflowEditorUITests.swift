@@ -63,7 +63,41 @@ final class WorkflowEditorUITests: XCTestCase {
         XCTAssertEqual(savedQuestion.value as? String, "Review the synthetic sources?")
         try click("workflow.cancel", app)
         XCTAssertTrue(reopened.waitForNonExistence(timeout: 10))
-        XCTAssertTrue(candidate("control.runWorkflow", app).waitForExistence(timeout: 10))
+        try click("control.runWorkflow", app)
+        try click("control.exampleInputs", app)
+        try click("control.prepare", app)
+        try click("control.approveRun", app)
+        try click("control.grantRead", app)
+        try click("control.grantWrite", app)
+        try click("control.start", app)
+        _ = try element("control.awaitingDecision", app)
+
+        // A user-designed workflow has now persisted its mapped output and
+        // stopped. A fresh application process must reopen that very gate.
+        app.typeKey("q", modifierFlags: .command)
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 15))
+        app.launch()
+        app.activate()
+        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 25))
+        _ = try element("library.switcher", app)
+        app.typeKey("3", modifierFlags: [.command, .option])
+        _ = try element("control.awaitingDecision", app)
+        try click("control.approveRun", app)
+        let values = try element("control.gateValue.0", app)
+        let mapped = [values.label, values.title, values.value as? String ?? ""].joined()
+        XCTAssertTrue(mapped.contains("先试两周"))
+        XCTAssertTrue(mapped.contains("周三晚复习"))
+        XCTAssertFalse(try element("control.start", app).isEnabled)
+        try click("control.grantDecision", app)
+        try click("control.grantRead", app)
+        XCTAssertFalse(try element("control.start", app).isEnabled)
+        try click("control.grantWrite", app)
+        try click("control.start", app)
+        _ = try element("control.completed", app)
+        let result = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        result.name = "Workflow Editor · completed after reopening the application"
+        result.lifetime = .keepAlways
+        add(result)
     }
 
     @MainActor
@@ -82,6 +116,14 @@ final class WorkflowEditorUITests: XCTestCase {
     private func click(_ id: String, _ app: XCUIApplication) throws {
         let item = try element(id, app)
         guard item.wait(for: \.isEnabled, toEqual: true, timeout: 6) else { throw Failure.missing(id) }
+        if !item.isHittable {
+            let scroll = app.scrollViews.containing(.any, identifier: id).firstMatch
+            if scroll.exists {
+                for _ in 0..<8 where !item.isHittable {
+                    scroll.scroll(byDeltaX: 0, deltaY: item.frame.midY > scroll.frame.midY ? -170 : 170)
+                }
+            }
+        }
         item.click()
     }
 

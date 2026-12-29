@@ -1384,3 +1384,31 @@
 
 // Agent Control Center
 "No directly assigned sources" = "无直接分配的来源";
+
+// Agent Control Center
+"%lld checkpoints loaded" = "已载入 %lld 个检查点";
+"Load Earlier Checkpoints" = "载入更早的检查点";
+
+// Agent Control Center
+"Attempt" = "尝试次数";
+"Calls without pricing" = "费用未知的调用";
+"Completed calls" = "已完成的调用";
+"Cost against budget" = "已占用预算";
+"Measured usage comes from provider receipts. Estimated tokens are covered by the reservation. Prices are in USD. Unknown charges are never shown as zero." = "实测用量来自服务回执。估算令牌已计入预留量。金额单位为美元，未知费用不会按零显示。";
+"Operation ID" = "操作 ID";
+"Request fingerprint" = "请求摘要";
+"Result fingerprint" = "结果摘要";
+
+// Agent Control Center
+"%lld matches in %lld loaded runs" = "匹配 %lld 项，已载入 %lld 次运行";
+"All statuses" = "全部状态";
+"Clear Filters" = "清除筛选";
+"Find a Run" = "查找运行";
+"Name, step, model, tool, error code or ID" = "名称、步骤、模型、工具、错误代码或 ID";
+"No matching runs" = "没有匹配的运行";
+"Open Run" = "打开运行";
+"Run status" = "运行状态";
+
+// Agent Control Center
+"Hide Workflow Inspector" = "隐藏工作流检查器";
+"Show Workflow Inspector" = "显示工作流检查器";

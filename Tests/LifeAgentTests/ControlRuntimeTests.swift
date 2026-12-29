@@ -90,6 +90,52 @@ private extension ControlTicket {
 @Suite("Control Center · cancellation, concurrency, reservations and reconciliation")
 struct ControlRuntimeTests {
 
+    @Test func composingInFlightCopiesKeepsProviderReservationAndRequiresReconciliation() async throws {
+        let f = try await ReviewFixture.make()
+        defer { f.close() }
+        let db = f.library, archive = f.directory.appendingPathComponent("in-flight")
+        // The provider boundary runs after reservation, before settlement.
+        // Snapshot that actual checkpoint without contacting a network service.
+        let host = ControlScheduler(library: db) { _, validate, _ in
+            try await validate()
+            try await db.export(to: archive)
+            throw ModelError(.outcomeUnknown)
+        }
+        let ticket = try await one(f, host, worker(remote: true))
+        let original = try await host.start(ticket, approval: ticket.remoteTestGrant, confirm: { _ in true })
+        let call = try #require(original.value.unsettled.first)
+        #expect(call.state == .unknown && call.external)
+
+        let combined = try await Library.compose(from: [archive, archive], to: f.directory.appendingPathComponent("combined"))
+        let routes = try await combined.migrationCandidates(for: original.ref.latest)
+        #expect(Set(routes.map(\.object)).count == 2)
+        let probe = ControlProbe(.ok), proof = Data("Synthetic provider confirmed execution".utf8)
+        let recovered = probe.host(combined)
+        for route in routes {
+            let running = try await recovered.store.run(route)
+            #expect(running.value.state == .running && running.value.unsettled.first?.state == .reserved)
+            #expect(running.value.approvalDigest == original.value.approvalDigest)
+            await #expect(throws: ControlFailure.reconciliationRequired) { try await recovered.preview(running.ref) }
+            let paused = try await recovered.recover(running.ref)
+            let pending = try #require(paused.value.unsettled.first)
+            #expect(paused.value.state == .reconciling && pending.state == .unknown)
+            #expect(pending.id == call.id && pending.fingerprint == call.fingerprint)
+            await #expect(throws: ControlFailure.reconciliationRequired) { try await recovered.preview(paused.ref) }
+            await #expect(throws: ControlFailure.wrongReceipt) {
+                try await recovered.reconcile(paused.ref, operation: pending.id, fingerprint: "wrong",
+                                              performed: true, proof: proof)
+            }
+            let settled = try await recovered.reconcile(paused.ref, operation: call.id, fingerprint: call.fingerprint,
+                                                        performed: true, proof: proof)
+            #expect(settled.value.state == .cancelled && settled.value.outputs.isEmpty)
+            #expect(settled.value.receipts.last?.resultDigest == digest(proof))
+            await #expect(throws: ControlFailure.blocked) { try await recovered.preview(settled.ref) }
+        }
+        #expect(await probe.sent.isEmpty)
+        #expect(try await host.store.run(original.id).ref == original.ref)
+        #expect(try await combined.check().issueCount == 0)
+    }
+
     @Test func separateHostRecoveryInterruptsUndecidedProviderWithoutPublishing() async throws {
         let f = try await ReviewFixture.make()
         defer { f.close() }

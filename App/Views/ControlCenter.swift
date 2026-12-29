@@ -41,6 +41,7 @@ struct ControlPresentation: Identifiable {
         case delivery(DeliveryPreview)
         case reviewCall(SavedRun, ControlReceipt)
         case restore(SavedRun)
+        case findRun
         case history(SavedRun)
         case incoming(ControlImport)
         case outgoing(ControlBundle, String)
@@ -255,6 +256,7 @@ struct ControlCenter: View {
         .disabled(host.suspended)
         .sheet(item: $state.sheet) { item in
             ControlSheets(nav: nav, page: item.page)
+                .id(item.id)
                 .disabled(host.suspended)
         }
         .onChange(of: host.permissionEpoch) { _, _ in
@@ -296,6 +298,14 @@ struct ControlCenter: View {
             }
             Spacer(minLength: 0)
             if nav.busy { ProgressView().controlSize(.small) }
+            Button { nav.show(.findRun) } label: {
+                Label(tr("Find a Run"), systemImage: "magnifyingglass")
+            }
+            .labelStyle(.iconOnly).buttonStyle(.borderless)
+            .help(tr("Find a Run"))
+            .keyboardShortcut("f", modifiers: [.command, .shift])
+            .disabled(nav.busy)
+            .accessibilityIdentifier("control.findRun")
             Button { Task { await host.refresh() } } label: {
                 Label(tr("Refresh"), systemImage: "arrow.clockwise")
             }.labelStyle(.iconOnly).buttonStyle(.borderless).help(tr("Refresh"))

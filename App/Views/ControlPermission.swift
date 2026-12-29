@@ -167,8 +167,9 @@ struct ControlPermission: View {
         ControlBlock(title: node.name, icon: "person.fill.questionmark") {
             if !node.instruction.isEmpty { Text(verbatim: node.instruction) }
             if let ticket = scope.ticket {
-                ForEach(Array(ticket.gateValues.enumerated()), id: \.offset) { _, value in
+                ForEach(Array(ticket.gateValues.enumerated()), id: \.offset) { index, value in
                     Text(verbatim: value).textSelection(.enabled)
+                        .accessibilityIdentifier("control.gateValue.\(index)")
                 }
             }
             Toggle(tr("Approve the displayed decision for this pass only."), isOn: Binding(
@@ -246,9 +247,11 @@ struct ControlDelivery: View {
     let nav: ControlNavigator
     let item: DeliveryPreview
     @Environment(\.dismiss) private var dismiss
-    @State private var accepted = false
+    @State private var consent = ControlDeliveryConsent()
 
-    private var open: Bool { nav.host.deliveries.contains { $0.id == item.id } }
+    private var open: Bool {
+        nav.host.deliveries.contains { $0.id == item.id && $0.fingerprint == item.fingerprint }
+    }
 
     var body: some View {
         let request = item.request
@@ -269,20 +272,29 @@ struct ControlDelivery: View {
                 .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("control.deliveryBody")
             Divider()
-            Toggle(tr("I checked the destination, body and price for this one request."), isOn: $accepted)
+            Toggle(tr("I checked the destination, body and price for this one request."), isOn: Binding(
+                get: { consent.matches(item) }, set: { consent.set($0, for: item) }))
                 .accessibilityIdentifier("control.allowDelivery")
         } actions: {
             Button(tr("Decline and Stop"), role: .destructive) {
+                consent.set(false, for: item)
                 nav.host.respond(to: item, send: false)
                 dismiss()
             }.accessibilityIdentifier("control.denyDelivery")
             Spacer()
-            Button(tr("Review Later")) { dismiss() }.keyboardShortcut(.cancelAction)
-            Button(tr("Send Once")) {
-                nav.host.respond(to: item, send: true)
+            Button(tr("Review Later")) {
+                consent.set(false, for: item)
                 dismiss()
-            }.buttonStyle(.borderedProminent).disabled(!accepted || !open)
-                .accessibilityIdentifier("control.sendOnce")
+            }.keyboardShortcut(.cancelAction)
+            TimelineView(.periodic(from: .now, by: 1)) { clock in
+                Button(tr("Send Once")) {
+                    guard open, consent.consume(item) else { return }
+                    nav.host.respond(to: item, send: true)
+                    dismiss()
+                }.buttonStyle(.borderedProminent)
+                    .disabled(!consent.matches(item) || !open || item.expires <= clock.date)
+                    .accessibilityIdentifier("control.sendOnce")
+            }.fixedSize()
         }.onChange(of: open) { if !open { dismiss() } }
     }
 }

@@ -78,6 +78,9 @@ struct Study {
     /// Reopening never transfers the previous ticket or the first step's grant.
     func execute(_ run: SavedRun, in scheduler: ControlScheduler, atGate: Bool,
                  automatic: Bool) async throws -> SavedRun {
+        // The completed tool is historical provenance only. The gate cannot
+        // invoke it and must not require an active catalog or a fresh grant.
+        let history: [ControlTool] = atGate ? [try ControlTool(tool)] : []
         let ticket = try await scheduler.preview(run.ref)
         let required: Set<ToolGrant> = atGate ? [] : [grant]
         guard !ticket.recovered, !ticket.usesRemote, !ticket.usesLoopback,
@@ -85,14 +88,16 @@ struct Study {
               ticket.agents.allSatisfy({ $0.value.profile.provider == .source }),
               ticket.run.value.inputs == inputs, ticket.excerpts.map(\.ref) == inputs,
               ticket.excerpts.map(\.text) == ["先试两周", "周三晚复习"],
-              ticket.tools == [tool], ticket.catalogRevision == catalog,
+              ticket.run.value.toolBindings == history,
+              ticket.tools == (atGate ? [] : [tool]), ticket.catalogRevision == (atGate ? nil : catalog),
               ticket.requiredTools == required, ticket.offeredTools == required,
               ticket.gate == (atGate ? gate : nil)
         else { await scheduler.discard(ticket); throw HostError.scope }
 
         struct Review: Encodable {
             let run: String
-            let catalog: String
+            let catalog: String?
+            let historicalBindings: [ControlTool]
             let expires: String
             let agents: [AgentDefinition]
             let graph: WorkflowDefinition
@@ -100,7 +105,8 @@ struct Study {
             let grants: [ToolGrant]
             let gateValues: [String]
         }
-        let review = Review(run: run.ref.url.absoluteString, catalog: catalog.url.absoluteString,
+        let review = Review(run: run.ref.url.absoluteString, catalog: ticket.catalogRevision?.url.absoluteString,
+                            historicalBindings: history,
                             expires: ISO8601DateFormatter().string(from: ticket.expires),
                             agents: ticket.agents.map(\.value), graph: ticket.workflow.value,
                             inputs: ticket.excerpts, grants: Array(required), gateValues: ticket.gateValues)

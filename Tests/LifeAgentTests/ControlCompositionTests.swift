@@ -5,6 +5,46 @@ import Testing
 
 @Suite("Control Center · composition and original evidence")
 struct ControlCompositionTests {
+    @Test func laterExclusionStopsBothCopiesOfAPendingAgentEvenWhenOnlyItsMemoryWasWithdrawn() async throws {
+        let f = try await ReviewFixture.make()
+        defer { f.close() }
+        let old = f.directory.appendingPathComponent("old"), later = f.directory.appendingPathComponent("later")
+        let reader = AgentDefinition(name: "Reader", role: "Review", task: "Compare", memory: [f.inputs[0]])
+        let gate = WorkflowNode(name: "Approve", kind: .approval, inputIndices: [1])
+        let review = WorkflowNode(name: "Review memory", agentID: reader.id, inputIndices: [])
+        let graph = try await f.graph([gate, review], edges: [
+            WorkflowEdge(from: gate.id, to: review.id, mapping: .orderOnly)
+        ], agents: [reader])
+        let host = ControlScheduler(library: f.library)
+        let created = try await host.request(workflow: graph, inputs: [f.inputs[1]])
+        let ticket = try await host.preview(created.ref)
+        let pending = try await host.start(ticket, approval: ticket.fullLocalTestGrant)
+        #expect(pending.value.pendingApproval?.id == gate.id)
+        try await f.library.export(to: old)
+        var withdrawn = f.audio.content
+        withdrawn.fields["memory"] = "excluded"
+        try await f.library.commit([.revise(base: f.audio.ref, content: withdrawn)], reason: "exclude")
+        try await f.library.export(to: later)
+
+        let db = try await Library.compose(from: [old, later], to: f.directory.appendingPathComponent("merged"))
+        let resumed = ControlScheduler(library: db)
+        let routes = try await db.migrationCandidates(for: pending.ref)
+        #expect(routes.count == 2)
+        for route in routes {
+            let waiting = try await resumed.store.run(route)
+            let input = try #require(waiting.value.inputs.first)
+            let graph = try await resumed.store.workflow(waiting.value.workflow)
+            let agent = try await resumed.store.agent(#require(graph.links.first))
+            let memory = try #require(agent.value.memory.first)
+            #expect(try await db.excerpt(input, as: .selection([input])).text == f.pdf.content.fragments[0].quote)
+            #expect(try await db.read(memory).content == f.audio.content)
+            #expect(await db.resolve(memory, as: .selection([memory])) == .unavailable)
+            await #expect(throws: LibraryError.unavailable) { try await resumed.preview(route) }
+            #expect(try await resumed.store.run(route.object).ref == route)
+        }
+        #expect(try await db.check().issueCount == 0)
+    }
+
     @Test func collidingLibrariesKeepBothHistoriesAndEachAgentsOwnPins() async throws {
         let fixture = try await ReviewFixture.make()
         defer { fixture.close() }

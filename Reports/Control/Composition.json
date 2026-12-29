@@ -1,0 +1,61 @@
+{
+  "archive": {
+    "erasedFirst": {
+      "protected": true,
+      "retiredRequests": 3,
+      "reusedBy": [],
+      "verifiedAfterRestore": true,
+      "versions": 9
+    },
+    "oldFirst": {
+      "protected": true,
+      "retiredRequests": 3,
+      "reusedBy": [],
+      "verifiedAfterRestore": true,
+      "versions": 9
+    }
+  },
+  "baseline": {
+    "archive": {
+      "erasedFirst": {
+        "protected": false,
+        "retiredRequests": 2,
+        "reusedBy": [
+          "Unrelated"
+        ],
+        "versions": 8
+      },
+      "oldFirst": {
+        "protected": false,
+        "retiredRequests": 2,
+        "reusedBy": [
+          "Before"
+        ],
+        "versions": 8
+      }
+    },
+    "cliSHA256": "3fe24b7b4deae98307ba1a82b464ce0b277f6f552143dd69d3017f03f77e2fdd"
+  },
+  "cliSHA256": "339ab766110ece9e98d27bb24b5447469336fb6e7d87fbe8a51af4450c7cfe42",
+  "fixture": "synthetic",
+  "pendingTool": {
+    "externalCalls": 0,
+    "receiptKinds": [
+      [
+        "human",
+        "tool"
+      ],
+      [
+        "human",
+        "tool"
+      ]
+    ],
+    "refusals": {
+      "approvalRequired": 2,
+      "stalePreview": 2,
+      "toolDenied": 2
+    },
+    "routes": 2,
+    "sourceUnchanged": true
+  }
+}

@@ -1,15 +1,20 @@
-2026-12-29T18:22:50Z
-PRETTY_NAME="Debian GNU/Linux 13 (trixie)"
+2026-12-29T19:00:02Z
+Linux x86_64
 Swift version 6.2.3 (swift-6.2.3-RELEASE)
 Target: x86_64-unknown-linux-gnu
 Python 3.12.14
-x86_64
-Interop CLI snapshot: code8 (check, control inspect, control history; predates --version)
+LifeOS 0.3.0
+python3 -B Tools/test_control_sdk.py LIFEOS STUDY_HOST --history-cli HISTORY_CLI --report NEW_DIRECTORY
+Synthetic libraries only. The host and import checks used the same CLI and host.
+No model inference, macOS interface, Keychain or network service was tested here.
 study-host demo NEW_DIRECTORY [--approve-synthetic]
 study-host inspect DIRECTORY
 study-host export DIRECTORY NEW_FILE [--include-outputs]
-5df87156074dc9545706cca9b39f85e4b7b9d8fa43d74f9274220c534a2e3643  Examples/ControlSDK/Package.swift
-caf96cec7929eac9d1e62a164548a31125ff37bfaf8ce26797f3d31a29cac483  Examples/ControlSDK/Sources/StudyHost/Study.swift
-f5feda482a3bcf0addbe5217afa95b58dbb0616a8d741b94c6449a0203345731  Examples/ControlSDK/Sources/StudyHost/StudyHost.swift
+95b57b2c3862b3b0ce53b1433e0bb586e2695fe0a63095741e09e6a75b6ac053  lifeos
+1d6c2b2883a87e9c7e201f4b42d26ebe62884f49013ac1e38d8a01d83fe0c00d  study-host
+3fe24b7b4deae98307ba1a82b464ce0b277f6f552143dd69d3017f03f77e2fdd  lifeos (additional paged history check)
+7b0b3cd40135e7f2b6e1b56b5d6ec8cae52b6c7e9c37cfcd4aa1b4fb5c8c42f0  Tools/test_control_sdk.py
 322a8dea69eda858951690c62892cb2ed03445a728270ca0dd983ed1e09693cb  Tools/verify_exchange.py
-Cross-library import CLI snapshot: code13 (LifeOS 0.3.0)
+5df87156074dc9545706cca9b39f85e4b7b9d8fa43d74f9274220c534a2e3643  Examples/ControlSDK/Package.swift
+00b2165e72cff290dc1df74997018be70bb1f115116c6c4340689ceb6e0000b1  Examples/ControlSDK/Sources/StudyHost/Study.swift
+948b8b7f81672b6feaf855312e86e8848cc9cc6f5491899f317402899889d434  Examples/ControlSDK/Sources/StudyHost/StudyHost.swift

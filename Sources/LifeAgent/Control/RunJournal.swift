@@ -193,6 +193,9 @@ actor RunJournal {
         defer { unlock() }
         try permit.check()
         guard saved.value.receipts.contains(receipt) else { throw ControlFailure.stalePreview }
+        // A parallel provider may just have reported a greater charge than its
+        // configured estimate. Stop any delivery still waiting at this boundary.
+        try saved.value.spend.check(saved.value.budget)
         try await store.library.checkConstraints(CommitConstraints(
             current: constraints.current + [saved.ref], selections: constraints.selections + [scope],
             absent: constraints.absent))

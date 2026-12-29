@@ -72,7 +72,8 @@ def exercise(opts, temp):
     outputs = [contents[s["output"]["object"]] for s in final["steps"][:4]]
     require(json.loads(outputs[0]["text"]) == {"excerpt": "周三晚复习"}, "raw quote differs")
     require(outputs[1]["text"] == "周三晚复习" and outputs[2]["text"] == "true", "field mapping or predicate")
-    require(outputs[3]["text"].strip() == "## 周三晚复习", "unexpected heading")
+    require(outputs[3]["text"].strip() == "## 周三晚复习", "unexpected heading for synthetic inputs: " +
+            json.dumps(outputs[3]["text"][:80], ensure_ascii=False))
     for value, fmt in zip((outputs[0], outputs[3]), ("json", "markdown")):
         require(value["fields"]["outputFormat"] == fmt and value["fields"]["facts"] == "unverified",
                 "a generated document cannot assert evidence")

@@ -6,6 +6,7 @@ import argparse
 import base64
 import contextlib
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -15,12 +16,13 @@ import subprocess
 import sys
 import tempfile
 import time
-import urllib.request
 from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
 ENDPOINT = "http://127.0.0.1:1234/v1"
 MODEL = "lifeos-qwen"
+SMALL_MODEL = "lifeos-qwen-0.6b"
+SMALL_ENDPOINT = "http://127.0.0.1:1235/v1"
 WEIGHTS_SHA = "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5"
 
 
@@ -61,33 +63,44 @@ def control(*args, **kw):
 
 
 @contextlib.contextmanager
-def local_service(server, weights, temp):
+def local_service(server, weights, temp, *, small=False):
     # No downloads, arbitrary endpoint, hub credentials or private input.
+    port, alias, provider, endpoint = ((1235, SMALL_MODEL, "compatible", SMALL_ENDPOINT) if small
+                                       else (1234, MODEL, "lmStudio", ENDPOINT))
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", port))
     stdout = (temp / "server.log").open("wb")
     exe = Path(server).resolve(strict=True)
     env = {"PATH": os.defpath, "HOME": str(temp), "LD_LIBRARY_PATH": str(exe.parent)}
-    command = [str(exe), "-m", str(weights), "--host", "127.0.0.1", "--port", "1234",
-               "--alias", MODEL, "--no-webui", "--no-slots", "-c", "8192", "-np", "1",
+    command = [str(exe), "-m", str(weights), "--host", "127.0.0.1", "--port", str(port),
+               "--alias", alias, "--no-webui", "--no-slots", "-c", "8192", "-np", "1",
                "-t", "3", "-tb", "3", "--threads-http", "3", "--seed", "123", "--temp", "0",
                "--jinja", "--reasoning-budget", "0", "--chat-template-kwargs", '{"enable_thinking":false}']
     proc = subprocess.Popen(command, cwd=temp, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stdout, env=env)
     try:
-        ready = time.monotonic() + 120
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        # Loading and repacking the 4B weights can exceed two minutes on shared CPUs.
+        # This is startup only. Never extend the per-request or root task deadline.
+        ready = time.monotonic() + 360
         while True:
             require(proc.poll() is None, "local server failed to start")
             require(time.monotonic() < ready, "local server took too long to start")
+            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
             try:
-                with opener.open("http://127.0.0.1:1234/health", timeout=2) as check:
-                    if check.status == 200:
-                        break
-            except OSError:
+                connection.request("GET", "/health")
+                reply = connection.getresponse()
+                if reply.status == 200:
+                    require(json.loads(reply.read(4096)) == {"status": "ok"}, "service health")
+                    break
+                require(reply.status == 503, "unexpected local service")
+            except (OSError, http.client.HTTPException):
                 pass
+            finally:
+                connection.close()
             time.sleep(.5)
-        discovery = control("models", "list", "lmStudio", ENDPOINT)
-        found = control("models", "list", "lmStudio", ENDPOINT, "--confirm", discovery["sha256"])
-        require(MODEL in found, "model discovery")
-        print(f"Discovered {MODEL} on loopback", flush=True)
+        discovery = control("models", "list", provider, endpoint)
+        found = control("models", "list", provider, endpoint, "--confirm", discovery["sha256"])
+        require(found == [alias] and proc.poll() is None, "model discovery")
+        print(f"Discovered {alias} on loopback", flush=True)
         yield
     finally:
         if proc.poll() is None:
@@ -128,7 +141,7 @@ def lm_studio(lms, weights, evidence):
         launch("server", "stop")
 
 
-def run_pass(db, run, live, trace, negative=False):
+def run_pass(db, run, live, trace, negative=False, *, also_small=False):
     review = control("preview", db, run["ref"])
     preview = review["preview"]
     sources = [item["text"] for item in preview["excerpts"]]
@@ -145,6 +158,9 @@ def run_pass(db, run, live, trace, negative=False):
         control(*stale, deny="stalePreview")
     for item in preview["requiredTools"]:
         cmd += ["--tool", item]
+    if also_small:
+        control(*cmd, deny="approvalRequired")
+        cmd += ["--loopback", SMALL_ENDPOINT]
     if "gate" in preview:
         require(len(preview["gateValues"]) == 2, "gate must display both reviewers")
         control(*cmd, deny="approvalRequired")
@@ -152,26 +168,37 @@ def run_pass(db, run, live, trace, negative=False):
     return control(*cmd, trace=trace)
 
 
-def check_run(db, result, live, trace, output, evidence):
+def check_run(db, result, live, trace, output, evidence, *, mixed=False):
     run = result["value"]
     require(run["state"] == "completed", "run did not finish: " + str(run.get("error")))
     require([s["state"] for s in run["steps"]] == ["completed"] * 4 + ["skipped"] + ["completed"] * 3,
             "condition and children")
-    require([s["attempt"] for s in run["steps"]] == ([1, 1, 2, 2, 0, 1, 1, 1] if live else [1, 1, 1, 1, 0, 1, 1, 1]),
-            "no repeated successful work")
+    attempts = [1, 1, 2, (1 if mixed else 2), 0, 1, 1, 1] if live else [1, 1, 1, 1, 0, 1, 1, 1]
+    require([s["attempt"] for s in run["steps"]] == attempts, "no repeated successful work")
     tools = [r for r in run["receipts"] if r["kind"] == "tool"]
     require(len(tools) == 1 and tools[0]["state"] == "completed" and tools[0]["name"] == "lifeos_search", "tool receipt")
     require(len({r["id"] for r in run["receipts"]}) == len(run["receipts"]), "unique operation IDs")
     calls = [r for r in run["receipts"] if r["kind"] == "model" and r["state"] == "completed"]
     if live:
         require(len(calls) == 3, "expected three successful real calls")
-        require(all(r["name"] == MODEL and r.get("usage", {}).get("outputTokens", 0) > 0 for r in calls), "real usage")
+        for step in (run["steps"][i] for i in (2, 3, 6)):
+            call, = [r for r in calls if r["nodeID"] == step["id"]]
+            local = mixed and step["id"] == run["steps"][3]["id"]
+            expected = ("compatible", SMALL_MODEL) if local else ("lmStudio", MODEL)
+            require((call["provider"], call["name"]) == expected and
+                    call.get("usage", {}).get("outputTokens", 0) > 0, "real usage for the selected provider")
         require({r["id"] for r in calls}.issubset({e["call"] for e in trace if e["delta"]}), "streamed deltas")
     else:
         require(not calls, "comparison must not claim model usage")
     control("preview", db, result["ref"], deny="blocked")
     rounds = control("history", db, result["ref"])
     require(len(rounds) > len(run["receipts"]), "durable history")
+    initial_usage = control("usage", db, rounds[-1]["ref"])
+    final_usage = control("usage", db, result["ref"])
+    require(initial_usage["models"] == [] and initial_usage["spend"]["toolCalls"] == 0, "historical spend")
+    require(final_usage["runID"] == run["id"] and not final_usage["blockedByBudget"]
+            and not final_usage["unresolved"] and final_usage["spend"]["toolCalls"] == 1, "final spend")
+    require(sum(item["completed"] for item in final_usage["models"]) == (3 if live else 0), "model totals")
     require(any(r["value"]["state"] == "awaitingApproval" for r in rounds), "approval history")
     require(cli("check", db)["issueCount"] == 0, "library integrity")
     path = output / "StudyRun.json"
@@ -215,7 +242,8 @@ def check_run(db, result, live, trace, output, evidence):
     evidence.update(run=run["id"], attempts=run["attempt"], history=len(rounds), toolCalls=len(tools),
                     outputs=len(run["outputs"]), statuses=[s["state"] for s in run["steps"]],
                     modes=["json", "yaml", "md", "csv", "zip"], sha256=sha(path),
-                    modelUsage=[r["usage"] for r in calls], streamEvents=len(trace))
+                    modelUsage=[r["usage"] for r in calls], streamEvents=len(trace),
+                    usageSummary=final_usage, cliSHA256=sha(BIN))
 
 
 def drive(args, temp):

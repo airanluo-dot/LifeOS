@@ -63,6 +63,44 @@ public actor Library {
         }
     }
 
+    /// The routes and the current heads must be checked under the same lock.
+    /// Batch request bodies so a large restore need not retain all originals
+    /// and all generated revisions in memory. Roll back every batch on error.
+    func quarantineRecoveredObjects(_ identify: () throws -> Set<UUID>) throws -> Int {
+        guard isRecovered else { throw LibraryError.wrongLibrary }
+        return try db.transaction(write: true) {
+            var batch = [Change](), bytes: Int64 = 0, total = 0
+            for object in try identify().sorted(by: { $0.uuidString < $1.uuidString }) {
+                try Task.checkCancellation()
+                guard let size = try db.scalar("""
+                    SELECT length(snapshot) FROM revisions WHERE object=? ORDER BY seq DESC LIMIT 1
+                    """, [.id(object)])?.int else { continue }
+                if batch.count >= 256 || bytes + size > 4_194_304 {
+                    try applyRecoveryBatch(batch)
+                    batch.removeAll(keepingCapacity: true)
+                    bytes = 0
+                }
+                let current = try fetch(Reference(library: id, object: object))
+                if current.content.excluded || current.space == .restricted { continue }
+                var protected = current.content
+                protected.fields["memory"] = "quarantined"
+                batch.append(.revise(base: current.ref, content: protected))
+                bytes += size
+                total += 1
+            }
+            try applyRecoveryBatch(batch)
+            return total
+        }
+    }
+
+    private func applyRecoveryBatch(_ batch: [Change]) throws {
+        guard !batch.isEmpty else { return }
+        let reason = "privacy.preserveLocalExclusions"
+        let body = RequestBody(changes: batch, files: [], author: "user", reason: reason, validating: [])
+        _ = try apply(batch, originals: [], files: [], author: "user", reason: reason, request: UUID(),
+                      fingerprint: digest(try encode(body)), validating: [], beforeCommit: nil)
+    }
+
     /// Membership reads and writes share the same cross-process lock as a normal command.
     /// This guards an item that has no parent at the start of a move as well as the target.
     func editFolders(reason: String, _ plan: () throws -> [Change]) throws -> [Record] {

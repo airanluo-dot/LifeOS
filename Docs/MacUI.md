@@ -114,10 +114,13 @@ results="$(mktemp -d)"
 xcodebuild test -project LifeOS.xcodeproj -scheme LifeOS \
   -configuration Debug -destination 'platform=macOS,arch=arm64' \
   -parallel-testing-enabled NO -only-testing:LifeOSUITests \
+  -skip-testing:LifeOSUITests/LocalInferenceUITests \
   -resultBundlePath "$results/LifeOS.xcresult"
 xcrun xcresulttool export attachments --path "$results/LifeOS.xcresult" \
   --output-path "$results/attachments"
 ```
+
+常规 Xcode 测试不启动额外服务。要连同受限模型发现的端到端测试一起执行，使用新的结果目录，在仓库根目录单独运行 `python3 -B Tools/test_mac_ui.py "$results/DerivedData" "$results/UI.xcresult"`。测试宿主只在随机本机回环端口接受合成模型发现请求。用户拒绝请求前不得有连接，批准后取消第一条请求，再批准第二条。未给已签名的应用增加服务器权限。真实生成和文件保存的单独入口见[模型验收](Agent.md)。
 
 [原生测试](../Tests/MacUITests/LifeOSUITests.swift)通过 `XCUIApplication` 启动已打包应用。界面固定为英文和美国地区，示例资料保持中文。测试检查第二句的播放区间、PDF 第 2 页、三项收集顺序、逐项批准、本地草稿和从引用返回原音。窗口附件按操作顺序命名。它检查播放器已就绪和所选时间显示，无法替代人工监听音频、核对高亮矩形、输入法、VoiceOver 或真实模型复核。只有通过的测试结果和实际导出的附件可作为运行证据。
 

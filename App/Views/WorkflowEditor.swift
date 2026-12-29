@@ -12,6 +12,7 @@ struct WorkflowEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var draft: WorkflowDraft
     @State private var listMode = false
+    @State private var showInspector = true
     @State private var saving = false
     @State private var issue: String?
     @State private var confirmDiscard = false
@@ -33,8 +34,10 @@ struct WorkflowEditor: View {
             GeometryReader { frame in
                 HStack(spacing: 0) {
                     workspace.frame(maxWidth: .infinity, maxHeight: .infinity)
-                    Divider()
-                    inspector.frame(width: min(342, max(268, frame.size.width * 0.34)))
+                    if showInspector {
+                        Divider()
+                        inspector.frame(width: min(342, max(268, frame.size.width * 0.34)))
+                    }
                 }
             }
             Divider()
@@ -47,6 +50,7 @@ struct WorkflowEditor: View {
         .disabled(saving)
         .interactiveDismissDisabled(saving || draft.value != initial)
         .onChange(of: draft.value) { _, _ in issue = nil }
+        .onChange(of: issue) { _, message in if message != nil { showInspector = true } }
         .confirmationDialog(tr("Discard the changes to this workflow?"), isPresented: $confirmDiscard,
                             titleVisibility: .visible) {
             Button(tr("Discard Changes"), role: .destructive) { dismiss() }
@@ -89,7 +93,7 @@ struct WorkflowEditor: View {
                 Button { draft.arrange() } label: { Label(tr("Arrange by Dependency"), systemImage: "rectangle.3.group") }
                     .help(tr("Arrange by Dependency")).disabled(draft.value.nodes.isEmpty)
                     .accessibilityIdentifier("workflow.arrange")
-                Button { draft.selection = .budget } label: {
+                Button { showInspector = true; draft.selection = .budget } label: {
                     Label(tr("Workflow Limits"), systemImage: "slider.horizontal.3")
                 }
                 .help(tr("Workflow Limits")).accessibilityIdentifier("workflow.limits")
@@ -108,6 +112,13 @@ struct WorkflowEditor: View {
             } label: { Label(tr("Add Step"), systemImage: "plus") }
             .fixedSize().disabled(!draft.canAdd)
             .accessibilityIdentifier("workflow.add")
+            Button { showInspector.toggle() } label: {
+                Label(showInspector ? tr("Hide Workflow Inspector") : tr("Show Workflow Inspector"),
+                      systemImage: "sidebar.trailing")
+            }
+            .buttonStyle(.borderless).labelStyle(.iconOnly)
+            .help(showInspector ? tr("Hide Workflow Inspector") : tr("Show Workflow Inspector"))
+            .accessibilityIdentifier("workflow.inspectorToggle")
         }
     }
 
@@ -184,6 +195,7 @@ struct WorkflowEditor: View {
     }
 
     private func add(_ kind: NodeKind, under parent: WorkflowNode? = nil, agent: AgentDefinition? = nil) {
+        showInspector = true
         let worker = kind.needsWorker ? (agent ?? agents.first(where: \.enabled)) : nil
         var suffix = draft.value.nodes.filter { $0.kind == kind }.count + 1
         var title = fmt("%@ %lld", kind.editorTitle, suffix)

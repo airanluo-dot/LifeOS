@@ -25,9 +25,10 @@ struct ControlSheets: View {
             ControlInputs(nav: nav, workflow: graph, scheduled: scheduled)
         case .permission(let ticket): ControlPermission(nav: nav, scope: ControlScope(ticket))
         case .recurring(let preview): ControlPermission(nav: nav, scope: ControlScope(preview))
-        case .delivery(let proposal): ControlDelivery(nav: nav, item: proposal)
+        case .delivery(let proposal): ControlDelivery(nav: nav, item: proposal).id(proposal.id)
         case .restore(let run): ControlRecovery(nav: nav, saved: run)
         case .reviewCall(let run, let receipt): ControlReconciliation(nav: nav, saved: run, receipt: receipt)
+        case .findRun: ControlRunFinder(nav: nav)
         case .history(let run): ControlHistory(nav: nav, saved: run)
         case .incoming(let preview): ControlImportSheet(nav: nav, preview: preview)
         case .outgoing(let value, let name): ControlExportSheet(value: value, name: name)
@@ -81,10 +82,12 @@ private struct ControlHistory: View {
     @Environment(\.dismiss) private var dismiss
     @State private var history = [SavedRun]()
     @State private var issue: String?
+    @State private var next: Reference?
+    @State private var loading = false
+    @State private var request = 0
 
     var body: some View {
         ControlPanel(tr("Run History"), issue: issue) {
-            if history.isEmpty && issue == nil { ProgressView() }
             LazyVStack(alignment: .leading, spacing: 14) {
                 ForEach(history, id: \.ref) { event in
                     DisclosureGroup {
@@ -113,12 +116,33 @@ private struct ControlHistory: View {
                 }
             }
         } actions: {
+            if next != nil || issue != nil {
+                Button(tr("Load Earlier Checkpoints")) { request += 1 }
+                    .disabled(loading).accessibilityIdentifier("control.historyEarlier")
+            }
+            if loading {
+                ProgressView().controlSize(.small)
+            } else if !history.isEmpty {
+                Text(fmt("%lld checkpoints loaded", history.count))
+                    .font(.callout).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("control.historyCount")
+            }
             Spacer()
             Button(tr("Done")) { dismiss() }.keyboardShortcut(.cancelAction).accessibilityIdentifier("control.historyClose")
         }
-        .task {
-            do { history = try await nav.host.store.history(of: saved.ref) }
-            catch { issue = controlMessage(error) }
+        .task(id: request) {
+            // A fixed cursor keeps the inspection anchored if another window
+            // commits more steps while this sheet is open.
+            loading = true
+            defer { loading = false }
+            do {
+                let page = try await nav.host.store.historyPage(of: next ?? saved.ref, limit: 12)
+                try Task.checkCancellation()
+                history.append(contentsOf: page.items)
+                next = page.next
+                issue = nil
+            } catch is CancellationError {
+            } catch { issue = controlMessage(error) }
         }
     }
 }

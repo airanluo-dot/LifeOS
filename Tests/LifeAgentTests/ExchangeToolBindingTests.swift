@@ -83,6 +83,44 @@ struct ExchangeToolBindingTests {
         #expect(try await db.check().issueCount == 0)
     }
 
+    @Test func mergedPendingToolRequiresReinstallationAndFreshRecoveryApproval() async throws {
+        let f = try await ReviewFixture.make()
+        defer { f.close() }
+        let engine = ControlScheduler(library: f.library)
+        let worker = AgentDefinition(name: "Reader", role: "Read", task: "Locate", tools: ["fixture_lines"])
+        let gate = WorkflowNode(name: "Check", kind: .approval, inputIndices: [1])
+        let waiting = try await checkpoint(f, engine, worker, [gate, call(worker)])
+        let old = try await engine.preview(waiting.ref)
+        let archive = f.directory.appendingPathComponent("pending")
+        try await f.library.export(to: archive)
+        let combined = try await Library.compose(from: [archive, archive], to: f.directory.appendingPathComponent("fork"))
+        let host = ControlScheduler(library: combined)
+        let catalog = try await host.registry.catalog()
+        #expect(!catalog.contains { $0.id == "fixture_lines" })
+        let routes = try await combined.migrationCandidates(for: waiting.ref)
+        #expect(routes.count == 2)
+        await #expect(throws: ControlFailure.stalePreview) { try await host.start(old, approval: old.fullLocalTestGrant) }
+        for route in routes {
+            #expect(try await host.store.run(route).value.toolBindings == waiting.value.toolBindings)
+            await #expect(throws: ControlFailure.toolDenied) { try await host.preview(route) }
+        }
+        try await host.registry.install(original, approving: [.readSelection])
+        for route in routes {
+            let ticket = try await host.preview(route)
+            #expect(ticket.recovered && ticket.gate?.id == gate.id && ticket.requiredTools.count == 1)
+            var incomplete = ticket.fullLocalTestGrant
+            incomplete.confirmedRecovery = false
+            await #expect(throws: ControlFailure.approvalRequired) { try await host.start(ticket, approval: incomplete) }
+            #expect(try await host.store.run(route.object).ref == route)
+            let approved = try await host.preview(route)
+            let done = try await host.start(approved, approval: approved.fullLocalTestGrant)
+            #expect(done.value.state == .completed && done.value.spend.toolCalls == 1)
+            #expect(done.value.toolBindings == waiting.value.toolBindings)
+        }
+        #expect(try await engine.store.run(waiting.id).ref == waiting.ref)
+        #expect(try await combined.check().issueCount == 0)
+    }
+
     @Test func possibleLoopReentryRequiresRollbackAndNewApproval() async throws {
         let f = try await ReviewFixture.make()
         defer { f.close() }

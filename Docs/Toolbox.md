@@ -39,6 +39,8 @@ TOOL=Examples/Toolbox/MatchLines/tool.json
 
 最后一条命令返回安装预览。核对 `action`、`library`、`recovered`、`preview.required`、操作和原始清单 SHA-256。把顶层 `sha256` 保存到 `INSTALL`。它包含物理资料库、目录固定版本、操作和参数。摘要用于核对人已审阅的内容，本身不授予读权。仅由受信任的本地宿主传入授权参数。不能让模型、资料正文、扩展或 MCP 客户端控制进程参数或自动批准。
 
+如果 `action` 为 `tools.enableRequired`，表示完全相同的版本已安装并停用。请按 `preview.nextCommand` 提示单独预览 `tools enable DB NAME`，把 `DB` 替换为本库路径。核对能力后使用这次启用预览的新摘要。重新安装同版清单不能激活工具，安装摘要也不能用于启用。
+
 ```sh
 "$BIN" control tools install "$DB" "$TOOL" --allow readSelection --confirm "$INSTALL"
 "$BIN" control knowledge local "$DB" "$LAB/Notes" Lessons study --text
@@ -74,7 +76,7 @@ printf '%s\n' '{"index":1,"query":"周三"}' > "$LAB/query.json"
 | 停用或卸载 | `tools disable DB NAME` 或 `tools uninstall DB NAME` 先预览，再加 `--confirm SHA256`。内置工具只能停用 |
 | 公开 GitHub | `knowledge github DB OWNER REPO REF NAME study --subdirectory Docs` 只展示联网范围。核对后重复命令，添加 `--github SHA256` 批准此次 GET 读取。此时返回文件预览。提交时重复原命令和 `--github` 确认，再加 `--select 1,2 --confirm FILE_PREVIEW_SHA256`。提交前会再读一次，提交哈希、内容、序号范围或基线不匹配即中止 |
 | 更新已绑定仓库 | `knowledge sync DB BINDING_PIN` 先展示目标，后续带 `--github` 和文件审批，流程与首次绑定相同 |
-| 解除绑定 | `knowledge detach DB BINDING_PIN` 先预览，再加 `--confirm SHA256`。不会删除已导入的资料 |
+| 解除绑定 | `knowledge detach DB BINDING_PIN` 先预览，再加 `--confirm SHA256`。不会删除已导入的资料。重新绑定会使用新预览和新命令 ID，同样的文件可以再次明确选为独立副本 |
 
 ### 交换单独的工具与随包扩展
 
@@ -167,7 +169,8 @@ func queryAfterReview(
 ```
 
 - 用 `ToolRegistry(library: library)` 管理当前物理库。用 `catalog()` 取内置及已安装工具，包括停用项。`ToolDefinition.manifest()` 导出扩展的原始字节。内置清单只用于核对，禁止覆盖系统工具。
-- `snapshotCatalog()` 在同一次目录读取中返回 `ref` 和 `tools`。`checkpoint()` 仅取目录固定版本。目录尚未创建时为 `nil`。有工具的工作流把记录版本加入 `CommitConstraints.current`，首用时改用 `absent: [registry.catalogRef.object]`。目录变化使旧批准失效。工具管理界面把原始快照传给变更方法的 `reviewed:` 参数，跨物理副本或目录过期时拒绝提交。
+- `snapshotCatalog()` 在同一次目录读取中返回 `ref` 和 `tools`。`checkpoint()` 仅取目录固定版本。目录尚未创建时为 `nil`。仍可能调用工具的工作流把记录版本加入 `CommitConstraints.current`，首用时改用 `absent: [registry.catalogRef.object]`。目录变化使相关的旧批准失效。工具管理界面把原始快照传给变更方法的 `reviewed:` 参数，跨物理副本或目录过期时拒绝提交。
+- `ControlTicket.tools` 只含仍可调用的工具。已完成且不会被循环再次访问的工具不需要重新授权。后续无工具步骤时 `catalogRevision` 为空。原始清单保留在 `run.value.toolBindings`，重新审批时不能替换仍可能执行的工具清单。即使工具被停用，既有回执和证据都可以复核。
 - `open` 只保留明确点名且启用的工具。`expected` 必须是本次请求允许的那组准确版本，包含安装代次。传入 `reviewed` 可以同时约束目录版本和物理副本。已打开的会话在每次请求前后都检查创建时的目录固定版本。输入限定同库 1 至 64 个互异的固定引用。权限还要与 Agent 空间、节点分配和工具能力取交集。打开资料库、选择目录或恢复旧档案都不会新建会话。
 - `runtime()` 的 `openSessions` 和 `activeRequests` 是当前宿主的瞬时计数。`await session.usage` 含正在执行的工具名、剩余次数、总响应字节余额、到期时间和关闭状态。历史以持久运行记录为准。
 - `await session.revoke()` 停止单次会话。`await registry.revokeAll()` 撤销该目录实例当前所有会话及正在申请的旧会话。使用 `disable(id)` 可持久停用一个工具，重新 `enable(id, approving: grants)` 需重新批准。禁止撤权后切换工具绕过拒绝。
@@ -178,6 +181,8 @@ func queryAfterReview(
 ## 同一套 MCP 的两个边界
 
 [只读 MCP 协议](Tools.md)的两套版本、握手、错误码、撤权、游标、帧大小和配额保持兼容。原 `ScopedToolSession` 独立入口仍只提供六个内置工具。新 `ToolSession.handle(_ frame: Data)` 面向受信宿主管道，`tools/list` 只列出本次获准的内置与声明式工具，每项都有 `inputSchema`、`outputSchema` 和只读注解。扩展调用使用 `ref` 传入同一授权集内的固定 `lifeos://` 引用。普通客户端只收本次明确授权的投影。
+
+查询结束后，调用器在同一笔 LifeCore 读取事务里复核结果涉及的固定引用，以及通过注册表开立会话时的目录版本或初始未登记状态。任何一条相关权限已失效都不能交出这份结果。无关且不可见的输入仍按原协议隐藏。
 
 模型的 `ToolSession.invoke` 由宿主组装 JSON-RPC 帧，复用同一个受限 MCP 执行器。只给模型 `ToolDefinition.modelTool` 和成功响应中的 `ToolResult.text`。不要将 `handle`、`Library`、`ToolResult.references`、目录清单或授权对象传给模型。面向模型的参数及结果按以下规则投影。
 
@@ -201,26 +206,26 @@ import Foundation
 import LifeAgent
 import LifeCore
 
-func stageFolder(_ directory: URL, in library: Library) async throws -> KnowledgePreview {
-    try await KnowledgeBase(library: library).preview(
+func stageFolder(_ directory: URL, in knowledge: KnowledgeBase) async throws -> KnowledgePreview {
+    try await knowledge.preview(
         directory: directory, name: "课程资料", space: .study
     )
 }
 
-func stageRemote(in library: Library, approval: @escaping ModelAuthorization) async throws -> KnowledgePreview {
+func stageRemote(in knowledge: KnowledgeBase, approval: @escaping ModelAuthorization) async throws -> KnowledgePreview {
     let source = try GitHubSource(owner: "fixture", repository: "study",
                                   ref: "codex/review", subdirectory: "Docs")
-    return try await KnowledgeBase(library: library).preview(
+    return try await knowledge.preview(
         github: source, name: "课程资料", space: .study, authorize: approval
     )
 }
 
-func confirm(_ preview: KnowledgePreview, selected: Set<UUID>, in library: Library) async throws -> KnowledgeSync {
-    try await KnowledgeBase(library: library).commit(preview, selected: selected)
+func confirm(_ preview: KnowledgePreview, selected: Set<UUID>, in knowledge: KnowledgeBase) async throws -> KnowledgeSync {
+    try await knowledge.commit(preview, selected: selected)
 }
 ```
 
-上例的远端名称是合成占位值。导入与同步需要逐次确认。选择本地目录时要明确挑选用户愿意预览的目录。可直接使用本机 GitHub 工作副本，隐藏的 `.git` 不参与。重新同步需在系统面板重选目录。用户可在项目外部保留任何未导入的文件和提交历史。
+用 `KnowledgeBase(library: library)` 建立本次会话的服务，传给上面的函数。示例中的远端名称是合成占位值。导入与同步需要逐次确认。选择本地目录时要明确挑选用户愿意预览的目录。可直接使用本机 GitHub 工作副本，隐藏的 `.git` 不参与。重新同步需在系统面板重选目录。用户可在项目外部保留任何未导入的文件和提交历史。
 
 1. `bindings()` 列出当前库内有效的逻辑绑定。更新时把上次载入的 `binding.ref` 作为 `updating:`，复用原来的名称、空间和远端配置。换来源或换空间时另建绑定。
 2. 预览冻结实际文件内容，列出 `items`、`skipped`、可选的 `commitSHA` 和过期时间。每个文件显示相对路径、字节数、正文、建议对应的旧版本和匹配依据。默认集合 `suggested` 只含 `new`。用户自行取舍。
@@ -228,6 +233,8 @@ func confirm(_ preview: KnowledgePreview, selected: Set<UUID>, in library: Libra
 4. `commit` 要求同一 `Library` 实例和预览中的具体勾选 ID。10 分钟后或调用 `preview.revoke()` 后需重新申请。选中的数据、目录结构、原件和绑定在同一事务提交。基线冲突整批回滚。重复提交同一有效请求和相同选择返回原回执。预览后外部文件再改动也不会改变已展示的内容。
 5. 从 `KnowledgeSync.records` 取得本次写入的具体版本。从 `binding.folder` 打开世界树的绑定目录。在超级时间线上可按入库记录时间查看。从正文选择片段并加入收集栏后，仍需另行批准给 Agent。目录、绑定和文件路径都不授予 Agent 读取权。
 6. `detach(binding.ref)` 只解除逻辑绑定并写入历史，保留库内资料和外部仓库。旧预览因版本变化失效。不会向目录写回文件、执行 Git、提交或推送。
+7. 需要统一撤销时，宿主应保留同一物理库的 `KnowledgeBase` 实例。`close()` 同步撤销它发出的预览和后续读取许可。唤醒或重新打开资料库后创建新实例，重新取得用户确认。应用在暂停、休眠和最后一个窗口关闭时还会取消在途读取。关闭单个窗格只取消本窗格的操作。
+8. `latestEnrollment(named:)` 返回同名绑定的最近修订，包括已解除的绑定。新建绑定的命令行摘要包含这项基线。即使内容完全相同，解除后也要再次审阅。其他工具的启停不会改变这项文件确认。
 
 **可选外部键**。JSON 顶层对象可用 `"lifeosID":"7C4FE522-0A71-48C4-97D4-732026349A75"`。Markdown 可在文件开头的两行 `---` 之间放一个顶格的 `lifeosID: 7C4FE522-0A71-48C4-97D4-732026349A75`。这里只读取这一行，不运行 YAML 构造器。键只在当前绑定内标识文档。缺键时不靠相似度自动改写身份。重复、冲突或格式无效的键会阻止覆盖。JSON 内部记录/字段仍使用 [OpenFormats](Formats.md) 的显式键规则，旧的固定引用始终指向原版本。
 
@@ -256,10 +263,10 @@ swift test -c release --filter 'Toolbox|ScopedToolsTests'
 swift build --product lifeos
 python3 Tools/test_mcp.py "$(swift build --show-bin-path)/lifeos"
 python3 Tools/test_control_resources.py "$(swift build --show-bin-path)/lifeos"
-swift test --filter ControlResourcesTests
+swift test --filter 'ControlResourcesTests|ControlResourceSuspensionTests'
 ```
 
-默认测试使用隔离库和合成资料，不访问公网。覆盖两个 MCP 版本、模型序号投影、工具安装及撤权、跨进程版本冲突、重复请求、源文件更改、历史证据、图形视图共用的资料投影、完整资料包恢复及分叉。CLI 测试还在首次运行前和人工审批期间分别停用并重新启用工具，检查旧确认失效，重新批准后已完成的工具只保留一张回执。
+默认测试使用隔离库和合成资料，不访问公网。覆盖两个 MCP 版本、模型序号投影、工具安装及撤权、跨进程版本冲突、重复请求、源文件更改、历史证据、图形视图共用的资料投影、完整资料包恢复及分叉。CLI 测试在首次运行前和人工审批期间分别停用工具，检查仍需用到该工具的旧确认失效，以及已完成的工具始终只保留一张回执。
 
 如果已安装 Python MCP SDK，可用 `python3 Tools/test_control_resources.py "$(swift build --show-bin-path)/lifeos" --sdk` 增测真实命令行和第三方客户端握手、三项工具发现、分页、阅读与独立扩展调用。
 
@@ -271,15 +278,17 @@ python3 Tools/test_control_resources.py "$(swift build --show-bin-path)/lifeos" 
 
 ### 0.3.0 开发实测记录
 
-2026-12-29 在 Debian 13 x86_64、Swift 6.2.3、Python 3.12.14 上使用同一份 Debug 命令行程序完成下列实测。该次构建的 `lifeos` SHA-256 为 `d38c23be7e2f5d726e5043b9b714052d17763fa9abbe879a15dd2d5c84fcc907`。这是开发期间的二进制指纹，后续构建会变化。
+2026-12-29 在 Debian 13 x86_64、Swift 6.2.3、Python 3.12.14 上用 Debug 命令行程序执行本机隔离验收。此次构建的 `lifeos` SHA-256 为 `95b57b2c3862b3b0ce53b1433e0bb586e2695fe0a63095741e09e6a75b6ac053`。后续构建的指纹会变化。
 
 | 范围 | 实际操作与结果 |
 | --- | --- |
-| 本机隔离库 | `--sdk` 运行 68 条成功命令和 38 条预期拒绝。拒绝必须以受控错误退出。另经独立标准输入输出管道发送 4 帧 MCP，确认未选资料不可读、选中资料可读、另一进程停用工具后旧会话返回 1001。没有访问外部资料源。 |
-| 运行恢复 | 首次运行前和人工审批中分别停用并重新启用搜索工具。CLI 预览中的 `catalogRevision` 随目录版本变化，旧摘要两次均被拒绝。重新复核后任务完成，已完成工具步骤的回执保持不变，尝试次数为 1。 |
+| 本机隔离库 | `--sdk` 运行 85 条成功命令和 39 条预期拒绝。拒绝必须以受控错误退出。另经独立标准输入输出管道发送 4 帧 MCP，确认未选资料不可读、选中资料可读、另一进程停用工具后旧会话返回 1001。没有访问外部资料源。 |
+| 运行恢复 | 搜索执行前停用再启用，旧摘要失效。搜索完成后在人工关口再次停用，预览中的可用工具为空，历史工具清单仍在，额外申请旧工具遭拒。只批准关口即可完成，原工具回执保持不变，尝试次数为 1。 |
+| 解绑与工具启用 | 用相同文件连续解除并重新绑定两次，旧摘要失效，两次产生不同的请求 ID 和新对象。工具变更不影响文件摘要。停用的同版工具提示单独启用，旧安装摘要不能代替启用许可。 |
 | 开放格式 | 真实安装、升级、回退和卸载示例扩展。原始 JSON 按字节保留，YAML、Markdown、CSV、ZIP 导出后能提取相同清单。多扩展包需要显式选项，包中其他内容改变后旧批准失效。 |
 | 第三方 MCP 客户端 | Python SDK 1.29.0 协商 `2025-11-25`。另在独立目录用 SDK 2.4.1 调用同一脚本的 `verify_sdk`，协商 `2026-07-28`。两者都发现 3 项获准工具，完成两页搜索、正文读取和示例扩展调用，得到两行匹配。 |
-| 公开远端只读 | 单独运行 `--public-github`，11 条命令成功。分别批准预览和提交前复核，两次均从同一公开提交读取目录树和两个合成文件。检查原始字节和导入后 `lifeos_read` 的正文摘要，再解除绑定，绑定列表为空。 |
+
+此前在同一环境用另一份开发构建单独运行 `--public-github`，11 条命令成功。该二进制的 SHA-256 为 `d38c23be7e2f5d726e5043b9b714052d17763fa9abbe879a15dd2d5c84fcc907`。分别批准预览和提交前复核，两次均从同一公开提交读取目录树和两个合成文件。检查原始字节和导入后 `lifeos_read` 的正文摘要，再解除绑定，绑定列表为空。上表对应的新构建仅做离线测试，未再次访问 GitHub。
 
 公开样例的 `article.json` SHA-256 为 `577065cc871ca40bd5449a7a70ab92d489d843392241a1b332f7fef3e90279fe`，`manifest.json` 为 `9e33ef76d6fbba7d222b37f2dd4716265f5020e0ee8c0c47834577a55342b760`。可用以下命令从本地 Git 基线核对。
 

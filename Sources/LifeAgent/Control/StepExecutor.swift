@@ -67,7 +67,24 @@ private struct ActionBinding: Encodable {
 }
 
 private final class DispatchMarker: Sendable {
-    let flag = Mutex(false)
+    private enum State { case pending, dispatched, closed }
+    private let state = Mutex(State.pending)
+
+    func begin() throws {
+        try state.withLock { state in
+            guard state == .pending else { throw ControlFailure.duplicate }
+            state = .dispatched
+        }
+    }
+
+    /// A late adapter cannot cross the dispatch boundary after a timeout.
+    /// If it has crossed already, retain its reservation until settled.
+    func close() -> Bool {
+        state.withLock { state in
+            if state == .pending { state = .closed }
+            return state == .dispatched
+        }
+    }
 }
 
 /// Do not make a window, a worker slot or a write depend on a provider
@@ -374,8 +391,10 @@ struct StepExecutor: Sendable {
                     let provider = error as? ModelError
                     let ambiguous = provider.map { [.timedOut, .cancelled, .outcomeUnknown].contains($0.kind) }
                         ?? (receipt.state != .completed)
-                    let unclear = receipt.external && dispatched.flag.withLock { $0 } && ambiguous
-                    try await failed(receipt, error: error, uncertain: unclear)
+                    let sent = dispatched.close()
+                    let unclear = receipt.external && sent && ambiguous
+                    let unsent = receipt.external && !sent && receipt.state == .reserved
+                    try await failed(receipt, error: error, state: unclear ? .unknown : unsent ? .notSent : .failed)
                     if unclear { throw ModelError(.outcomeUnknown) }
                     throw error
                 }
@@ -419,10 +438,7 @@ struct StepExecutor: Sendable {
                 try await perform(request, {
                     try await journal.checkDelivery(receipt, scope: scope)
                     try permit.check()
-                    try dispatched.flag.withLock { sent in
-                        guard !sent else { throw ControlFailure.duplicate }
-                        sent = true
-                    }
+                    try dispatched.begin()
                 }, { text in
                     guard (try? permit.check()) != nil else { return }
                     stream(StreamProgress(runID: root, nodeID: nodeID, callID: request.id, delta: text))
@@ -430,10 +446,10 @@ struct StepExecutor: Sendable {
             }
         }
 
-        private func failed(_ receipt: ControlReceipt, error: any Error, uncertain: Bool = false) async throws {
+        private func failed(_ receipt: ControlReceipt, error: any Error, state: CallState = .failed) async throws {
             let issue = ExecutionIssue(error)
             var final = receipt
-            final.state = uncertain ? .unknown : .failed
+            final.state = state
             final.error = issue.code
             final.finishedMS = controlTime()
             final.httpStatus = issue.status

@@ -1,5 +1,64 @@
 import Foundation
 
+/// A descending page of immutable revisions. The continuation is the first
+/// object revision not yet returned. It carries no authority or database offset.
+public struct RevisionPage<Item: Sendable>: Sendable {
+    public let items: [Item]
+    public let next: Reference?
+
+    public func map<Value: Sendable>(_ transform: (Item) throws -> Value) rethrows -> RevisionPage<Value> {
+        RevisionPage<Value>(items: try items.map(transform), next: next)
+    }
+}
+
+extension Library {
+    /// Owner-only, inclusive of the supplied version. A latest reference is
+    /// resolved in this read transaction. Later appends cannot move a cursor.
+    /// Unlike history(_:), a pinned old version never selects newer revisions.
+    public func historyPage(_ ref: Reference, limit: Int = 20) throws -> RevisionPage<Record> {
+        try bounds(limit, 0)
+        guard ref.library == id else { throw LibraryError.wrongLibrary }
+        guard ref.revision != nil || ref.fragment == nil else { throw LibraryError.invalidReference }
+        return try db.transaction {
+            let start: Int64
+            if let revision = ref.revision {
+                guard let seq = try db.scalar("SELECT seq FROM revisions WHERE rev=? AND object=?",
+                                              [.id(revision), .id(ref.object)])?.int else {
+                    throw LibraryError.unavailable
+                }
+                start = seq
+            } else { start = .max }
+
+            // The history index bounds the read. Ask for lengths and one
+            // continuation first, so a page of large payloads does not
+            // allocate every snapshot before enforcing the byte ceiling.
+            let candidates = try db.run("""
+                SELECT rev,length(snapshot) FROM revisions
+                WHERE object=? AND seq<=? ORDER BY seq DESC LIMIT ?
+                """, [.id(ref.object), .int(start), .int(Int64(limit + 1))])
+            guard !candidates.isEmpty else { throw LibraryError.unavailable }
+            var records = [Record](), bytes: Int64 = 0
+            for row in candidates {
+                guard let revision = row[0].uuid, let size = row[1].int, (1...33_554_432).contains(size)
+                else { throw LibraryError.corrupt }
+                if let prior = records.last, prior.previous != revision { throw LibraryError.corrupt }
+                let cursor = Reference(library: id, object: ref.object, revision: revision)
+                if records.count == limit || (!records.isEmpty && bytes + size > 8_388_608) {
+                    return RevisionPage(items: records, next: cursor)
+                }
+                // Validate the initial fragment on the exact anchor. Earlier
+                // object versions may legitimately predate that fragment.
+                let record = try fetch(records.isEmpty ? ref : cursor)
+                guard record.ref == cursor else { throw LibraryError.corrupt }
+                records.append(record)
+                bytes += size
+            }
+            guard records.last?.previous == nil else { throw LibraryError.corrupt }
+            return RevisionPage(items: records, next: nil)
+        }
+    }
+}
+
 /// Recorded time is the local observation boundary. Valid time describes the world.
 /// Intervals are half-open and in UTC milliseconds, retaining original precision in Content.
 public struct TimeQuery: Sendable, Equatable {

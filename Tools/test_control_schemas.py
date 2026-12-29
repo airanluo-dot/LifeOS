@@ -157,10 +157,26 @@ class Cases:
     def history(self, value):
         self.bundle(value, "synthetic run")
         run = value["runs"][0]
+        documents = [a for a in value["artifacts"]
+                     if a["record"]["content"]["fields"].get("outputFormat") in {"json", "markdown"}]
+        if documents:
+            require(len(documents) == 2, "Expected both document outputs")
+            for doc in documents:
+                self.mutations(self.definition("Artifact"), doc, [
+                    ("record.content.fields.facts", "verified"), ("record.content.fields.outputFormat", "evidence"),
+                    ("record.content.payload", "e30="), ("record.content.fields.provider", "source"),
+                    ("record.content.fields.model", "")
+                ])
+            self.mutations(self.definition("Run"), run, [
+                ("attempt", 0), ("receipts.0.resultDigest", None), ("receipts.0.kind", "execute"),
+                ("receipts.0.external", False), ("receipts.0.usage.inputTokens", -1)
+            ])
+            return
         self.mutations(self.definition("Run"), run, [
             ("attempt", 0), ("state", "done"), ("approvalDigest", "bad"), ("inputs.0.revision", None),
             ("steps.0.output", None), ("steps.0.iteration", 0), ("receipts.0.resultDigest", None),
-            ("receipts.0.kind", "execute"), ("receipts.0.external", True), ("toolBindings.0.version", 2)
+            ("receipts.0.kind", "execute"), ("receipts.0.external", not run["receipts"][0]["external"]),
+            ("toolBindings.0.version", 2)
         ])
         evidence = next(a for a in value["artifacts"] if a["record"]["kind"] == "artifact")
         self.mutations(self.definition("Artifact"), evidence, [
@@ -186,7 +202,8 @@ class Cases:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("executable", type=Path, nargs="?", help="Build a temporary source-only study with this CLI")
-    parser.add_argument("--synthetic-run", type=Path, help="StudyRun.json produced by Tools/test_control.py --record")
+    parser.add_argument("--synthetic-run", type=Path, action="append", default=[],
+                        help="A complete synthetic run produced by the acceptance drivers. Repeatable.")
     parser.add_argument("--require-jsonschema", action="store_true", help="Fail if the optional validator is absent")
     args = parser.parse_args()
     control, tool = schema("control"), schema("tool")
@@ -200,6 +217,7 @@ def main():
     cases = Cases(Draft202012Validator, control, tool)
     cases.examples(load(ROOT / "Examples/Control/Study.json"), load(ROOT / "Examples/Toolbox/MatchLines/tool.json"))
     cases.documents(load(ROOT / "Examples/Control/Document.json"))
+    cases.bundle(load(ROOT / "Examples/Control/ModelTool.json"), "model-requested tool")
     histories = 0
     if args.executable:
         from test_exchange_roundtrip import Lab
@@ -207,9 +225,9 @@ def main():
             _, bundle = Lab(args.executable.resolve(strict=True), Path(temp)).study()
             cases.history(bundle)
             histories += 1
-    if args.synthetic_run:
-        verify_exchange.read(args.synthetic_run)
-        cases.history(load(args.synthetic_run))
+    for path in args.synthetic_run:
+        verify_exchange.read(path)
+        cases.history(load(path))
         histories += 1
     print(json.dumps({"draftValidation": "2020-12", "syntheticRuns": histories,
                       "accepted": cases.positive, "rejected": cases.negative}))

@@ -249,19 +249,28 @@ struct ControlRunDetail: View {
             ControlBudgetView(budget: run.budget, spend: run.spend)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("control.usage")
-            Text(tr("Measured usage comes from provider receipts. Estimates use the configured prices. Unknown charges are never shown as zero."))
+            Text(tr("Measured usage comes from provider receipts. Estimated tokens are covered by the reservation. Prices are in USD. Unknown charges are never shown as zero."))
                 .font(.callout).foregroundStyle(.secondary)
             ForEach(ControlModelTotal.aggregate(run)) { total in
                 Divider()
                 ControlBlock(title: total.id.model, icon: "cpu") {
                     Text(verbatim: total.id.provider.agentTitle).foregroundStyle(.secondary)
                     LabeledContent(tr("Model calls"), value: total.calls.formatted())
+                    LabeledContent(tr("Completed calls"), value: total.completed.formatted())
                     LabeledContent(tr("Measured input / output tokens"),
                                    value: total.measuredInput.formatted() + " / " + total.measuredOutput.formatted())
                     LabeledContent(tr("Estimated tokens"), value: total.estimatedTokens.formatted())
                     LabeledContent(tr("Reserved tokens"), value: total.reservedTokens.formatted())
-                    LabeledContent(total.estimatedCost ? tr("Estimated cost") : tr("Reported cost"),
-                                   value: total.unknownPrice ? tr("Unknown") : controlMoney(total.knownCost))
+                    if let reported = total.reportedCost {
+                        LabeledContent(tr("Reported cost"), value: controlMoney(reported))
+                    }
+                    if let estimated = total.estimatedCost {
+                        LabeledContent(tr("Estimated cost"), value: controlMoney(estimated))
+                    }
+                    if total.unknownPrices > 0 {
+                        LabeledContent(tr("Calls without pricing"), value: total.unknownPrices.formatted())
+                    }
+                    LabeledContent(tr("Cost against budget"), value: controlMoney(total.budgetCost))
                 }
             }
         }
@@ -296,13 +305,28 @@ struct ControlCallDetail: View {
     let receipt: ControlReceipt
     let step: String
 
+    private func identifier(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(verbatim: label).font(.caption).foregroundStyle(.secondary)
+            Text(verbatim: value).font(.caption.monospaced()).textSelection(.enabled)
+        }.accessibilityElement(children: .combine)
+    }
+
     var body: some View {
         DisclosureGroup {
             VStack(alignment: .leading, spacing: 7) {
+                if let provider = receipt.provider { LabeledContent(tr("Provider"), value: provider.agentTitle) }
+                LabeledContent(tr("Attempt"), value: receipt.attempt.formatted())
                 LabeledContent(tr("Started"), value: controlDate(receipt.startedMS).formatted(date: .abbreviated, time: .standard))
+                if let finished = receipt.finishedMS {
+                    LabeledContent(tr("Finished"), value: controlDate(finished).formatted(date: .abbreviated, time: .standard))
+                }
                 LabeledContent(tr("Input bytes"), value: receipt.inputBytes.formatted())
                 if let bytes = receipt.outputBytes { LabeledContent(tr("Output bytes"), value: bytes.formatted()) }
                 if let status = receipt.httpStatus { LabeledContent("HTTP", value: String(status)) }
+                if let retry = receipt.retryMS {
+                    LabeledContent(tr("Earliest retry"), value: controlDate(retry).formatted(date: .numeric, time: .standard))
+                }
                 if let error = receipt.error { InlineIssue(text: controlExplanation(error)) }
                 if let usage = receipt.usage {
                     LabeledContent(usage.estimated ? tr("Estimated tokens") : tr("Measured input / output tokens"),
@@ -310,11 +334,13 @@ struct ControlCallDetail: View {
                     LabeledContent(usage.costEstimated ? tr("Estimated cost") : tr("Reported cost"),
                                    value: controlMoney(usage.costUSD))
                 }
-                Group {
-                    Text(verbatim: receipt.id.uuidString)
-                    Text(verbatim: receipt.fingerprint)
-                    if let result = receipt.resultDigest { Text(verbatim: result) }
-                }.font(.caption.monospaced()).textSelection(.enabled)
+                if receipt.holdsTokenReservation {
+                    LabeledContent(tr("Reserved tokens"), value: receipt.reservedTokens.formatted())
+                    LabeledContent(tr("Cost against budget"), value: controlMoney(receipt.budgetCostUSD))
+                }
+                identifier(tr("Operation ID"), receipt.id.uuidString)
+                identifier(tr("Request fingerprint"), receipt.fingerprint)
+                if let result = receipt.resultDigest { identifier(tr("Result fingerprint"), result) }
             }.padding(.top, 8)
         } label: {
             HStack {

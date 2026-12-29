@@ -36,11 +36,25 @@ done
 2. 期限复核员只通过 `references` 连线取得该片段。日程复核员独立读取 PDF。根任务允许两条分支并行，完成顺序不影响引文次序。
 3. 两份报告通过 `findings` 送至审批节点。宿主停止第一个调度器，重新打开资料库，核对持久检查点、工具计数和每条结论指向的固定来源。此时需要新票据。
 4. 复核通过后由 `organize` 生成有序选择集。宿主检查先前回执仍在、每步只执行一次、两条固定引文顺序不变。含产物的 ZIP 在内存中重新解码并比对，通过后才写到新建目录的 `Study.zip`。
-5. [StudyHost.swift](../Examples/ControlSDK/Sources/StudyHost/StudyHost.swift) 的 `inspect` 通过 `Library(inspecting:)` 只读打开 `Study.sqlite`，输出时间顺序的检查点、步骤、回执、预算消耗。`export` 支持 JSON、YAML、Markdown、CSV、ZIP，默认省略产物正文。所有导出都拒绝覆盖。
+5. [StudyHost.swift](../Examples/ControlSDK/Sources/StudyHost/StudyHost.swift) 的 `inspect` 通过 `Library(inspecting:)` 只读打开 `Study.sqlite`。它从指定版本向前每次读取至多 12 条，只保留各检查点的固定引用、时间、状态和回执数，最后按时间正序输出。`historyPages` 是已读页数，步骤、回执和预算消耗来自所选版本。`export` 支持 JSON、YAML、Markdown、CSV、ZIP，默认省略产物正文。所有导出都拒绝覆盖。
 
 检查 `history.json` 首尾状态为 `awaitingApproval` 和 `completed`，中途有包含 3 条回执的待批版本，最终 `spend.modelCalls` 为 0、`spend.toolCalls` 为 1。四次 `--compare` 均应给出 `equivalent` 为真和空的 `changed`。仅含摘要的 `run.json` 不参与全量比对。
 
 示例还检查相同请求 ID 只返回同一次运行，安装过工具但漏授执行权时报 `approvalRequired`。交互拒绝运行或人工关口会取消本次任务。若只拒绝安装，库中还没有运行可供 `inspect`。请保留需要复核的目录，每次重新演练使用新路径。
+
+### 复现离线验收
+
+沿用上方的 `LAB` 和 `HOST`。编译 CLI 后，运行[验收脚本](../Tools/test_control_sdk.py)。脚本仅依赖 Python 3 标准库和系统伪终端，使用全新临时库，结束时清除。请勿给 Python 加上 `-O`。
+
+```sh
+swift build --scratch-path "$LAB/cli" --product lifeos
+CLI="$(swift build --scratch-path "$LAB/cli" --show-bin-path)/lifeos"
+python3 -B Tools/test_control_sdk.py "$CLI" "$HOST" --history-cli "$CLI" --report "$LAB/SDK"
+```
+
+脚本把宿主分页读出的固定引用与另一进程读取的完整历史逐一比对，再通过伪终端核对三次授权提示。在人工关口，历史清单仍可验证，当前工具目录和授权已不再需要。脚本拒绝继续并检查取消后的回执。另用完成的工作流在新库进行导入、权限隔离和显式安装测试。
+
+`--history-cli` 额外测试带 `--limit` 的历史接口。可传同一份 CLI，或传支持分页的另一份构建，用于对照旧版的完整历史数组。省略时仍会把宿主分页结果与完整数组比对。`--report` 也可省略。指定时目录必须尚不存在，全部断言通过后写入 `Result.json`、`Import.json` 和 `Environment.txt`，记录实际计数、二进制和脚本指纹以及未验证项目。参见[本次环境与复现信息](../Reports/Control/SDK/Environment.txt)。
 
 ## 依赖与信任范围
 
@@ -184,7 +198,9 @@ func runReviewed(
 | `ControlReceipt` | `id` 为操作标识，另有 `nodeID`、`attempt`、`fingerprint`、`external`、`state`、起止时间、输入输出字节、令牌和费用预留、`usage`、`resultDigest`、`httpStatus`、`retryMS`、`error`。`kind` 可为 `model`、`tool`、`comparison`、`transform`、`organization`、`human` |
 | 产物 | 工具或转换结果用 `org.lifeos.control.result`，报告与通用文档用 `artifact`，选择集用 `selection`。在证据报告上用 `FindingIndex.sources(for:in:)` 检查一条结论的来源，再逐件验证当前访问权限。结果标为待核验，逐字相符也不能证明事实成立 |
 
-用 `store.run(id)` 跟踪当前版本，用 `store.run(ref)` 读固定版本。`store.history(of:)` 按新到旧返回同一运行的全部已保存检查点。大量运行用 `store.runs(limit:offset:)` 分页。可先比较 `library.changeSequence()`，变化后才刷新列表。`scheduler.activeIDs` 只反映当前调度器的进程内状态。
+用 `store.run(id)` 跟踪当前版本，用 `store.run(ref)` 读固定版本。浏览检查点时用 `store.historyPage(of: saved.ref, limit: 20)`。返回的 `items` 从该版本开始向前排列，`next` 是下一页第一条的固定引用。直接用它续读，其他窗口此时追加的版本不会挤动页面。每页可请求 1 至 1,000 项，默认 20。原始快照累计超过 8 MiB 时会提前分页，单条大记录仍能独立返回。以 `next == nil` 判断读完。
+
+原有 `store.history(of:)` 仍从最新版本开始返回完整数组。查看多次运行用 `store.runs(limit:offset:)` 分页。可先比较 `library.changeSequence()`，变化后才刷新列表。`scheduler.activeIDs` 只反映当前调度器的进程内状态。
 
 ### 暂停、恢复与未知结果
 
@@ -266,7 +282,8 @@ lifeos control convert FILE NEW_FILE
 lifeos control import DB FILE --confirm SHA256
 lifeos control list DB agents|workflows|runs|schedules|imports [OFFSET]
 lifeos control show DB UUID_OR_URL
-lifeos control history DB RUN_URL
+lifeos control history DB RUN_URL [--limit N]
+lifeos control usage DB RUN_URL
 lifeos control duplicate DB AGENT_OR_WORKFLOW_URL NAME
 lifeos control update DB URL FILE --confirm SHA256 [AGENT_URL...]
 lifeos control export DB PINNED_URL NEW_FILE [--include-outputs]
@@ -275,7 +292,9 @@ lifeos control export DB PINNED_URL NEW_FILE [--include-outputs]
 - `template study` 生成三 Agent 教学模板。`sample` 创建 `LifeOS.sqlite`，装入合成资料并返回待批运行。`--local` 和 `--apple` 是显式模型选择。`--local` 使用本机示例的零单价，只有确认该服务免费时才适用。
 - 若所选 Qwen3 支持 `/no_think`，可在 `--local MODEL ROOT_URL` 后添加 `--qwen-no-think`。该选项默认关闭，开启后向系统消息追加这条提示。服务可能忽略它，仍要核实上下文、输出和超时限额。
 - `inspect` 返回 `sha256` 及校验后的 `bundle`。`import` 需要相同文件字节的摘要。CLI 每次导入都会建立一份新预览和新身份。结果不明时先查 `list DB imports`，避免重复导入。
-- `list` 每页最多 100 项。`show` 传 UUID 读当前版本，传固定 URL 读指定版本。`history` 返回运行的历次检查点。`duplicate` 会创建新的定义。
+- `list` 每页最多 100 项。`show` 传 UUID 读当前版本，传固定 URL 读指定版本。`duplicate` 会创建新的定义。
+- `usage DB RUN_URL` 只读指定检查点，按当前回执计算根任务预算、`spend`、各提供方及模型的 `models`、未决操作 ID 和是否超额。Swift 中使用 `ControlUsage(saved.value)`。`history`、`list` 和交换文件不重复保存这份汇总。`unknownCost` 为真时，`spend.costUSD` 只包括已知部分。模型没有报价时相应的可选金额字段省略。估计令牌包含在保留额度中，不能累加。服务报价与估算各有字段。检查超额与余额并不能替代新的审批。
+- `history DB RUN_URL --limit 20` 从指定版本向前读取，返回 `items` 和可选的 `next` URL。继续时把 `next` 作为新的 `RUN_URL`，保留 `--limit 20`。省略 `--limit` 时沿用旧接口，从最新版本开始逐页写出一个完整 JSON 数组。消费重定向文件前应检查命令退出码，失败时输出可能不完整。
 - `update` 需要原固定引用，文件内定义 ID 必须与之相同。修改 Agent 时只提交一个 Agent，不带工作流。修改工作流时提交一个工作流及所依赖的 Agent，按 `agentIDs` 顺序追加它们的固定引用并核对内容。
 - `convert` 与 `export` 依据文件扩展名选择格式。`--include-outputs` 用于导出运行的产物正文。直接选择某件产物导出时包含该产物。
 
@@ -351,6 +370,8 @@ lifeos control schedule retire DB RULE_URL --confirm
 
 HTTP 发现先显示匿名 GET 请求计划。核对提供方和根地址，第二次才带 `--confirm`。`schedule tick` 只检查一次。`watch` 在前台定期轮询，触发后返回待批记录。`review` 预览合格的离线时间规则，`auto` 使用相同规则、摘要、期限和次数运行，产生的每条记录占一行。`watch` 不负责探测实际网络连接。网络事件用 `tick --network-restored` 明确传入。规则推进后需用 `list DB schedules` 取得新的固定版本。
 
+`schedule auto` 的许可在系统休眠后失效。macOS 命令行通过 IOKit 接收电源事件，无需图形登录。自动许可还会比较持续时钟和休眠时暂停的时钟，累计差值达到 100 毫秒即撤销。唤醒后先检查最新规则和运行记录，需要自动执行时重新预览并授权。
+
 ### 工具与知识库
 
 ```text
@@ -420,5 +441,6 @@ lifeos mcp-sample
 | --- | --- |
 | 拆分审批和恢复 | 两次获批执行完成 5 步，保留 21 个检查点。两次原文核对、一次工具、一次人工审批、一次整理各留下回执。重建调度器后未重复调用工具 |
 | 拒绝审批 | 在伪终端按顺序输入 `yes`、`yes`、`no`，任务取消，保留先前三条回执，没有整理结果或 ZIP。非交互隐式批准、复用目录、覆盖输出和未知扩展名均被拒绝 |
-| 历史与交换 | 独立 Python 校验器读取 ZIP 并确认另四种带产物的格式内容一致。单独的 CLI 进程通过整库检查、逐版历史比对及 ZIP 内容与摘要比对 |
-| 跨库导入 | 两个 Agent 取得新身份并停用，未增加活动运行。错误文件摘要、把文件摘要用于安装、漏授只读能力均被拒绝。单独同意安装后，两个 Agent 仍须人工重新绑定授权 |
+| 历史与交换 | [宿主验收记录](../Reports/Control/SDK/Result.json)显示 8 条命令成功、5 次拒绝符合预期、3 项 CLI 联调通过。独立 Python 校验器读取 ZIP 并确认另四种带产物的格式内容一致 |
+| 跨版本分页 | Swift 宿主分 2 页读完 21 条。另用支持分页的 CLI 依次指定 1、12、1,000 条，分别取得 1、12、8 条，内容与原 CLI 的完整数组逐一相同。用最早的固定引用读取不带 `--limit` 的历史仍取得完整数组。页长 0 和 1,001 均被拒绝 |
+| 跨库导入 | [导入记录](../Reports/Control/SDK/Import.json)显示 19 条命令成功、5 次拒绝符合预期。两个 Agent 取得新身份并停用，未增加活动运行。错误文件摘要、把文件摘要用于安装、漏授只读能力均被拒绝。单独同意安装后，两个 Agent 和工作流的定义仍与安装前一致 |

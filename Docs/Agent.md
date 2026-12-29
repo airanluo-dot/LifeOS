@@ -137,7 +137,37 @@ python3 Tools/test_control.py "$(swift build --show-bin-path)/lifeos" \
 
 在无个人数据的独立 Apple Silicon macOS 27 测试账户中，可显式执行 `LIFEOS_TEST_MAC_MODEL=1 ./script/test-mac-model.sh --download`。该步骤从上文的固定提交下载 Qwen3-4B-Q4_K_M 权重，另从 [llama.cpp b7348](https://github.com/ggml-org/llama.cpp/releases/tag/b7348) 获取 macOS arm64 压缩包，SHA-256 为 `3b70d5e655a9373ac8c24fc1c03189a208c5310b35facbae48c6a20a4ebe4126`。校验通过后在临时目录加载 CPU 模型，服务只监听 127.0.0.1 的临时端口。下载约 2.5 GB，无法下载或校验失败时退出。模型、服务和日志不加入应用或分发包。
 
-测试使用真实的应用、独立网络服务、示例库与兼容 API。本机服务收到三个单独批准的请求。原生窗口逐次打开任务、人工关口、用量、引证与导出确认。检查服务侧三次推理，并将窗口级证据与 Linux 上独立的导出往返检查分开记录。未启用时跳过本机推理。仅同仓库 PR 在正文显式勾选 `[x] LifeOS macOS local inference` 时才执行此额外 CI 步骤，其他测试不会安装模型。
+测试使用真实的应用、独立网络服务、示例库与兼容 API。本机服务收到三个单独批准的请求。原生窗口逐次打开任务、人工关口、用量、引证与导出确认。检查服务侧三次推理，并将窗口级证据与 Linux 上独立的导出往返检查分开记录。在独立本机账户里止于导出清单。仅当 GitHub 托管运行器和额外的 `LIFEOS_TEST_MAC_SAVE=1` 同时满足时，测试还会打开系统存储面板，在测试进程创建的空目录中保存 JSON。核实随机目录名、默认文件名和文件尚不存在后才允许单击“存储”。导出验证器逐项比对模型、权限、步骤、用量与引用，核对通过后才保留合成文件与摘要。存储面板阶段禁用自动截图，常规日志不保留输入路径。
+
+未启用时跳过本机推理。仅同仓库 PR 在正文显式勾选 `[x] LifeOS macOS local inference` 时才执行此额外 CI 步骤，其他测试不会安装模型。
+
+## 在一个任务里切换模型并保留已完成的分支
+
+仅在隔离的 Linux x86_64 测试账户、专用 LM Studio 实例和合成示例中使用。上文的 LM Studio 实例预载已核验的 Qwen3-4B，标识 `lifeos-qwen`，保持 HTTP 服务关闭。第二个本机服务使用 [llama.cpp b7348](https://github.com/ggml-org/llama.cpp/releases/tag/b7348) 的 Linux x64 可执行文件和 [Qwen3-0.6B-Q8_0.gguf](https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/tree/23749fefcc72300e3a2ad315e1317431b06b590a)，两者 SHA-256 分别为 `9e71430948b06d63d810313343583e831c9838c8199a6bcc7f67d297ac295016` 与 `9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031`。均需自行准备，不随 LifeOS 打包。
+
+先确认本机 1234、1235 两个端口都空闲。脚本仅允许数字回环端点，不接收个人资料库、凭据或任意网络地址。省略全部服务参数时只检查版本、审批和来源范围，模型调用为零。实际推理必须使用以下显式入口和新的记录目录。
+
+```sh
+python3 -B Tools/test_control_mixed.py "$bin" \
+  --lms /absolute/path/lms --weights /absolute/path/Qwen3-4B-Q4_K_M.gguf \
+  --server /absolute/path/llama-server --small /absolute/path/Qwen3-0.6B-Q8_0.gguf \
+  --record /absolute/path/new-mixed-record
+```
+
+日程复核员改用兼容服务，仅分配 PDF 选区。保存新智能体和新工作流后，旧审批必须失效。首轮仅启动兼容服务，核实期限分支连接失败，日程分支仍可完成。停掉兼容服务后才启动 LM Studio，恢复未完步骤，重新审批人工关口并汇总。核对最初的日程产物和回执未变、令牌属于对应模型、完整报告仍能追溯录音与 PDF。首次失败与恢复均留在记录中。
+
+## 0.3 调度器执行模型提出的工具请求
+
+[ModelTool.json](../Examples/Control/ModelTool.json) 是可以独立审阅和导入的单步示例。它为一位智能体配置一个可选工具 `lifeos_read`。只使用隔离合成库的第二个录音选段，最多两次模型调用和一次工具调用。未配置单价。没有固定的工具步骤。只给模型一次提出读取请求的机会，宿主负责执行，第二轮不再提供工具。
+
+在独立 Linux x86_64 检查环境，确保本机 1234 端口空闲，使用上文固定摘要的 llama.cpp b7348 服务及 Qwen3-4B-Q4_K_M。未给出服务和权重时只检查读取范围、工具和服务授权，绝不启动推理。新建的结果目录只保存合成回执、引证和用量。
+
+```sh
+python3 -B Tools/test_control_tool.py "$bin" \
+  --server /absolute/path/llama-server \
+  --weights /absolute/path/Qwen3-4B-Q4_K_M.gguf \
+  --record /absolute/path/new-tool-test
+```
 
 ## 0.3 Apple 本机模型实测入口
 

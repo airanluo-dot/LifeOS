@@ -115,6 +115,11 @@ public struct LocalSchedulePreview: Identifiable, Sendable {
     fileprivate let catalog: Reference?
     public var catalogRevision: Reference? { tools.isEmpty ? nil : catalog }
     fileprivate let deadline: ContinuousClock.Instant
+    fileprivate let wake: ControlWakeGuard
+
+    /// A host can invalidate this preview and its automatic grant directly
+    /// from a power notification, before an asynchronous actor hop.
+    public func interruptForSleep() { wake.interrupt() }
 }
 
 public struct LocalScheduleStatus: Sendable, Equatable {
@@ -189,18 +194,19 @@ public actor ControlSchedules {
     }
 
     public func localPreview(_ base: Reference) async throws -> LocalSchedulePreview {
+        let wake = ControlWakeGuard()
         let initial = owner
         let saved = try await review(base)
         let plan = try await plan(for: saved.value)
         guard saved.value.trigger.nextMS != nil, !plan.agents.contains(where: { $0.value.profile.usesNetwork })
         else { throw ControlFailure.invalidScope }
         let excerpts = try await store.library.projected(ScopedSelection(plan.fixed, spaces: ControlPlan.spaces))
-        guard initial == owner else { throw ControlFailure.revoked }
+        guard initial == owner, wake.valid else { throw ControlFailure.revoked }
         return LocalSchedulePreview(id: UUID(), schedule: saved, workflow: plan.workflow, agents: plan.agents,
                                     tools: plan.tools, requiredTools: plan.required, offeredTools: plan.offered,
                                     excerpts: excerpts, assignments: plan.assignments, recovered: store.library.isRecovered,
                                     expires: Date.now.addingTimeInterval(600), owner: owner, catalog: plan.catalog,
-                                    deadline: .now.advanced(by: .seconds(600)))
+                                    deadline: .now.advanced(by: .seconds(600)), wake: wake)
     }
 
     /// One day's host-session ceiling. Each invocation still enforces its own
@@ -215,12 +221,13 @@ public actor ControlSchedules {
               approval.tools.isSubset(of: preview.offeredTools), preview.requiredTools.isSubset(of: approval.tools)
         else { throw ControlFailure.approvalRequired }
         let fresh = try await localPreview(preview.schedule.ref)
+        guard preview.wake.valid else { throw ControlFailure.revoked }
         guard generation == current, preview.expires > .now, preview.deadline > .now,
               preview.catalog == fresh.catalog, fresh.tools == preview.tools, fresh.excerpts == preview.excerpts,
               !busy.contains(id), active[id] == nil, active.count < 128, used.insert(preview.id).inserted
         else { throw ControlFailure.stalePreview }
         let expires = Date.now.addingTimeInterval(validFor)
-        let permit = ReviewPermit(expires: expires)
+        let permit = ReviewPermit(expires: expires, wake: preview.wake)
         active[id] = Active(base: preview.schedule.ref, permit: permit, local: LocalGrant(
             preview: preview, approval: approval, remaining: repetitions, expires: expires))
     }

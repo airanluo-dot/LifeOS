@@ -112,7 +112,7 @@ struct ControlBudgetView: View {
             row(tr("Model calls"), spend?.modelCalls, budget.maxModelCalls)
             row(tr("Tool calls"), spend?.toolCalls, budget.maxToolCalls)
             GridRow {
-                Text(tr("Estimated cost"))
+                Text(tr("Cost against budget"))
                 if let spend {
                     Text(verbatim: spend.unknownCost ? tr("Unknown") : controlMoney(spend.costUSD))
                 }

@@ -25,7 +25,8 @@ struct ControlCommand {
     lifeos control sample NEW_DIRECTORY [--local MODEL ROOT_URL [--qwen-no-think] | --apple]
     lifeos control list DB agents|workflows|runs|schedules|imports [OFFSET]
     lifeos control show DB UUID_OR_URL
-    lifeos control history DB RUN_URL
+    lifeos control history DB RUN_URL [--limit N]
+    lifeos control usage DB RUN_URL
     lifeos control import DB FILE --confirm SHA256
     lifeos control duplicate DB AGENT_OR_WORKFLOW_URL NAME
     lifeos control update DB URL FILE --confirm SHA256 [AGENT_URL...]
@@ -82,6 +83,43 @@ struct ControlCommand {
         return write ? try Library(at: file) : reader
     }
 
+    private static func history(_ args: [String]) async throws {
+        let store = ControlStore(library: try open(args[0], write: false))
+        let ref = try pin(args[1])
+        if args.count == 4 {
+            guard args[2] == "--limit", let limit = Int(args[3]) else { throw ToolFailure.usage }
+            struct Window: Encodable {
+                let items: [CLIRecord<WorkflowRun>]
+                let next: String?
+            }
+            let page = try await store.historyPage(of: ref, limit: limit)
+            try json(Window(items: page.items.map(CLIRecord.init), next: page.next?.url.absoluteString))
+            return
+        }
+
+        // Legacy output is one complete array, newest first, even when opened
+        // from a valid earlier reference. Stream rather than retaining every
+        // receipt and the complete serialized history at the same time.
+        _ = try await store.library.read(ref)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        let output = FileHandle.standardOutput
+        var cursor: Reference? = ref.latest
+        var first = true
+        while let anchor = cursor {
+            let page = try await store.historyPage(of: anchor)
+            for run in page.items {
+                try Task.checkCancellation()
+                let bytes = try encoder.encode(CLIRecord(run))
+                try output.write(contentsOf: Data((first ? "[\n" : ",\n").utf8))
+                try output.write(contentsOf: bytes)
+                first = false
+            }
+            cursor = page.next
+        }
+        try output.write(contentsOf: Data("\n]\n".utf8))
+    }
+
     static func execute(_ arguments: [String]) async throws {
         _ = umask(0o077)
         guard let action = arguments.first, !["--help", "help"].contains(action) else { print(help); return }
@@ -136,9 +174,12 @@ struct ControlCommand {
             case ControlKind.schedule: try json(try await CLIRecord(ControlStore(library: db).schedule(record.ref)))
             default: try json(record)
             }
-        case ("history", 2):
+        case ("usage", 2):
             let store = ControlStore(library: try open(args[0], write: false))
-            try json(try await store.history(of: pin(args[1])).map(CLIRecord.init))
+            let run = try await store.run(pin(args[1]))
+            try json(ControlUsage(run.value))
+        case ("history", 2), ("history", 4):
+            try await history(args)
         case ("request", 2...68):
             var refs = Array(args.dropFirst(2))
             var id = UUID()

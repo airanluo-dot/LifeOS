@@ -105,5 +105,8 @@ extension ControlTrigger {
 
 func controlMoney(_ value: Double?) -> String {
     guard let value else { return tr("Unknown") }
-    return value.formatted(.currency(code: "USD").precision(.fractionLength(2...8)))
+    let minimum = 0.00000001
+    let formatted = max(value, value > 0 ? minimum : 0)
+        .formatted(.currency(code: "USD").precision(.fractionLength(2...8)))
+    return value > 0 && value < minimum ? "< " + formatted : formatted
 }

@@ -77,6 +77,53 @@ class Lab:
                 not any(r["kind"] == "model" for r in bundle["runs"][0]["receipts"]), "Unexpected history")
         return path, bundle
 
+    def history(self, bundle):
+        db = self.root / "Study" / "LifeOS.sqlite"
+        archive = self.root / "SourceHistory"
+        self.run("export", db, archive)
+        manifest = json.loads((archive / "manifest.json").read_bytes())
+        run = bundle["runs"][0]
+        expected = []
+        # The archive records the true append order, including checkpoints
+        # with identical timestamps. Do not infer it from status or duration.
+        for block in manifest["records"]:
+            require(len(block) == 64 and all(x in "0123456789abcdef" for x in block), "Bad block name")
+            path = archive / (block + ".jsonl")
+            require(digest(path) == block, "Archive checksum")
+            for line in path.read_bytes().splitlines():
+                record = json.loads(line)
+                if record["id"] != run["id"]:
+                    continue
+                ref = (f"lifeos://library/{record['library']}/object/{record['id']}"
+                       f"?v=1&revision={record['revision']}")
+                payload = json.loads(base64.b64decode(record["content"]["payload"], validate=True))
+                expected.append({"ref": ref, "value": payload})
+        expected.reverse()
+        require(len(expected) > 20 and expected[0]["value"] == run, "Expected multiple history pages")
+        oldest = expected[-1]["ref"]
+        require(self.control("history", db, oldest) == expected, "Legacy history order or contents changed")
+
+        cursor = expected[0]["ref"]
+        seen = []
+        while cursor:
+            size = 7 if seen else 1
+            page = self.control("history", db, cursor, "--limit", size)
+            items = page["items"]
+            require(0 < len(items) <= size and items[0]["ref"] == cursor, "Lost history focus")
+            seen.extend(items)
+            require(len(seen) <= len(expected), "Repeated continuation")
+            cursor = page.get("next")
+        require(seen == expected, "Missing, reordered or duplicated checkpoints")
+        old = self.control("history", db, oldest, "--limit", 1_000)
+        require(old["items"] == [expected[-1]] and not old.get("next"), "Old pin followed a newer version")
+        for limit in (-1, 0, 1_001):
+            bad = self.run("control", "history", db, oldest, "--limit", limit, reject=True)
+            require(b"invalidRange" in bad.stderr and not bad.stdout, "Invalid page size was not rejected")
+        foreign = oldest.replace(manifest["library"], "00000000-0000-0000-0000-000000000000")
+        bad = self.run("control", "history", db, foreign, "--limit", 1, reject=True)
+        require(b"wrongLibrary" in bad.stderr and not bad.stdout, "Cross-library page request")
+        return len(seen)
+
     def matrix(self, original, bundle):
         baseline = verify_exchange.read(original)
         files = {"json": original}
@@ -236,12 +283,13 @@ def main():
     with tempfile.TemporaryDirectory(prefix="lifeos-exchange-") as directory:
         lab = Lab(binary, Path(directory))
         original, bundle = lab.study()
+        history = lab.history(bundle)
         lab.subsets(bundle)
         files = lab.matrix(original, bundle)
         rejected = lab.malformed(bundle)
         restored, issues = lab.import_and_restore(files, bundle)
         print(json.dumps({"provider": bundle["agents"][0]["profile"]["provider"],
-                          "conversions": len(files) ** 2, "subsets": len(PARTS),
+                          "conversions": len(files) ** 2, "subsets": len(PARTS), "checkpoints": history,
                           "rejectedVariants": rejected, "restoredPackages": restored, "integrityIssues": issues}))
 
 

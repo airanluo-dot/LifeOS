@@ -35,6 +35,15 @@
 3. **扩展**。首选只含数据和能力声明的模块，宿主负责验证、原生呈现、限额与授权。未来有第三方可执行代码需求时，评估 [ExtensionFoundation 的独立进程](https://developer.apple.com/documentation/extensionfoundation/building-an-app-extension-to-support-a-host-app)和 [ExtensionKit 的启停及原生界面](https://developer.apple.com/documentation/extensionkit)。单独验证签名、进程退出、撤权和数据最小化。声明解析失败测试不能代替独立进程崩溃隔离验证。
 4. **发布**。Mac App Store 路径要逐条复查 [App Review Guidelines 2.4.5、2.5.2 和 4.7](https://developer.apple.com/app-store/review/guidelines/)，尤其是沙盒、额外下载代码、插件和资源改变功能的限制。站外发布采用 Developer ID、Hardened Runtime、可信时间戳与[公证流程](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)，核对票据，在干净机器上验证 Gatekeeper。开发签名、编译成功、通过公证与 App Store 审核是不同结果。
 
+## 0.3 控制中心的操作设计
+
+- 沿用现有窗口、资料库切换、侧边栏和检查器。用 **⌥⌘3** 打开控制中心。空间不足时使用原生选择菜单切换对象。主操作采用系统按钮和 Liquid Glass 样式，正文、工具内容与证据保持系统阅读背景。窗口状态按窗口隔离，同一份物理资料库的审批和执行由同一宿主协调。
+- “智能体”菜单向当前窗口分发命令。**⇧⌥⌘A** 新建智能体，**⇧⌥⌘W** 新建工作流，**⌥⌘.** 暂停当前资料库的活动任务。按钮是否可用由选中项目与真实运行状态决定。
+- 工作流的连线与步骤有文本名称，画布和键盘可访问的列表共用草稿及撤销记录。边的起点、终点、分支和数据映射均可在检查器更改。提交前给出与具体节点关联的错误。选择旧证据时沿用原阅读器的固定引用。
+- 远程审批、取消和保存均由用户明确操作。核查回执时可以选取并复制操作 ID 与摘要。模型输出未通过检查前仅作进度预览。每次授权窗口分别展示目的地、范围和将发出的载荷。文件选择与导出沿用系统面板。
+
+复测时用简体中文和英文各走一次选择输入、退回审批、切换工作流分支、展开回执和回到原文。另按[原生验收步骤](MacUI.md)记录窗口宽度、键盘操作、增强对比度、减少动态效果与 VoiceOver 的实际结果。自动化中的辅助功能查询不能证明朗读顺序和全部硬件手势已验收。
+
 ## macOS 27 上的复测单
 
 在隔离的合成库上使用 Debug 与 Release 各执行一次。先保留如下环境记录，另记显示器分辨率、缩放、系统语言、应用构建号和提交号。

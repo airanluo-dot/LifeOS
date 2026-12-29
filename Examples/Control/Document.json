@@ -59,7 +59,7 @@
         "timeoutSeconds": 180
       },
       "role": "复习日程编辑",
-      "task": "把 previousResults 中的日程原话写为单行 Markdown 二级标题，保留原话，不要给出其他解释。",
+      "task": "生成单行 Markdown 二级标题。document 的值必须是两个井号、一个半角空格和 previousResults[0] 原文的拼接。示例：若原文为晨读，标题就是 ## 晨读。逐字保留这次输入，不加引号、项目符号、标点或解释。",
       "tools": [],
       "version": 1
     }

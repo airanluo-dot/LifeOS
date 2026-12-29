@@ -22,7 +22,7 @@ LifeOS — a native macOS personal digital life and AI agent platform.
 
 ![超级时间线在较宽窗口中展现同刻分支与后续事件](Reports/Screens/21-super-timeline-compressed.png)
 
-[四页中文上手指南](Docs/LifeOS-0.2-Guide-zh.pdf) · [界面与快捷键](Docs/MacUI.md) · [文件夹与导入](Docs/Folders.md) · [设计研究](Docs/SpatialDesign.md) · [时间线几何](Docs/ChronologyEngine.md) · [开发版实测](Reports/SpatialAcceptance.md)
+[0.2 版世界树和时间线图解](Docs/LifeOS-0.2-Guide-zh.pdf) · [界面与快捷键](Docs/MacUI.md) · [文件夹与导入](Docs/Folders.md) · [设计研究](Docs/SpatialDesign.md) · [时间线几何](Docs/ChronologyEngine.md) · [开发版实测](Reports/SpatialAcceptance.md)
 
 ## 核对一条旧决定
 
@@ -86,7 +86,7 @@ python3 -B Tools/verify.py Examples/Study.lifeos
 | 智能体编排 | [控制中心架构](Docs/ControlArchitecture.md) · [Swift 宿主示例](Examples/ControlSDK) · [独立工具](Examples/Toolbox) |
 | 权限与人工复核 | [安全模型](Docs/Security.md) · [Agent](Docs/Agent.md) · [MCP 工具协议](Docs/Tools.md) |
 | 开放数据 | [格式矩阵](Docs/Formats.md) · [档案说明](Docs/Archive.md) · [独立验证器](Docs/Verifier.md) |
-| 扩展 | [声明式 SDK](Docs/Extensions.md) · [阅读摘录](Examples/Extensions/Reading) · [维修记录交接](Reports/Handoff.md) |
+| 扩展 | [声明式 SDK](Docs/Extensions.md) · [阅读摘录](Examples/Extensions/Reading) · [维修记录交接](Reports/Handoff.md) · [样线访花独立示例](Examples/FieldNotesHost) · [从零扩展验收](Reports/ControlHandoff.md) |
 | 质量 | [验收结果与未测项](Reports/Acceptance.md) · [规模实测](Reports/Performance.md) · [贡献约束](AGENTS.md) |
 
 后台计划需要应用运行且资料库保持打开。没有常驻执行器、Spotlight 接入或第三方可执行插件。MCP 只读工具支持显式授权的本机管道。0.2 原有视图和验收见[视图记录](Reports/SpatialAcceptance.md)与[构建信息](Reports/spatial-build.json)。文件支持程度以格式矩阵为准。

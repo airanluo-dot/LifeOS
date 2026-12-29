@@ -88,9 +88,9 @@ final class AgentEditorUITests: XCTestCase {
 
     @MainActor
     func testApprovedXPCDiscoveryOnlyReadsTheLoopbackModelList() throws {
-        let app = try openLMStudioDraft()
         let service = try DiscoveryFixture()
-        defer { service.close() }
+        try service.require(.idle)
+        let app = try openLMStudioDraft()
         // A lookalike host cannot turn the local provider into a cloud request.
         // Inspect the disabled control only. Never submit the invalid address.
         try replace("agent.endpoint", "https://127.0.0.1.invalid/v1", app)
@@ -103,37 +103,37 @@ final class AgentEditorUITests: XCTestCase {
         let preview = candidate("agent.connectionAddress", app)
         let url = service.root + "/models"
 
-        @MainActor func reviewRequest() throws {
+        @MainActor func reviewRequest(_ expected: DiscoveryFixture.State) throws {
             try click("agent.discover", app)
             let address = try element("agent.connectionAddress", app)
             let texts = [address.label, address.title, address.value as? String ?? "",
                          (address.value as? NSAttributedString)?.string ?? ""]
             guard texts.contains(url) else { throw Failure.missing("Exact discovery address") }
-            try service.requireIdle()
+            try service.require(expected)
         }
 
         // Merely showing or declining the approval must not open a socket.
-        try reviewRequest()
+        try reviewRequest(.idle)
         try captureSheet("31-loopback-discovery-approval", button: "agent.connectionConfirm", app)
         try click("agent.connectionCancel", app)
         XCTAssertTrue(preview.waitForNonExistence(timeout: 8))
-        try service.requireIdle()
+        try service.require(.idle)
 
         // Hold the first approved GET open while cancelling from the sheet.
         // A stale request must not choose a model or satisfy the next approval.
-        try reviewRequest()
+        try reviewRequest(.idle)
         try click("agent.connectionConfirm", app)
-        try service.withVerifiedGET { _ in
-            try click("agent.connectionCancel", app)
-            XCTAssertTrue(preview.waitForNonExistence(timeout: 8))
-        }
+        try service.wait(for: .held)
+        try click("agent.connectionCancel", app)
+        XCTAssertTrue(preview.waitForNonExistence(timeout: 8))
+        try service.wait(for: .cancelled)
         XCTAssertTrue((model.value as? String ?? "").isEmpty)
         XCTAssertEqual(endpoint.value as? String, service.root)
         XCTAssertFalse(candidate("agent.useModel", app).exists)
 
-        try reviewRequest()
+        try reviewRequest(.cancelled)
         try click("agent.connectionConfirm", app)
-        try service.withVerifiedGET { try service.respond(to: $0) }
+        try service.wait(for: .complete)
         let use = try element("agent.useModel", app)
         XCTAssertFalse(use.isEnabled)
         for name in service.models {
@@ -158,7 +158,7 @@ final class AgentEditorUITests: XCTestCase {
         try click("agent.connection", app)
         try click("agent.save", app)
         XCTAssertTrue(save.waitForNonExistence(timeout: 15))
-        try service.requireIdle()
+        try service.require(.complete)
     }
 
     @MainActor
@@ -219,109 +219,76 @@ final class AgentEditorUITests: XCTestCase {
     }
 }
 
-/// The XCTest runner and the signed app are separate processes. Keep the
-/// socket synchronous here so each UI approval controls exactly one response.
+/// The signed test runner is an outbound client only. The independent driver
+/// owns both loopback listeners. This socket reads a single status byte, never
+/// headers, request content, a key or an instruction to change fixture state.
 private struct DiscoveryFixture {
-    private enum Failure: Error { case socket, unexpectedConnection, timeout, method, host, credentials, body, reply }
-    private let listener: Int32
-    private let host: String
+    enum State: UInt8 {
+        case idle = 0, held = 1, cancelled = 0x81, complete = 2, receiving = 0xFE
+    }
+    private enum Failure: Error { case configuration, socket, timeout, rejected, unexpectedState }
+    private let statusPort: UInt16
+    let root: String
     let selection: String
     var models: [String] { ["synthetic-draft", selection] }
-    var root: String { "http://\(host)/v1" }
 
     init() throws {
-        let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
-        guard fd >= 0 else { throw Failure.socket }
-        var address = sockaddr_in()
-        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        address.sin_family = sa_family_t(AF_INET)
-        address.sin_port = 0
-        address.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
-        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
-        let bound = withUnsafeMutablePointer(to: &address) { pointer in
-            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                bind(fd, $0, length) == 0 && getsockname(fd, $0, &length) == 0
-            }
+        let env = ProcessInfo.processInfo.environment
+        let endpoint = env["LIFEOS_DISCOVERY_PORT"]
+        let status = env["LIFEOS_DISCOVERY_STATUS"]
+        if endpoint == nil && status == nil {
+            throw XCTSkip("Run Tools/test_mac_ui.py to supply the isolated discovery fixture.")
         }
-        guard bound, address.sin_addr.s_addr == inet_addr("127.0.0.1"), listen(fd, 2) == 0 else {
-            Darwin.close(fd)
-            throw Failure.socket
-        }
-        let port = UInt16(bigEndian: address.sin_port)
-        listener = fd
-        host = "127.0.0.1:\(port)"
+        guard let endpoint, let port = UInt16(endpoint), port >= 1024, String(port) == endpoint,
+              let status, let observer = UInt16(status), observer >= 1024, String(observer) == status,
+              observer != port else { throw Failure.configuration }
+        statusPort = observer
+        root = "http://127.0.0.1:\(port)/v1"
         selection = "synthetic-reader-\(port)"
     }
 
-    func close() { Darwin.close(listener) }
-
-    private func ready(_ socket: Int32, milliseconds: Int32) throws -> Bool {
-        var item = pollfd(fd: socket, events: Int16(POLLIN), revents: 0)
-        let result = poll(&item, 1, milliseconds)
-        guard result >= 0 else { throw Failure.socket }
-        return result > 0
+    func require(_ expected: State) throws {
+        guard try readState() == expected else { throw Failure.unexpectedState }
     }
 
-    func requireIdle() throws {
-        if try ready(listener, milliseconds: 0) { throw Failure.unexpectedConnection }
-    }
-
-    func withVerifiedGET(_ respond: (Int32) throws -> Void) throws {
-        guard try ready(listener, milliseconds: 15_000) else { throw Failure.timeout }
-        let client = Darwin.accept(listener, nil, nil)
-        guard client >= 0 else { throw Failure.socket }
-        defer { Darwin.close(client) }
-        var noPipe: Int32 = 1
-        guard setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &noPipe, socklen_t(MemoryLayout<Int32>.size)) == 0
-        else { throw Failure.socket }
-        var bytes = Data()
-        let end = Data("\r\n\r\n".utf8)
-        let deadline = ContinuousClock.now.advanced(by: .seconds(8))
-        var buffer = [UInt8](repeating: 0, count: 4_096)
-        while bytes.range(of: end) == nil {
-            guard bytes.count < 16_384, ContinuousClock.now < deadline,
-                  try ready(client, milliseconds: 4_000) else { throw Failure.timeout }
-            let size = Darwin.recv(client, &buffer, 4_096, 0)
-            guard size > 0 else { throw Failure.socket }
-            bytes.append(contentsOf: buffer.prefix(size))
-        }
-        guard let boundary = bytes.range(of: end), boundary.upperBound == bytes.endIndex
-        else { throw Failure.body }
-        // Only report failure categories to XCTest. Never attach raw request bytes.
-        let header = String(decoding: bytes[..<boundary.lowerBound], as: UTF8.self)
-        let forbidden = ["Synthetic Reader", "Evidence reviewer", "Report the trial period", "lifeos://"]
-        guard !forbidden.contains(where: header.contains) else { throw Failure.body }
-        let lines = header.components(separatedBy: "\r\n")
-        guard lines.first == "GET /v1/models HTTP/1.1" else { throw Failure.method }
-        var hosts = [String]()
-        for line in lines.dropFirst() {
-            let pair = line.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
-            guard pair.count == 2 else { throw Failure.body }
-            let value = pair[1].trimmingCharacters(in: .whitespaces)
-            switch pair[0].lowercased() {
-            case "host": hosts.append(value)
-            case "authorization", "proxy-authorization", "cookie", "x-api-key": throw Failure.credentials
-            case "transfer-encoding", "idempotency-key": throw Failure.body
-            case "content-length": guard value == "0" else { throw Failure.body }
-            default: break
+    func wait(for expected: State) throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(15))
+        while ContinuousClock.now < deadline {
+            let current = try readState()
+            if current == expected { return }
+            switch (expected, current) {
+            case (.held, .idle), (.held, .receiving), (.cancelled, .held),
+                 (.complete, .cancelled), (.complete, .receiving):
+                Thread.sleep(forTimeInterval: 0.05)
+            default:
+                throw Failure.unexpectedState
             }
         }
-        guard hosts == [host] else { throw Failure.host }
-        try respond(client)
+        throw Failure.timeout
     }
 
-    func respond(to client: Int32) throws {
-        let payload = try JSONSerialization.data(withJSONObject: ["data": models.map { ["id": $0] }])
-        let header = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(payload.count)\r\nConnection: close\r\n\r\n"
-        let data = Data(header.utf8) + payload
-        try data.withUnsafeBytes { raw in
-            guard let base = raw.baseAddress else { throw Failure.reply }
-            var offset = 0
-            while offset < raw.count {
-                let sent = Darwin.send(client, base.advanced(by: offset), raw.count - offset, 0)
-                guard sent > 0 else { throw Failure.reply }
-                offset += sent
+    private func readState() throws -> State {
+        let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { throw Failure.socket }
+        defer { Darwin.close(fd) }
+        guard fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else { throw Failure.socket }
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = statusPort.bigEndian
+        address.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+        let length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let connected = withUnsafePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.connect(fd, $0, length) == 0 || errno == EINPROGRESS
             }
         }
+        guard connected else { throw Failure.socket }
+        var ready = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+        guard poll(&ready, 1, 2_000) > 0 else { throw Failure.timeout }
+        var byte: UInt8 = 0
+        guard Darwin.recv(fd, &byte, 1, 0) == 1 else { throw Failure.socket }
+        guard let state = State(rawValue: byte) else { throw Failure.rejected }
+        return state
     }
 }

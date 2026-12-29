@@ -27,10 +27,17 @@ struct WorkflowEditorCanvas: View {
             GeometryReader { area in
                 ScrollViewReader { reader in
                     ScrollView([.horizontal, .vertical]) {
+                        let width = draft.size.width * zoom
+                        let height = draft.size.height * zoom
+                        // Keep wire hit-testing in unpadded graph coordinates.
+                        // At overview scale, use the whole window to frame the graph.
+                        let overview = zoom < 0.75 && width <= area.size.width + 0.5 && height <= area.size.height + 0.5
                         surface
-                            .frame(width: max(area.size.width, draft.size.width * zoom),
-                                   height: max(area.size.height, draft.size.height * zoom), alignment: .topLeading)
+                            .frame(width: max(overview ? 0 : area.size.width, width),
+                                   height: max(overview ? 0 : area.size.height, height), alignment: .topLeading)
                             .coordinateSpace(name: "workflow.surface")
+                            .frame(minWidth: area.size.width, minHeight: area.size.height, alignment: .center)
+                            .background(Color(nsColor: .textBackgroundColor).onTapGesture { draft.selection = nil })
                     }
                     .onScrollGeometryChange(for: CGRect.self, of: { $0.visibleRect }) { _, next in viewport = next }
                     .onChange(of: draft.selection) { _, _ in
@@ -132,26 +139,50 @@ struct WorkflowEditorCanvas: View {
         let active = draft.selection == .node(node.id)
         let highlighted = active || wire?.target == node.id
         return Button { draft.selection = .node(node.id) } label: {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 5) {
-                    Label(node.kind.editorTitle, systemImage: node.kind.editorSymbol)
-                        .font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                    Spacer(minLength: 0)
-                    if node.parentID != nil { Image(systemName: "arrow.turn.down.right").font(.caption) }
+            Group {
+                if zoom < 0.23 {
+                    Image(systemName: node.kind.editorSymbol)
+                        .font(.system(size: 50, weight: .medium))
+                        .frame(maxWidth: .infinity)
+                } else if zoom < 0.72 {
+                    // Avoid shrinking a three-line inspector summary into
+                    // unreadable microtext when fitting a long dependency tree.
+                    HStack(spacing: 6) {
+                        if zoom > 0.4 {
+                            Image(systemName: node.kind.editorSymbol)
+                                .font(.system(size: 12 / zoom, weight: .medium))
+                                .foregroundStyle(.tint)
+                        }
+                        Text(verbatim: draft.displayName(node))
+                            .font(.system(size: min(36, 11 / zoom), weight: .semibold))
+                            .lineLimit(2).multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 5) {
+                            Label(node.kind.editorTitle, systemImage: node.kind.editorSymbol)
+                                .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                            Spacer(minLength: 0)
+                            if node.parentID != nil { Image(systemName: "arrow.turn.down.right").font(.caption) }
+                        }
+                        Text(verbatim: draft.displayName(node)).font(.headline).lineLimit(1)
+                        Text(verbatim: node.editorSummary(agents))
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    }
                 }
-                Text(verbatim: draft.displayName(node)).font(.headline).lineLimit(1)
-                Text(verbatim: node.editorSummary(agents))
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(2)
             }
-            .padding(.horizontal, 17)
+            .padding(.horizontal, zoom < 0.4 ? 20 : 17)
             .frame(width: WorkflowDraft.width, height: WorkflowDraft.height, alignment: .leading)
             .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12)
-                .stroke(highlighted ? Color.accentColor : .secondary.opacity(0.55), lineWidth: highlighted ? 2.5 : 1))
+                .stroke(highlighted ? Color.accentColor : .secondary.opacity(0.55),
+                        lineWidth: (highlighted ? 2.5 : 1) / min(1, max(zoom, 0.3))))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(fmt("%@ · %@", node.kind.editorTitle, draft.displayName(node)))
+        .help(draft.displayName(node) + " · " + node.editorSummary(agents))
         .accessibilityValue(node.editorSummary(agents))
         .accessibilityAddTraits(active ? .isSelected : [])
         .accessibilityIdentifier("workflow.tile." + node.kind.rawValue)

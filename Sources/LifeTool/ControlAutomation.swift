@@ -1,6 +1,11 @@
 import Foundation
 import LifeAgent
 import LifeCore
+#if os(macOS)
+import IOKit
+import IOKit.pwr_mgt
+import Synchronization
+#endif
 
 struct CLIReview<Value: Encodable>: Encodable {
     let sha256: String
@@ -171,6 +176,10 @@ extension ControlCommand {
                 else { throw ToolFailure.usage }
                 approval.tools.insert(grant)
             }
+            #if os(macOS)
+            let power = AutomaticPowerObserver(plan)
+            defer { withExtendedLifetime(power) {} }
+            #endif
             try await host.armLocal(plan, approval: approval, repetitions: count, validFor: Double(seconds))
             try await watch(host, id: base.object, seconds: seconds)
         case ("watch", 4):
@@ -194,3 +203,57 @@ extension ControlCommand {
         await host.disarm(id)
     }
 }
+
+#if os(macOS)
+/// The CLI runs without NSApplication or a GUI session. A power notification
+/// revokes automatic work synchronously. Dual clocks on the permit also cover
+/// missed notifications and hosts where power observation is unavailable.
+private final class AutomaticPowerObserver {
+    private final class Signal: Sendable {
+        let review: LocalSchedulePreview
+        let connection = Mutex<io_connect_t>(0)
+
+        init(_ review: LocalSchedulePreview) { self.review = review }
+
+        func receive(_ message: UInt32, _ argument: UnsafeMutableRawPointer?) {
+            // IOMessage.h encodes these through C function-like macros.
+            let canSleep: UInt32 = 0xe000_0270     // kIOMessageCanSystemSleep
+            let willSleep: UInt32 = 0xe000_0280    // kIOMessageSystemWillSleep
+            let poweredOn: UInt32 = 0xe000_0300    // kIOMessageSystemHasPoweredOn
+            if message == willSleep || message == poweredOn { review.interruptForSleep() }
+            if message == canSleep || message == willSleep {
+                // Never veto sleep or wait for asynchronous cleanup here.
+                let root = connection.withLock { $0 }
+                _ = IOAllowPowerChange(root, Int(bitPattern: argument))
+            }
+        }
+    }
+
+    private let signal: Signal
+    private let queue = DispatchQueue(label: "org.lifeos.cli.power")
+    private var port: IONotificationPortRef?
+    private var notifier: io_object_t = 0
+
+    init(_ review: LocalSchedulePreview) {
+        let signal = Signal(review)
+        self.signal = signal
+        let connection = IORegisterForSystemPower(Unmanaged.passUnretained(signal).toOpaque(), &port, {
+            context, _, message, argument in
+            guard let context else { return }
+            Unmanaged<Signal>.fromOpaque(context).takeUnretainedValue().receive(message, argument)
+        }, &notifier)
+        signal.connection.withLock { $0 = connection }
+        if connection != 0, let port { IONotificationPortSetDispatchQueue(port, queue) }
+    }
+
+    deinit {
+        if notifier != 0 { _ = IODeregisterForSystemPower(&notifier) }
+        if let port { IONotificationPortDestroy(port) }
+        // The observer owns the unretained callback context. Drain previously
+        // enqueued callbacks before closing its connection and releasing it.
+        queue.sync {}
+        let root = signal.connection.withLock { $0 }
+        if root != 0 { _ = IOServiceClose(root) }
+    }
+}
+#endif

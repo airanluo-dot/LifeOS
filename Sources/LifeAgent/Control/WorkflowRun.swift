@@ -40,6 +40,25 @@ public struct ControlReceipt: Codable, Equatable, Sendable, Identifiable {
 
     public var unresolved: Bool { external && (state == .reserved || state == .unknown) }
 
+    /// Reservations constrain later work. They are never presented as a bill.
+    public var countsAgainstBudget: Bool { state != .denied && state != .notSent }
+    public var holdsTokenReservation: Bool { kind == .model && countsAgainstBudget && usage?.estimated != false }
+    public var budgetTokens: Int {
+        guard kind == .model, countsAgainstBudget else { return 0 }
+        guard let usage, !usage.estimated else { return reservedTokens }
+        return usage.inputTokens + usage.outputTokens
+    }
+
+    /// Token counts and money have independent provenance. Missing counters
+    /// cannot hide a provider's higher charge, or free any part of the hold.
+    public var budgetCostUSD: Double? {
+        guard kind == .model, countsAgainstBudget else { return 0 }
+        guard let usage else { return reservedCostUSD }
+        if !usage.estimated { return usage.costUSD }
+        if let reservedCostUSD { return max(reservedCostUSD, usage.costUSD ?? 0) }
+        return usage.costEstimated ? nil : usage.costUSD
+    }
+
     func validate() throws {
         guard (1...512).contains(attempt), validTitle(name, limit: 512), fingerprint.utf8.count == 64,
               (0...67_108_864).contains(inputBytes), (0...16_777_216).contains(reservedTokens),
@@ -105,20 +124,14 @@ public struct ControlSpend: Codable, Equatable, Sendable {
     public internal(set) var modelCalls = 0
 
     init(_ receipts: [ControlReceipt]) {
-        for item in receipts where item.state != .denied && item.state != .notSent {
+        for item in receipts where item.countsAgainstBudget {
             bytes += item.inputBytes
             if item.kind == .tool { toolCalls += 1 }
             if item.kind != .model { continue }
             modelCalls += 1
-            if let usage = item.usage, !usage.estimated {
-                tokens += usage.inputTokens + usage.outputTokens
-                if let cost = usage.costUSD { costUSD += cost }
-                else { unknownCost = true }
-            } else {
-                tokens += item.reservedTokens
-                if let cost = item.reservedCostUSD { costUSD += cost }
-                else { unknownCost = true }
-            }
+            tokens += item.budgetTokens
+            if let cost = item.budgetCostUSD { costUSD += cost }
+            else { unknownCost = true }
         }
     }
 
@@ -259,5 +272,11 @@ extension ControlStore {
 
     public func history(of run: Reference) async throws -> [SavedRun] {
         try await library.history(run).map(decodeRun)
+    }
+
+    /// Read from this exact checkpoint towards the first request. Use next
+    /// verbatim to continue, even when a new checkpoint has since committed.
+    public func historyPage(of run: Reference, limit: Int = 20) async throws -> RevisionPage<SavedRun> {
+        try await library.historyPage(run, limit: limit).map(decodeRun)
     }
 }

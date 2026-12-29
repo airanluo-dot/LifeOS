@@ -17,12 +17,18 @@ version="$(awk '$1 == "MARKETING_VERSION" {print $3}' Configuration/LifeOS.xccon
 python3 Tools/test_mcp.py "$bin"
 python3 -B Tools/test_verify.py
 python3 -B Tools/test_control_localizations.py
+python3 -B Tools/test_native_driver.py
+python3 -B Tools/test_discovery_fixture.py
 python3 -B Tools/test_verify_exchange.py
+python3 -B Tools/check_control_reports.py
 python3 -B Tools/verify_exchange.py Examples/Control/Study.json
 python3 -B Tools/test_control.py "$bin"
 python3 -B Tools/test_control_lifecycle.py "$bin"
 python3 -B Tools/test_control_documents.py "$bin"
+python3 -B Tools/test_control_mixed.py "$bin"
+python3 -B Tools/test_control_tool.py "$bin"
 python3 -B Tools/test_control_resources.py "$bin"
+python3 -B Tools/test_control_composition.py "$bin"
 python3 -B Tools/test_exchange_roundtrip.py "$bin"
 "$bin" sample "$tmp/scenario"
 "$bin" check "$tmp/scenario/Library.sqlite"
@@ -30,4 +36,6 @@ python3 Tools/verify.py "$tmp/scenario/Study.lifeos" --compare "$tmp/scenario/Ro
 "$bin" restore Examples/Study.lifeos "$tmp/historical.sqlite"
 "$bin" export "$tmp/historical.sqlite" "$tmp/roundtrip"
 python3 Tools/verify.py Examples/Study.lifeos --compare "$tmp/roundtrip"
-LIFEOS_EXTENSION_SAMPLE="$PWD/Examples/Extensions/RepairLog" swift test -c release --skip-build --filter extensionHandoff
+for sample in RepairLog FieldNotes; do
+  LIFEOS_EXTENSION_SAMPLE="$PWD/Examples/Extensions/$sample" swift test -c release --skip-build --filter extensionHandoff
+done

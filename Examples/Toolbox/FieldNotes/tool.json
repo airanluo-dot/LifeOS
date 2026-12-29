@@ -1,0 +1,12 @@
+{
+  "format": "org.lifeos.tool",
+  "api": 1,
+  "schema": 1,
+  "version": 1,
+  "id": "org_example_fieldnotes_visits",
+  "name": "提取带观察标记的行",
+  "operation": "matchingLines",
+  "caseSensitive": true,
+  "maxResults": 8,
+  "capabilities": ["readSelection"]
+}

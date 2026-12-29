@@ -130,16 +130,13 @@ def verify_reapproval(client, db, initial):
     grants = first["preview"]["requiredTools"]
     assert len(grants) == 1 and grants[0].endswith("/lifeos_search")
 
-    def revoke_then_enable():
-        client.approve(["tools", "disable", db, "lifeos_search"])
-        client.run("preview", db, pin, reject="toolDenied")
-        client.approve(["tools", "enable", db, "lifeos_search"], "--allow", "searchSelection")
-        return client.run("preview", db, pin)
-
     def command(review):
         return ["run", db, pin, "--review", review["sha256"], "--read", "--write"]
 
-    reviewed = revoke_then_enable()
+    client.approve(["tools", "disable", db, "lifeos_search"])
+    client.run("preview", db, pin, reject="toolDenied")
+    client.approve(["tools", "enable", db, "lifeos_search"], "--allow", "searchSelection")
+    reviewed = client.run("preview", db, pin)
     assert first["preview"]["tools"] == reviewed["preview"]["tools"]
     assert first["sha256"] != reviewed["sha256"] and reviewed["preview"]["catalogRevision"]
     client.run(*command(first), "--tool", grants[0], reject="stalePreview")
@@ -147,17 +144,25 @@ def verify_reapproval(client, db, initial):
     assert pending["value"]["state"] == "awaitingApproval"
     pin = pending["ref"]
     prior = client.run("preview", db, pin)
-    renewed = revoke_then_enable()
-    assert prior["sha256"] != renewed["sha256"] and renewed["preview"]["requiredTools"] == []
+    # The gate cannot reach the completed search again. The original manifest
+    # remains in history, but no current tool grant or catalog is needed.
+    client.approve(["tools", "disable", db, "lifeos_search"])
+    renewed = client.run("preview", db, pin)
+    assert prior["sha256"] == renewed["sha256"]
+    assert all(renewed["preview"][key] == [] for key in ("tools", "offeredTools", "requiredTools"))
+    assert renewed["preview"].get("catalogRevision") is None
+    assert renewed["preview"]["run"]["value"]["toolBindings"] == reviewed["preview"]["tools"]
     gate = ["--gate", renewed["preview"]["gate"]["id"]]
-    client.run(*command(prior), *gate, reject="stalePreview")
     client.run(*command(renewed), *gate, "--tool", grants[0], reject="toolDenied")
     resumed = client.run(*command(renewed), *gate)
     assert resumed["value"]["state"] == "completed"
+    assert resumed["value"]["approvedTools"] == []
+    assert resumed["value"]["toolBindings"] == pending["value"]["toolBindings"]
     tool = [r for r in pending["value"]["receipts"] if r["kind"] == "tool"]
     assert len(tool) == 1 and tool[0]["state"] == "completed"
     assert tool == [r for r in resumed["value"]["receipts"] if r["kind"] == "tool"]
     assert resumed["value"]["steps"][0]["attempt"] == 1
+    client.approve(["tools", "enable", db, "lifeos_search"], "--allow", "searchSelection")
 
 
 def verify(client, root, use_sdk=False):

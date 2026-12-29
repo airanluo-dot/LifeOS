@@ -20,8 +20,28 @@ jobs:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           persist-credentials: false
-      - run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev libssl-dev zlib1g-dev
+      - run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev libssl-dev zlib1g-dev python3-jsonschema
+      - name: Validate portable formats and published synthetic evidence
+        run: |
+          /usr/bin/python3 -B Tools/test_control_schemas.py --require-jsonschema \
+            --synthetic-run Reports/Control/LMStudio/StudyRun.json \
+            --synthetic-run Reports/Control/LlamaCpp/StudyRun.json \
+            --synthetic-run Reports/Control/Mixed/StudyRun.json \
+            --synthetic-run Reports/Control/ModelTool/ModelToolRun.json \
+            --synthetic-run Reports/Control/Documents/DocumentRun.json
       - run: ./script/validate.sh
+      - name: Check out the original 0.2.0 project in a separate directory
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          ref: e6625a1b3826fa2f9e945ec2cec53d6cd95c7f41
+          path: .build/foundation
+          persist-credentials: false
+      - name: Verify 0.2.0 database, original files and exact citations through a 0.3.0 run
+        run: |
+          swift build -j 4 --package-path .build/foundation --product lifeos
+          previous="$(swift build --package-path .build/foundation --show-bin-path)/lifeos"
+          current="$(swift build -c release --show-bin-path)/lifeos"
+          python3 -B Tools/test_control_upgrade.py "$previous" "$current"
 
   mac-build:
     if: github.event_name != 'push' || github.ref_name == 'main'
@@ -88,11 +108,7 @@ jobs:
       - name: Review evidence through the native interface
         timeout-minutes: 36
         run: |
-          xcodebuild test -project LifeOS.xcodeproj -scheme LifeOS -configuration Debug \
-            -derivedDataPath "$RUNNER_TEMP/DerivedData" -destination 'platform=macOS,arch=arm64' \
-            -parallel-testing-enabled NO -only-testing:LifeOSUITests \
-            -skip-testing:LifeOSUITests/LocalInferenceUITests \
-            -resultBundlePath "$RUNNER_TEMP/LifeOS.xcresult"
+          python3 -B Tools/test_mac_ui.py "$RUNNER_TEMP/DerivedData" "$RUNNER_TEMP/LifeOS.xcresult"
       - name: Run the Swift contract suite with Apple frameworks
         id: apple_contracts
         if: always()
@@ -137,6 +153,8 @@ jobs:
         timeout-minutes: 20
         env:
           LIFEOS_TEST_MAC_MODEL: "1"
+          LIFEOS_TEST_MAC_SAVE: "1"
+          LIFEOS_MAC_RUNNER_ENVIRONMENT: ${{ runner.environment }}
           LIFEOS_DERIVED_DATA: ${{ runner.temp }}/DerivedData
           LIFEOS_MODEL_RESULT: ${{ runner.temp }}/LocalModel.xcresult
         run: ./script/test-mac-model.sh --download

@@ -219,19 +219,28 @@ final class LibraryShelf {
             }
             return try Library(at: destination)
         }.value
-        if source != nil {
-            // Reconcile later local exclusions without opening unrelated external folders.
+        if source != nil || !sources.isEmpty {
+            // Use all known routes. A fork has a new ID, and two archived
+            // snapshots can map the same source to different objects.
+            let sourceIDs = try await library.recoverySourceIDs()
             var restrictions: [MemoryRestrictions] = []
-            for place in locations where place.libraryID == library.id {
+            for place in locations where sourceIDs.contains(place.libraryID) {
+                try Task.checkCancellation()
+                let policy: MemoryRestrictions
                 if let active = open[place.id]?.value {
-                    restrictions.append(try await active.store.memoryRestrictions())
+                    policy = try await active.store.memoryRestrictions()
                 } else if place.bookmark == nil {
                     let file = folder(for: place.id).appendingPathComponent(Self.storeName)
                     guard manager.fileExists(atPath: file.path) else { continue }
-                    restrictions.append(try await Library(inspecting: file).memoryRestrictions())
-                }
+                    policy = try await Task.detached(priority: .userInitiated) {
+                        try await Library(inspecting: file).memoryRestrictions()
+                    }.value
+                } else { continue } // Never open a closed external folder to discover policy.
+                guard policy.library == place.libraryID else { throw WorkspaceError.changedLibrary }
+                restrictions.append(policy)
             }
-            try await library.carryForward(restrictions)
+            try await library.carryForwardFromSources(restrictions)
+            try Task.checkCancellation()
         }
         if sample { _ = try await SampleLibrary.populate(library) }
         let result = try register(library, access: access, token: token, name: name, sample: sample, bookmark: nil)

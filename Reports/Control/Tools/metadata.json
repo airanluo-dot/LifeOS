@@ -5,16 +5,20 @@
   "python": "3.12.14",
   "cli": {
     "mode": "debug",
-    "sha256": "d38c23be7e2f5d726e5043b9b714052d17763fa9abbe879a15dd2d5c84fcc907",
-    "scope": "Control resources CLI, not whole-suite acceptance"
+    "sha256": "95b57b2c3862b3b0ce53b1433e0bb586e2695fe0a63095741e09e6a75b6ac053",
+    "scope": "Offline checks of the control tools and knowledge commands only"
   },
   "local": {
-    "log": "tools-code8-sdk.log",
-    "test": "Tools/test_control_resources.py <lifeos> --sdk"
+    "log": "tools-code18-sdk.log",
+    "test": "python3 -B Tools/test_control_resources.py LIFEOS --sdk",
+    "scriptSHA256": "df3088b4f9dce292dc0eab045fef068b4552cab1380b84fe09c88bc5820d19c7",
+    "startedUTC": "2026-12-29T18:48:00Z"
   },
   "additionalSDK": {
-    "log": "tools-code8-sdk2.log",
-    "test": "Tools/test_control_resources.py verify_sdk over a second synthetic library, using Python SDK 2.4.1"
+    "log": "tools-code18-sdk2.log",
+    "test": "Tools/test_control_resources.py verify_sdk over a second synthetic library, using Python SDK 2.4.1",
+    "scriptSHA256": "df3088b4f9dce292dc0eab045fef068b4552cab1380b84fe09c88bc5820d19c7",
+    "startedUTC": "2026-12-29T18:48:45Z"
   },
   "publicGet": {
     "log": "tools-code8-github.log",
@@ -24,7 +28,9 @@
       "repository": "LifeOS",
       "ref": "e6625a1b3826fa2f9e945ec2cec53d6cd95c7f41",
       "subdirectory": "Examples/Extensions/Reading"
-    }
+    },
+    "cliSHA256": "d38c23be7e2f5d726e5043b9b714052d17763fa9abbe879a15dd2d5c84fcc907",
+    "scope": "Earlier public GET with synthetic fixtures. No public repository was contacted in the offline retest."
   },
   "byteScope": {
     "log": "tools-source-scope.log",
@@ -35,6 +41,22 @@
     "Keychain",
     "macOS XPC",
     "private repositories",
-    "GitHub writes"
-  ]
+    "GitHub writes",
+    "public GitHub on the latest offline CLI build"
+  ],
+  "previousCLI": {
+    "cli": {
+      "mode": "debug",
+      "sha256": "d38c23be7e2f5d726e5043b9b714052d17763fa9abbe879a15dd2d5c84fcc907",
+      "scope": "Control resources CLI, not whole-suite acceptance"
+    },
+    "local": {
+      "log": "tools-code8-sdk.log",
+      "test": "Tools/test_control_resources.py <lifeos> --sdk"
+    },
+    "additionalSDK": {
+      "log": "tools-code8-sdk2.log",
+      "test": "Tools/test_control_resources.py verify_sdk over a second synthetic library, using Python SDK 2.4.1"
+    }
+  }
 }

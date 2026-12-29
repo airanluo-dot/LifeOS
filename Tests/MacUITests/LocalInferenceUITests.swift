@@ -1,10 +1,64 @@
 import Foundation
+import UniformTypeIdentifiers
 import XCTest
 
 /// Opt in only through script/test-mac-model.sh. Use a fresh example, the
 /// shipping app, real approvals and a test-owned model process on loopback.
 final class LocalInferenceUITests: XCTestCase {
-    private enum Failure: Error { case missing(String), unexpectedRequest, unexpectedResult }
+    private enum Failure: Error {
+        case missing(String), unexpectedRequest, unexpectedResult, savePanel, folderNavigation, unsafeDestination, saveFailed
+    }
+
+    /// Inspect the exact payload displayed by the shipping approval sheet.
+    /// Do not print the payload, even on failure. The two reviewers can arrive
+    /// in either order but must each see only their own original and the claim.
+    private func checkDelivery(_ text: String, final: Bool) throws -> String {
+        typealias Fields = [String: Any]
+        let invalid = Failure.unexpectedRequest
+        guard let request = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? Fields,
+              request["model"] as? String == "lifeos-qwen",
+              Set(request.keys) == ["model", "temperature", "max_tokens", "messages",
+                                    "response_format", "stream", "stream_options"],
+              request["stream"] as? Bool == true, request["temperature"] is NSNumber,
+              request["max_tokens"] is NSNumber,
+              request["stream_options"] as? [String: Bool] == ["include_usage": true],
+              let format = request["response_format"] as? Fields, format["type"] as? String == "json_schema",
+              let contract = format["json_schema"] as? Fields, contract["strict"] as? Bool == true,
+              contract["name"] as? String == "lifeos_findings",
+              let schema = contract["schema"] as? Fields, schema["required"] as? [String] == ["findings"],
+              let messages = request["messages"] as? [[String: String]],
+              messages.map({ $0["role"] }) == ["system", "user"],
+              messages.allSatisfy({ Set($0.keys) == ["role", "content"] }),
+              let user = messages.last?["content"] else { throw invalid }
+        let forbidden = ["lifeos:", "authorization:", "课程讨论.m4a", "学习计划.pdf", "周三的复习决定",
+                         "私人备注", "个人安排，不参与复核。", "本周学习安排", "整理课堂问题，复习笔记。"]
+        let visible = (text + user).lowercased()
+        guard !forbidden.contains(where: visible.contains),
+              let prompt = try? JSONSerialization.jsonObject(with: Data(user.utf8)) as? Fields,
+              Set(prompt.keys) == ["role", "task", "excerpts", "citableSourceIndices", "previousResults"],
+              let role = prompt["role"] as? String, let task = prompt["task"] as? String, !task.isEmpty,
+              let excerpts = prompt["excerpts"] as? [Fields],
+              let indices = prompt["citableSourceIndices"] as? [Int],
+              let previous = prompt["previousResults"] as? [String] else { throw invalid }
+        let originals = ["audio": "先试两周", "pdf": "周三晚复习", "claim": "我决定每周三晚长期复习"]
+        var kinds = [String]()
+        for (offset, row) in excerpts.enumerated() {
+            guard Set(row.keys) == ["index", "kind", "text"], row["index"] as? Int == offset + 1,
+                  let kind = row["kind"] as? String, let original = originals[kind],
+                  row["text"] as? String == original else { throw invalid }
+            kinds.append(kind)
+        }
+        if final {
+            guard role == "逐条对照两位复核员的观察与原始资料，摘录证据。",
+                  kinds == ["audio", "pdf", "claim"], indices == [1, 2],
+                  previous.count == 1, previous[0].split(separator: "\n").count >= 2 else { throw invalid }
+            return "editor"
+        }
+        let roles = ["audio": "根据原文核对时间范围。", "pdf": "核对日历摘录能支持的安排。"]
+        guard let kind = kinds.first, roles[kind] == role, kinds == [kind, "claim"],
+              indices == [1], previous.isEmpty else { throw invalid }
+        return kind
+    }
 
     @MainActor
     func testThreeLocalAgentsProduceTraceableEvidence() throws {
@@ -55,9 +109,9 @@ final class LocalInferenceUITests: XCTestCase {
             field.typeText(text)
             XCTAssertEqual(field.value as? String, text)
         }
-        @MainActor func read(_ element: XCUIElement) -> String {
+        @MainActor func read(_ element: XCUIElement) -> [String] {
             [element.label, element.title, element.value as? String ?? "",
-             (element.value as? NSAttributedString)?.string ?? ""].joined(separator: " ")
+             (element.value as? NSAttributedString)?.string ?? ""]
         }
         @MainActor func capture(_ name: String) {
             let image = XCTAttachment(screenshot: window.screenshot())
@@ -109,17 +163,21 @@ final class LocalInferenceUITests: XCTestCase {
             XCTAssertTrue(item("control.start").waitForNonExistence(timeout: 10))
         }
 
+        var reviewed = Set<String>()
         @MainActor func send(_ number: Int) throws {
             if !item("control.sendOnce").waitForExistence(timeout: 8) {
                 try click("control.reviewDelivery")
             }
             let button = try get("control.sendOnce")
             XCTAssertFalse(button.isEnabled)
+            let grant = try get("control.allowDelivery")
+            XCTAssertEqual((grant.value as? NSNumber)?.intValue ?? Int(grant.value as? String ?? ""), 0)
             let address = read(try get("control.deliveryDestination"))
-            let body = read(try get("control.deliveryBody"))
-            guard address.contains(endpoint + "/chat/completions"), body.contains("lifeos-qwen"),
-                  body.contains("findings"), !body.contains("lifeos://"),
-                  !body.lowercased().contains("authorization:") else { throw Failure.unexpectedRequest }
+            let bodies = Set(read(try get("control.deliveryBody")).filter { $0.hasPrefix("{") && $0.hasSuffix("}") })
+            guard address.contains(endpoint + "/chat/completions"), bodies.count == 1,
+                  let body = bodies.first else { throw Failure.unexpectedRequest }
+            let worker = try checkDelivery(body, final: number == 3)
+            guard reviewed.insert(worker).inserted else { throw Failure.unexpectedRequest }
             if number == 1 { capture("exact local request") }
             try click("control.allowDelivery")
             try click("control.sendOnce")
@@ -148,7 +206,7 @@ final class LocalInferenceUITests: XCTestCase {
         _ = try get("control.usage")
         capture("token usage")
         try mode("outputs", "Outputs")
-        let report = app.buttons.matching(NSPredicate(
+        let report = app.links.matching(NSPredicate(
             format: "identifier BEGINSWITH %@ AND (label CONTAINS %@ OR title CONTAINS %@)",
             "control.pin.", "生成引证报告", "生成引证报告")).firstMatch
         guard report.waitForExistence(timeout: 12) else { throw Failure.missing("Report") }
@@ -167,7 +225,76 @@ final class LocalInferenceUITests: XCTestCase {
         try click("control.runExport")
         try choose("control.exportRun", "Run with All Outputs…")
         _ = try get("control.format")
+        XCTAssertFalse(try get("control.saveExport").isEnabled)
         capture("complete export review")
-        app.typeKey(.escape, modifierFlags: [])
+        guard env["LIFEOS_EPHEMERAL_SAVE_SCOPE"] == "isolated-hosted" else {
+            app.typeKey(.escape, modifierFlags: [])
+            return
+        }
+        try verifyNativeSave(app, endpoint: endpoint) {
+            try click("control.allowExport")
+            try click("control.saveExport")
+        }
+    }
+
+    /// The system panel belongs to the app's presentation chain, even if
+    /// rendered by a separate service. Never target Finder, another application
+    /// or a screen coordinate. No screenshots or clipboard operations here.
+    @MainActor
+    private func verifyNativeSave(_ app: XCUIApplication, endpoint: String, present: () throws -> Void) throws {
+        let directory = try PrivateExportDirectory()
+        var saved = false
+        defer {
+            if !saved { app.terminate() }
+            directory.close(saved: saved)
+        }
+        @MainActor func element(_ root: XCUIElement, _ id: String) -> XCUIElement {
+            root.descendants(matching: .any).matching(identifier: id).firstMatch
+        }
+        @MainActor func text(_ control: XCUIElement) -> String? {
+            guard control.exists else { return nil }
+            return control.value as? String ?? (control.value as? NSAttributedString)?.string
+        }
+        try present()
+        let panel = element(app, "save-panel")
+        let name = element(panel, "saveAsNameTextField")
+        let go = element(app, "GoToWindow")
+        guard panel.waitForExistence(timeout: 15), name.waitForExistence(timeout: 5),
+              app.state == .runningForeground, !go.exists, name.isEnabled,
+              let displayed = text(name), directory.displayNames.contains(displayed) else { throw Failure.savePanel }
+        panel.typeKey("g", modifierFlags: [.command, .shift])
+        let path = element(go, "PathTextField")
+        guard go.waitForExistence(timeout: 6), path.waitForExistence(timeout: 5),
+              app.state == .runningForeground, path.isHittable else { throw Failure.folderNavigation }
+        path.click()
+        path.typeKey("a", modifierFlags: .command)
+        path.typeText(directory.path)
+        guard let value = text(path), value == directory.path || value == directory.path + "/",
+              app.state == .runningForeground else { throw Failure.folderNavigation }
+        path.typeKey(.return, modifierFlags: [])
+        guard go.waitForNonExistence(timeout: 10) else { throw Failure.folderNavigation }
+        // A closed Go to Folder sheet is not proof that navigation succeeded.
+        // Require the random name in the native location selector itself.
+        let folder = NSPredicate(format: "value == %@ OR title == %@ OR label == %@",
+                                 directory.name, directory.name, directory.name)
+        let location = panel.popUpButtons.matching(folder).firstMatch
+        let save = element(panel, "OKButton")
+        guard location.waitForExistence(timeout: 8) || text(element(panel, "where popup")) == directory.name,
+              save.waitForExistence(timeout: 5), save.wait(for: \.isEnabled, toEqual: true, timeout: 5),
+              save.isHittable, app.state == .runningForeground, !go.exists,
+              text(name) == displayed,
+              location.exists || text(element(panel, "where popup")) == directory.name,
+              directory.available else { throw Failure.unsafeDestination }
+        save.click()
+        // No Return, retry or Replace. Refuse any additional sheet or error.
+        guard panel.waitForNonExistence(timeout: 12),
+              element(app, "control.saveExport").waitForNonExistence(timeout: 12) else { throw Failure.saveFailed }
+        saved = true
+        let data = try directory.consume()
+        try ControlExportVerifier.verify(data, endpoint: endpoint)
+        let archive = XCTAttachment(data: data, uniformTypeIdentifier: UTType.json.identifier)
+        archive.name = "LifeOS-Verified-Run"
+        archive.lifetime = .keepAlways
+        add(archive)
     }
 }
