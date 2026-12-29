@@ -705,3 +705,8 @@
 "New Note Here…" = "New Note Here…";
 "Use Timeline Position" = "Use Timeline Position";
 "New Event…" = "New Event…";
+"Agent connections" = "Agent connections";
+"Check network service isolation" = "Check network service isolation";
+"Isolated service responded" = "Isolated service responded";
+"Network service unavailable" = "Network service unavailable";
+"Checks the signed service without sending data or reading keys." = "Checks the signed service without sending data or reading keys.";

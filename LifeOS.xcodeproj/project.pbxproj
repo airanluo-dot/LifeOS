@@ -24,25 +24,25 @@
             productRefGroup = AA0000000000000000000003;
             projectDirPath = "";
             projectRoot = "";
-            targets = (AA0000000000000000000004, BB0000000000000000000001,);
+            targets = (AA0000000000000000000004, CC0000000000000000000001, BB0000000000000000000001,);
         };
         AA0000000000000000000002 = {
             isa = PBXGroup;
-            children = (AA0000000000000000000005, BB0000000000000000000002, AA0000000000000000000006, AA0000000000000000000003,);
+            children = (AA0000000000000000000005, CC0000000000000000000002, CC0000000000000000000003, BB0000000000000000000002, AA0000000000000000000006, AA0000000000000000000003,);
             sourceTree = "<group>";
         };
         AA0000000000000000000003 = {
             isa = PBXGroup;
-            children = (AA0000000000000000000007, BB0000000000000000000003,);
+            children = (AA0000000000000000000007, CC0000000000000000000004, BB0000000000000000000003,);
             name = Products;
             sourceTree = "<group>";
         };
         AA0000000000000000000004 = {
             isa = PBXNativeTarget;
             buildConfigurationList = AA0000000000000000000011;
-            buildPhases = (AA0000000000000000000008, AA0000000000000000000009, AA000000000000000000000A,);
+            buildPhases = (AA0000000000000000000008, AA0000000000000000000009, AA000000000000000000000A, CC0000000000000000000008,);
             buildRules = ();
-            dependencies = ();
+            dependencies = (CC000000000000000000000A,);
             fileSystemSynchronizedGroups = (AA0000000000000000000005,);
             name = LifeOS;
             packageProductDependencies = (AA0000000000000000000021, AA0000000000000000000022, AA0000000000000000000023,);
@@ -58,7 +58,7 @@
         };
         AA0000000000000000000006 = {
             isa = PBXGroup;
-            children = (AA0000000000000000000016, AA0000000000000000000017, AA0000000000000000000018,);
+            children = (AA0000000000000000000016, AA0000000000000000000017, AA0000000000000000000018, CC000000000000000000000F, CC0000000000000000000010, CC0000000000000000000011,);
             path = Configuration;
             sourceTree = "<group>";
         };
@@ -132,6 +132,77 @@
             membershipExceptions = (AGENTS.md,);
             target = AA0000000000000000000004;
         };
+        CC0000000000000000000001 = {
+            isa = PBXNativeTarget;
+            buildConfigurationList = CC000000000000000000000C;
+            buildPhases = (CC0000000000000000000005, CC0000000000000000000006, CC0000000000000000000007,);
+            buildRules = ();
+            dependencies = ();
+            fileSystemSynchronizedGroups = (CC0000000000000000000002, CC0000000000000000000003,);
+            name = LifeOSNetwork;
+            packageProductDependencies = ();
+            productName = LifeOSNetwork;
+            productReference = CC0000000000000000000004;
+            productType = "com.apple.product-type.xpc-service";
+        };
+        CC0000000000000000000002 = {
+            isa = PBXFileSystemSynchronizedRootGroup;
+            path = XPC;
+            sourceTree = "<group>";
+        };
+        CC0000000000000000000003 = {
+            isa = PBXFileSystemSynchronizedRootGroup;
+            path = Sources/LifeAgent/Providers/Transport;
+            sourceTree = "<group>";
+        };
+        CC0000000000000000000004 = {
+            isa = PBXFileReference;
+            explicitFileType = "wrapper.xpc-service";
+            includeInIndex = 0;
+            path = LifeOSNetwork.xpc;
+            sourceTree = BUILT_PRODUCTS_DIR;
+        };
+        CC0000000000000000000005 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+        CC0000000000000000000006 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+        CC0000000000000000000007 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+        CC0000000000000000000008 = {
+            isa = PBXCopyFilesBuildPhase;
+            buildActionMask = 2147483647;
+            dstPath = "$(CONTENTS_FOLDER_PATH)/XPCServices";
+            dstSubfolderSpec = 16;
+            files = (CC0000000000000000000009,);
+            name = "Embed XPC Services";
+            runOnlyForDeploymentPostprocessing = 0;
+        };
+        CC0000000000000000000009 = {
+            isa = PBXBuildFile;
+            fileRef = CC0000000000000000000004;
+            settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy,); };
+        };
+        CC000000000000000000000A = {
+            isa = PBXTargetDependency;
+            target = CC0000000000000000000001;
+            targetProxy = CC000000000000000000000B;
+        };
+        CC000000000000000000000B = {
+            isa = PBXContainerItemProxy;
+            containerPortal = AA0000000000000000000001;
+            proxyType = 1;
+            remoteGlobalIDString = CC0000000000000000000001;
+            remoteInfo = LifeOSNetwork;
+        };
+        CC000000000000000000000C = {
+            isa = XCConfigurationList;
+            buildConfigurations = (CC000000000000000000000D, CC000000000000000000000E,);
+            defaultConfigurationIsVisible = 0;
+            defaultConfigurationName = Release;
+        };
+        CC000000000000000000000D = {isa = XCBuildConfiguration; baseConfigurationReference = CC000000000000000000000F; buildSettings = {}; name = Debug; };
+        CC000000000000000000000E = {isa = XCBuildConfiguration; baseConfigurationReference = CC000000000000000000000F; buildSettings = {}; name = Release; };
+        CC000000000000000000000F = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = LifeOSNetwork.xcconfig; sourceTree = "<group>"; };
+        CC0000000000000000000010 = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "LifeOSNetwork-Info.plist"; sourceTree = "<group>"; };
+        CC0000000000000000000011 = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = LifeOSNetwork.entitlements; sourceTree = "<group>"; };
+
         BB0000000000000000000001 = {
             isa = PBXNativeTarget;
             buildConfigurationList = BB0000000000000000000009;

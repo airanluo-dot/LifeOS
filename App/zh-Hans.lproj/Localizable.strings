@@ -705,3 +705,8 @@
 "New Note Here…" = "在这里新建笔记…";
 "Use Timeline Position" = "使用时间轴位置";
 "New Event…" = "新建事件…";
+"Agent connections" = "智能体连接";
+"Check network service isolation" = "检查网络服务隔离";
+"Isolated service responded" = "已收到隔离服务的响应";
+"Network service unavailable" = "网络服务不可用";
+"Checks the signed service without sending data or reading keys." = "仅检查本机已签名的服务，不会外发资料或读取密钥。";

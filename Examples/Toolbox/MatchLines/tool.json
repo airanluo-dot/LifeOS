@@ -1,0 +1,12 @@
+{
+  "format": "org.lifeos.tool",
+  "api": 1,
+  "schema": 1,
+  "version": 1,
+  "id": "org_example_match_lines",
+  "name": "提取匹配行",
+  "operation": "matchingLines",
+  "maxResults": 12,
+  "caseSensitive": false,
+  "capabilities": ["readSelection"]
+}

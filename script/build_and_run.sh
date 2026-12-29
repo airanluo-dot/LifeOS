@@ -30,6 +30,22 @@ fi
 xcodebuild -project LifeOS.xcodeproj -scheme LifeOS -configuration "$configuration" \
   -destination 'platform=macOS,arch=arm64' -derivedDataPath "$dd" build
 codesign --verify --strict --deep "$bundle"
+service="$bundle/Contents/XPCServices/LifeOSNetwork.xpc"
+codesign --verify --strict "$service"
+[[ "$(lipo -archs "$service/Contents/MacOS/LifeOSNetwork")" == arm64 ]]
+[[ "$(plutil -extract CFBundleIdentifier raw "$service/Contents/Info.plist")" == dev.airanluo.LifeOS.Network ]]
+checks="$(mktemp -d)"
+trap 'rm -rf "$checks"' EXIT
+codesign -d --entitlements - --xml "$bundle" > "$checks/app.plist"
+codesign -d --entitlements - --xml "$service" > "$checks/network.plist"
+[[ "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.app-sandbox' "$checks/app.plist")" == true ]]
+[[ "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.app-sandbox' "$checks/network.plist")" == true ]]
+[[ "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.network.client' "$checks/network.plist")" == true ]]
+if /usr/libexec/PlistBuddy -c 'Print :com.apple.security.network.client' "$checks/app.plist" &>/dev/null ||
+   grep -Eq 'com.apple.security.(files\.|application-groups|network.server|inherit)' "$checks/network.plist"; then
+  echo "The app and the network service must keep separate sandbox capabilities." >&2
+  exit 1
+fi
 case "$mode" in
   --build) echo "$bundle" ;;
   --debug) xcrun lldb -- "$binary" ;;
