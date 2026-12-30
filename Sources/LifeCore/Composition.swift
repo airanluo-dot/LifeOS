@@ -1,5 +1,12 @@
 import Foundation
 
+private struct CompositionSource: Sendable {
+    let file: URL
+    let library: UUID
+    let retired: Set<UUID>
+    var receiptChanges = [UUID: UUID]()
+}
+
 /// A fork or a merge is a new logical library. It never mutates either source.
 /// The map is ordinary, restricted, backed-up data. It provides candidates, never access.
 private struct OriginMap: Codable {
@@ -45,7 +52,7 @@ private struct OriginMap: Codable {
                                           options: [.sortedKeys, .withoutEscapingSlashes])
     }
 
-    func rewrite(_ r: Record, to library: UUID) throws -> Record {
+    func rewrite(_ r: Record, to library: UUID, retiredAliases: [UUID: Set<UUID>]) throws -> Record {
         let target = try map(r.ref, to: library)
         var content = r.content
         content.links = try content.links.map { try map($0, to: library) }
@@ -68,6 +75,50 @@ private struct OriginMap: Codable {
             (r.kind == "task" && content.fields["task"] != nil) {
             content.payload = try remapPayload(data, to: library)
         }
+        // Versioned host definitions have ordinary pinned references plus a
+        // few typed, library-local identities. Node, edge, operation and
+        // receipt UUIDs live inside a workflow and must never be renumbered.
+        if r.schema == 1, content.fields["control"] == "1" {
+            let hostKinds = ["org.lifeos.control.agent", "org.lifeos.control.workflow",
+                             "org.lifeos.control.run", "org.lifeos.control.schedule"]
+            if hostKinds.contains(r.kind), let payload = content.payload,
+               var body = try structured(JSONSerialization.jsonObject(with: payload), to: library) as? [String: Any],
+               body["version"] as? Int == 1 {
+                if let id = body["id"] as? String { body["id"] = remapObject(id) }
+                if let tools = body["approvedTools"] as? [String] {
+                    // These are historic actor/tool pairs, never transferable permission.
+                    // Their actor belongs to the library, unlike a workflow node.
+                    body["approvedTools"] = tools.map { pair in
+                        guard let separator = pair.firstIndex(of: "/") else { return pair }
+                        return remapObject(String(pair[..<separator])) + String(pair[separator...])
+                    }.sorted()
+                }
+                if let nodes = body["nodes"] as? [[String: Any]] {
+                    body["nodes"] = nodes.map { node in
+                        var value = node
+                        if let id = value["agentID"] as? String { value["agentID"] = remapObject(id) }
+                        return value
+                    }
+                }
+                content.payload = try JSONSerialization.data(withJSONObject: body,
+                                                             options: [.sortedKeys, .withoutEscapingSlashes])
+            }
+            if ["selection", "org.lifeos.control.result"].contains(r.kind),
+               let id = content.fields["runID"] { content.fields["runID"] = remapObject(id) }
+        }
+        if r.kind == ErasureMarker.kind, let payload = content.payload, !retiredAliases.isEmpty {
+            // A split transaction can have both an irreversible tombstone and
+            // a receipt for its surviving versions. Never revive its aliases.
+            let marker = try JSONDecoder().decode(ErasureMarker.self, from: payload)
+            var requests = marker.requests
+            for old in marker.requests {
+                if let aliases = retiredAliases[old] { requests.formUnion(aliases) }
+            }
+            if requests != marker.requests {
+                guard r.schema == 1 else { throw LibraryError.unsupportedVersion }
+                content.payload = try LifeCore.encode(ErasureMarker(objects: marker.objects, requests: requests))
+            }
+        }
         if r.kind == OriginMap.kind, let payload = content.payload {
             // Flatten the inherited routing table to the new identities without touching source IDs.
             var ancestor = try JSONDecoder().decode(OriginMap.self, from: payload)
@@ -78,6 +129,7 @@ private struct OriginMap: Codable {
             let inherited = ancestor.versionChanges
             for (old, current) in inherited { ancestor.versionChanges[old] = versionChanges[current] ?? current }
             for (old, current) in versionChanges where inherited[old] == nil { ancestor.versionChanges[old] = current }
+            ancestor.receiptChanges = ancestor.receiptChanges.mapValues { receiptChanges[$0] ?? $0 }
             content.payload = try LifeCore.encode(ancestor)
         }
         return Record(library: library, id: target.object, kind: r.kind, space: r.space, schema: r.schema,
@@ -99,16 +151,47 @@ extension Library {
         try fm.createDirectory(at: tmp, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { try? fm.removeItem(at: tmp) }
         let result = tmp.appendingPathComponent("result.sqlite")
-        let library = try Library(at: result)
+        let library = try Library(at: result, restoring: UUID())
+        var inputs = [CompositionSource](), restrictions = [MemoryRestrictions]()
+        var erased = Set<UUID>(), retired = Set<UUID>()
         for archive in archives {
             try Task.checkCancellation()
             let summary = try preview(from: archive)
+            guard !summary.partial else { throw LibraryError.invalidCommand }
             // This first implementation keeps IDs in memory and stores one readable map per source.
             guard summary.versions <= 100_000 else { throw LibraryError.tooLarge }
             let path = tmp.appendingPathComponent("\(UUID()).sqlite")
             let source = try await restore(from: archive, to: path)
-            try await library.absorb(path, sourceID: source.id)
+            guard source.id == summary.library else { throw LibraryError.corrupt }
+            let snapshot = try await source.recoverySnapshot()
+            erased.formUnion(snapshot.erased)
+            retired.formUnion(snapshot.retired)
+            restrictions.append(snapshot.policy)
+            inputs.append(CompositionSource(file: path, library: source.id, retired: snapshot.retired))
         }
+
+        // Reserve absent identities before the first insert. The later archive
+        // can otherwise attach an erasure marker to a live object in an older
+        // snapshot, making even a quarantine revision impossible.
+        var surviving = Set<UUID>(), aliases = [UUID: [UUID: Set<UUID>]]()
+        if !retired.isEmpty {
+            for index in inputs.indices {
+                try Task.checkCancellation()
+                let input = inputs[index]
+                let staged = try Library(inspecting: input.file)
+                for request in try await staged.receiptIDs(in: retired) {
+                    if input.retired.contains(request), surviving.insert(request).inserted { continue }
+                    let key = UUID()
+                    inputs[index].receiptChanges[request] = key
+                    aliases[input.library, default: [:]][request, default: []].insert(key)
+                }
+            }
+        }
+        for input in inputs {
+            try Task.checkCancellation()
+            try await library.absorb(input, erased: erased, aliases: aliases[input.library] ?? [:])
+        }
+        try await library.carryForwardFromSources(restrictions)
         try await library.finishComposition()
         try Task.checkCancellation()
         return try publishStagingFile(result, to: output)
@@ -123,17 +206,31 @@ extension Library {
         try db.finishStaging()
     }
 
-    private func absorb(_ file: URL, sourceID: UUID) throws {
-        let source = try Database(url: file, readOnly: true)
+    private func receiptIDs(in requests: Set<UUID>) throws -> [UUID] {
+        var result = [UUID]()
+        try db.each("SELECT id FROM receipts") { row in
+            guard let id = row[0].uuid else { throw LibraryError.corrupt }
+            if requests.contains(id) { result.append(id) }
+        }
+        return result
+    }
+
+    private func absorb(_ input: CompositionSource, erased: Set<UUID>, aliases: [UUID: Set<UUID>]) throws {
+        let sourceID = input.library
+        let source = try Database(url: input.file, readOnly: true)
         guard try source.scalar("SELECT value FROM metadata WHERE key='partial'") == nil else {
             throw LibraryError.invalidCommand
         }
+        guard let versions = try source.scalar("SELECT count(*) FROM revisions")?.int, versions <= 100_000
+        else { throw LibraryError.tooLarge }
         try db.transaction(write: true) {
-            var origin = OriginMap(source: sourceID, objects: [], objectChanges: [:], versionChanges: [:], receiptChanges: [:])
+            var origin = OriginMap(source: sourceID, objects: [], objectChanges: [:], versionChanges: [:],
+                                   receiptChanges: input.receiptChanges)
             try source.each("SELECT object,rev FROM revisions ORDER BY seq") { row in
+                try Task.checkCancellation()
                 guard let object = row[0].uuid, let revision = row[1].uuid else { throw LibraryError.corrupt }
                 if origin.objects.insert(object).inserted,
-                    try db.scalar("SELECT 1 FROM revisions WHERE object=? LIMIT 1", [.id(object)]) != nil {
+                    try erased.contains(object) || db.scalar("SELECT 1 FROM revisions WHERE object=? LIMIT 1", [.id(object)]) != nil {
                     origin.objectChanges[object] = UUID()
                 }
                 if try db.scalar("SELECT 1 FROM revisions WHERE rev=?", [.id(revision)]) != nil {
@@ -144,14 +241,15 @@ extension Library {
                 try db.run("INSERT OR IGNORE INTO originals VALUES(?,?)", row)
             }
             try source.each("SELECT snapshot,checksum FROM revisions ORDER BY seq") { row in
-                try append(origin.rewrite(Self.decode(row), to: id))
+                try Task.checkCancellation()
+                try append(origin.rewrite(Self.decode(row), to: id, retiredAliases: aliases))
             }
             try source.each("SELECT id,fingerprint,versions FROM receipts") { row in
                 guard let request = row[0].uuid, let bytes = row[2].data else { throw LibraryError.corrupt }
                 let refs = try JSONDecoder().decode([Reference].self, from: bytes).map { try origin.map($0, to: id) }
                 let exists = try db.scalar("SELECT 1 FROM receipts WHERE id=?", [.id(request)]) != nil
-                let key = exists ? UUID() : request
-                if exists { origin.receiptChanges[request] = key }
+                let key = origin.receiptChanges[request] ?? (exists ? UUID() : request)
+                if key != request { origin.receiptChanges[request] = key }
                 try db.run("INSERT INTO receipts VALUES(?,?,?)", [.id(key), row[1], .data(try encode(refs))])
             }
             let data = try encode(origin)
@@ -162,6 +260,61 @@ extension Library {
                                 reason: "compose.origin", recordedMS: Int64(Date().timeIntervalSince1970 * 1000))
             try append(record)
             try db.run("INSERT INTO receipts VALUES(?,?,?)", [.id(UUID()), .text(digest(data)), .data(try encode([record.ref]))])
+        }
+    }
+
+    /// Owner-only. The source identities can only tighten restored policy.
+    /// No candidate from a migration table ever grants read access.
+    public func recoverySourceIDs() throws -> Set<UUID> {
+        guard isRecovered else { throw LibraryError.wrongLibrary }
+        return try db.transaction {
+            var sources: Set<UUID> = [id]
+            try visitOrigins { sources.insert($0.source) }
+            return sources
+        }
+    }
+
+    /// Apply every exact route of an excluded identity. Distinct libraries
+    /// may legitimately have identical object UUIDs and must remain separate.
+    @discardableResult
+    public func carryForwardFromSources(_ restrictions: [MemoryRestrictions]) throws -> Int {
+        guard isRecovered else { throw LibraryError.wrongLibrary }
+        var bySource = [UUID: Set<UUID>]()
+        for policy in restrictions { bySource[policy.library, default: []].formUnion(policy.objects) }
+        if bySource.isEmpty { return 0 }
+        return try quarantineRecoveredObjects {
+            var mapped = bySource.removeValue(forKey: id) ?? []
+            guard !bySource.isEmpty else { return mapped }
+            var unmatched = Set(bySource.keys)
+            try visitOrigins { origin in
+                guard let restricted = bySource[origin.source] else { return }
+                unmatched.remove(origin.source)
+                for key in origin.objects.intersection(restricted) {
+                    mapped.insert(origin.objectChanges[key] ?? key)
+                }
+            }
+            guard unmatched.isEmpty else { throw LibraryError.wrongLibrary }
+            return mapped
+        }
+    }
+
+    private func visitOrigins(_ visit: (OriginMap) throws -> Void) throws {
+        // Policy must not rely on a derived index. Read the latest immutable
+        // records, just as memoryRestrictions does for owner exclusions.
+        try db.each("""
+            SELECT snapshot,checksum FROM revisions r
+            WHERE instr(snapshot, '"org.lifeos.origin-map"')
+            AND r.seq=(SELECT max(p.seq) FROM revisions p WHERE p.object=r.object)
+            """) { row in
+            try Task.checkCancellation()
+            let record = try Self.decode(row)
+            guard record.kind == OriginMap.kind else { return }
+            guard record.schema == 1 else { throw LibraryError.unsupportedVersion }
+            guard record.space == .restricted, let data = record.content.payload else { throw LibraryError.corrupt }
+            let origin = try JSONDecoder().decode(OriginMap.self, from: data)
+            guard record.content.fields["sourceLibrary"] == origin.source.uuidString,
+                  origin.source != id else { throw LibraryError.corrupt }
+            try visit(origin)
         }
     }
 

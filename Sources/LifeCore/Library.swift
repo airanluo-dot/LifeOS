@@ -4,6 +4,9 @@ import Foundation
 public actor Library {
     public nonisolated let id: UUID
     public nonisolated let isRecovered: Bool
+    /// Local database marker: deliberately excluded from portable archives.
+    /// It supplements the host's physical-file identity; neither is a secret.
+    public nonisolated let credentialCopyMarker: UUID?
     let db: Database
     let instance = UUID()
     var explorations: [UUID: Exploration] = [:]
@@ -17,6 +20,7 @@ public actor Library {
         else { throw LibraryError.unsupportedSchema }
         self.id = library
         isRecovered = try store.scalar("SELECT value FROM metadata WHERE key='restored'") != nil
+        credentialCopyMarker = try store.scalar("SELECT value FROM metadata WHERE key='credentialCopyMarker'")?.uuid
         self.db = store
     }
 
@@ -24,6 +28,7 @@ public actor Library {
         let store = try Database(url: url)
         id = try store.prepare(library: nil)
         isRecovered = try store.scalar("SELECT value FROM metadata WHERE key='restored'") != nil
+        credentialCopyMarker = try Self.localCredentialMarker(store)
         db = store
     }
 
@@ -31,7 +36,17 @@ public actor Library {
         let store = try Database(url: url)
         self.id = try store.prepare(library: id)
         isRecovered = true
+        credentialCopyMarker = try Self.localCredentialMarker(store)
         db = store
+    }
+
+    private static func localCredentialMarker(_ store: Database) throws -> UUID {
+        try store.transaction(write: true) {
+            try store.run("INSERT OR IGNORE INTO metadata VALUES ('credentialCopyMarker', ?)", [.id(UUID())])
+            guard let marker = try store.scalar("SELECT value FROM metadata WHERE key='credentialCopyMarker'")?.uuid
+            else { throw LibraryError.corrupt }
+            return marker
+        }
     }
 
     struct RequestBody: Encodable {
@@ -40,22 +55,65 @@ public actor Library {
         let author: String
         let reason: String
         let validating: [Reference]
+        var constraints: CommitConstraints? = nil
     }
 
     @discardableResult
     public func commit(_ changes: [Change], originals: [Data] = [], author: String = "user",
         reason: String, request: UUID = UUID(), validating: [Reference] = [],
-        beforeCommit: (@Sendable () throws -> Void)? = nil
+        constraints: CommitConstraints? = nil, beforeCommit: (@Sendable () throws -> Void)? = nil
     ) throws -> [Record] {
         guard !changes.isEmpty, !author.isEmpty, !reason.isEmpty else { throw LibraryError.invalidCommand }
         guard originals.allSatisfy({ $0.count <= 256 * 1024 * 1024 }) else { throw LibraryError.tooLarge }
         let files = originals.map(digest)
         let fingerprint = try digest(encode(RequestBody(changes: changes, files: files, author: author,
-                                                      reason: reason, validating: validating)))
+                                                      reason: reason, validating: validating, constraints: constraints)))
         return try db.transaction(write: true) {
-            try apply(changes, originals: originals, files: files, author: author, reason: reason,
-                      request: request, fingerprint: fingerprint, validating: validating, beforeCommit: beforeCommit)
+            if let constraints { try checkConstraints(constraints) }
+            let applied = try apply(changes, originals: originals, files: files, author: author, reason: reason,
+                      request: request, fingerprint: fingerprint, validating: validating, beforeCommit: nil)
+            if let constraints { try checkConstraints(constraints) }
+            try beforeCommit?()
+            return applied
         }
+    }
+
+    /// The routes and the current heads must be checked under the same lock.
+    /// Batch request bodies so a large restore need not retain all originals
+    /// and all generated revisions in memory. Roll back every batch on error.
+    func quarantineRecoveredObjects(_ identify: () throws -> Set<UUID>) throws -> Int {
+        guard isRecovered else { throw LibraryError.wrongLibrary }
+        return try db.transaction(write: true) {
+            var batch = [Change](), bytes: Int64 = 0, total = 0
+            for object in try identify().sorted(by: { $0.uuidString < $1.uuidString }) {
+                try Task.checkCancellation()
+                guard let size = try db.scalar("""
+                    SELECT length(snapshot) FROM revisions WHERE object=? ORDER BY seq DESC LIMIT 1
+                    """, [.id(object)])?.int else { continue }
+                if batch.count >= 256 || bytes + size > 4_194_304 {
+                    try applyRecoveryBatch(batch)
+                    batch.removeAll(keepingCapacity: true)
+                    bytes = 0
+                }
+                let current = try fetch(Reference(library: id, object: object))
+                if current.content.excluded || current.space == .restricted { continue }
+                var protected = current.content
+                protected.fields["memory"] = "quarantined"
+                batch.append(.revise(base: current.ref, content: protected))
+                bytes += size
+                total += 1
+            }
+            try applyRecoveryBatch(batch)
+            return total
+        }
+    }
+
+    private func applyRecoveryBatch(_ batch: [Change]) throws {
+        guard !batch.isEmpty else { return }
+        let reason = "privacy.preserveLocalExclusions"
+        let body = RequestBody(changes: batch, files: [], author: "user", reason: reason, validating: [])
+        _ = try apply(batch, originals: [], files: [], author: "user", reason: reason, request: UUID(),
+                      fingerprint: digest(try encode(body)), validating: [], beforeCommit: nil)
     }
 
     /// Membership reads and writes share the same cross-process lock as a normal command.
@@ -231,6 +289,12 @@ public actor Library {
         _ = try fetch(ref)
         return try db.run("SELECT snapshot,checksum FROM revisions WHERE object=? ORDER BY seq DESC",
                           [.id(ref.object)]).map(Self.decode)
+    }
+
+    /// A cheap invalidation token for other windows or a coordinating CLI.
+    /// It is never exposed through an Agent capability.
+    public func changeSequence() throws -> Int64 {
+        try db.scalar("SELECT COALESCE(MAX(seq), 0) FROM revisions")?.int ?? 0
     }
 
     public func changes(after sequence: Int64, limit: Int) throws -> [(Int64, Record)] {

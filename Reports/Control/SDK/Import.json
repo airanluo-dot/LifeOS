@@ -1,0 +1,17 @@
+{
+  "approvedExtensions": 1,
+  "autoInstalledTools": 0,
+  "cliSHA256": "95b57b2c3862b3b0ce53b1433e0bb586e2695fe0a63095741e09e6a75b6ac053",
+  "disabledAgents": 2,
+  "externalCalls": 0,
+  "fixture": "two isolated synthetic libraries",
+  "hostSHA256": "1d6c2b2883a87e9c7e201f4b42d26ebe62884f49013ac1e38d8a01d83fe0c00d",
+  "newRuns": 0,
+  "profile": "source",
+  "reboundWorkflows": 1,
+  "tests": {
+    "ok": 19,
+    "refused": 5
+  },
+  "version": "LifeOS 0.3.0"
+}

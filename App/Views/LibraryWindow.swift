@@ -23,6 +23,7 @@ struct LibraryWindow: View {
     var body: some View {
         VStack(spacing: 0) {
             columnsView
+                .modifier(ControlLifecycle(session: session, windowID: workspace.window))
             if !workspace.selection.isEmpty { SelectionBar(workspace: workspace) }
         }
     }
@@ -50,12 +51,14 @@ struct LibraryWindow: View {
     }
 
     @ViewBuilder private var split: some View {
-        if workspace.context.browsing.isSpatial {
+        if workspace.context.browsing.isSpatial || workspace.context.browsing == .control {
             NavigationSplitView(columnVisibility: $columns) {
                 LibrarySidebar(workspace: workspace, session: session)
                     .navigationSplitViewColumnWidth(min: 165, ideal: 190, max: 250)
             } detail: {
-                readingPane
+                if workspace.context.browsing == .control {
+                    ControlCenter(workspace: workspace, session: session)
+                } else { readingPane }
             }
         } else {
             NavigationSplitView(columnVisibility: $columns) {
@@ -175,11 +178,21 @@ struct LibraryWindow: View {
                 }
                 .help(tr("More"))
             }
-            Button { workspace.context.inspector.toggle() } label: {
-                Label(tr("Inspector"), systemImage: "sidebar.trailing")
+            if !session.control.deliveries.isEmpty || !session.control.active.isEmpty {
+                Button { workspace.changeDestination(.control) } label: {
+                    Label(tr("Agent Control Center"), systemImage: session.control.deliveries.isEmpty
+                          ? "progress.indicator" : "hand.raised.fill")
+                }
+                .help(tr("Agent Control Center"))
+                .accessibilityIdentifier("control.activity")
             }
-            .help(workspace.context.inspector ? tr("Hide Inspector") : tr("Show Inspector"))
-            .accessibilityIdentifier("library.inspector")
+            if workspace.context.browsing != .control {
+                Button { workspace.context.inspector.toggle() } label: {
+                    Label(tr("Inspector"), systemImage: "sidebar.trailing")
+                }
+                .help(workspace.context.inspector ? tr("Hide Inspector") : tr("Show Inspector"))
+                .accessibilityIdentifier("library.inspector")
+            }
         }
     }
 
@@ -234,7 +247,7 @@ private struct LibrarySidebar: View {
             List(selection: selection) {
                 group(tr("Library"), [.overview, .library, .timeline, .worldTree, .superTimeline, .projects, .boards, .connections])
                 group(tr("Research"), [.claims, .bookmarks, .selections, .trails])
-                group(tr("Agent"), [.agents, .reviews, .reports])
+                group(tr("Agent"), [.control, .agents, .reviews, .reports])
             }
             .listStyle(.sidebar)
             Divider()
@@ -267,7 +280,8 @@ private struct LibrarySidebar: View {
     private func group(_ title: String, _ destinations: [Destination]) -> some View {
         Section(title) {
             ForEach(destinations) { destination in
-                Label(destination.title, systemImage: destination.symbol)
+                Label(destination == .control ? tr("Control Center") : destination.title, systemImage: destination.symbol)
+                    .accessibilityLabel(destination.title)
                     .tag(destination)
                     .accessibilityIdentifier("sidebar.\(destination.rawValue)")
             }

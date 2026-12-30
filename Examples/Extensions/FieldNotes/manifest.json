@@ -1,0 +1,15 @@
+{
+  "api": { "min": 1, "max": 1 },
+  "id": "org.example.fieldnotes",
+  "version": 1,
+  "name": "样线访花记录",
+  "kind": "org.example.fieldnotes.transect",
+  "schema": 1,
+  "capabilities": ["importDocument", "render", "exportOriginal", "readSelection", "observeChanges"],
+  "titleKey": "transect",
+  "fields": [
+    { "key": "dawn", "label": "晨间观察" },
+    { "key": "dusk", "label": "傍晚观察" },
+    { "key": "limits", "label": "观察局限" }
+  ]
+}

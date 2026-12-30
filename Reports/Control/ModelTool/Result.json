@@ -1,0 +1,40 @@
+{
+  "fixture": "synthetic",
+  "cliSHA256": "339ab766110ece9e98d27bb24b5447469336fb6e7d87fbe8a51af4450c7cfe42",
+  "modelCalls": 2,
+  "toolCalls": 1,
+  "fixedToolSteps": 0,
+  "deniedApprovals": 2,
+  "directInputs": 1,
+  "templateSHA256": "74ac42ede70193a348c6272fe31d37652acbee100b72f0f9375fae9a686223a6",
+  "provider": "llama.cpp b7348 loopback",
+  "serverSHA256": "9e71430948b06d63d810313343583e831c9838c8199a6bcc7f67d297ac295016",
+  "weightsSHA256": "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5",
+  "sha256": "9c6fe37a1b207d04ea4b6128802dc2f71d48a2d3494013bf3abc479be374472b",
+  "modelUsage": [
+    {
+      "costEstimated": false,
+      "estimated": false,
+      "inputTokens": 407,
+      "outputTokens": 21
+    },
+    {
+      "costEstimated": false,
+      "estimated": false,
+      "inputTokens": 247,
+      "outputTokens": 18
+    }
+  ],
+  "toolOutputBytes": 65,
+  "projectionSHA256": "347c744c456fcfaa65f8d17ce5744fa6bba66e7e4b9bad1e1c873a23a4d6828f",
+  "streamEvents": 4,
+  "modelFindings": [
+    [
+      "试行期限为两周",
+      [
+        1
+      ]
+    ]
+  ],
+  "history": 14
+}

@@ -1,0 +1,83 @@
+{
+  "agents": [
+    {
+      "enabled": true,
+      "environment": {
+        "allowLoopback": true,
+        "allowRemote": false,
+        "concurrency": 1,
+        "maxInputBytes": 131072,
+        "maxToolRounds": 1,
+        "spaces": [
+          "study"
+        ]
+      },
+      "id": "A0D02BEB-4428-43EB-93F7-245C8A764F61",
+      "memory": [],
+      "name": "试行期限审查员",
+      "profile": {
+        "contextTokens": 8192,
+        "endpoint": "http://127.0.0.1:1234/v1",
+        "maxOutputTokens": 384,
+        "model": "lifeos-qwen",
+        "provider": "lmStudio",
+        "responseFormat": "prompt",
+        "temperature": 0,
+        "timeoutSeconds": 600
+      },
+      "role": "你是负责核对试行期限的中文证据审查员。",
+      "task": "如果 previousResults 为空，先调用一次 lifeos_read 工具，参数 index 为 1，等待读取结果。\n否则只用 JSON 输出一条发现，注明试行期限，引用资料 1。不要输出其他文字。",
+      "tools": [
+        "lifeos_read"
+      ],
+      "version": 1
+    }
+  ],
+  "artifacts": [],
+  "format": "org.lifeos.control",
+  "runs": [],
+  "tools": [
+    {
+      "manifest": "{\n  \"api\" : 1,\n  \"capabilities\" : [\n    \"readSelection\"\n  ],\n  \"format\" : \"org.lifeos.tool\",\n  \"id\" : \"lifeos_read\",\n  \"name\" : \"Read excerpt\",\n  \"operation\" : \"read\",\n  \"schema\" : 1,\n  \"version\" : 1\n}",
+      "version": 1
+    }
+  ],
+  "version": 1,
+  "workflows": [
+    {
+      "budget": {
+        "maxBytes": 2097152,
+        "maxModelCalls": 2,
+        "maxTokens": 16384,
+        "maxToolCalls": 1,
+        "parallelism": 1,
+        "timeoutSeconds": 1400
+      },
+      "edges": [],
+      "id": "84683649-03D0-4691-AD26-B64058E66031",
+      "name": "模型申请工具 · 原文复核",
+      "nodes": [
+        {
+          "agentID": "A0D02BEB-4428-43EB-93F7-245C8A764F61",
+          "arguments": "{}",
+          "id": "92F3E718-B505-41C1-A3AA-E0B1251510C6",
+          "inputIndices": [
+            1
+          ],
+          "instruction": "",
+          "iterations": 2,
+          "kind": "agent",
+          "name": "核对试行时长",
+          "offerTools": true,
+          "operand": "",
+          "test": "nonempty",
+          "tool": "",
+          "transform": "join",
+          "x": 48,
+          "y": 60
+        }
+      ],
+      "version": 1
+    }
+  ]
+}

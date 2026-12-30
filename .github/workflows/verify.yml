@@ -15,18 +15,38 @@ permissions:
 jobs:
   contracts:
     runs-on: ubuntu-24.04
-    timeout-minutes: 22
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           persist-credentials: false
-      - run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev libssl-dev
+      - run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev libssl-dev zlib1g-dev python3-jsonschema
+      - name: Validate portable formats and published synthetic evidence
+        run: |
+          /usr/bin/python3 -B Tools/test_control_schemas.py --require-jsonschema \
+            --synthetic-run Reports/Control/LMStudio/StudyRun.json \
+            --synthetic-run Reports/Control/LlamaCpp/StudyRun.json \
+            --synthetic-run Reports/Control/Mixed/StudyRun.json \
+            --synthetic-run Reports/Control/ModelTool/ModelToolRun.json \
+            --synthetic-run Reports/Control/Documents/DocumentRun.json
       - run: ./script/validate.sh
+      - name: Check out the original 0.2.0 project in a separate directory
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          ref: e6625a1b3826fa2f9e945ec2cec53d6cd95c7f41
+          path: .build/foundation
+          persist-credentials: false
+      - name: Verify 0.2.0 database, original files and exact citations through a 0.3.0 run
+        run: |
+          swift build -j 4 --package-path .build/foundation --product lifeos
+          previous="$(swift build --package-path .build/foundation --show-bin-path)/lifeos"
+          current="$(swift build -c release --show-bin-path)/lifeos"
+          python3 -B Tools/test_control_upgrade.py "$previous" "$current"
 
   mac-build:
     if: github.event_name != 'push' || github.ref_name == 'main'
     runs-on: xcode-27
-    timeout-minutes: 32
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
@@ -44,9 +64,14 @@ jobs:
           test "$(sw_vers -productVersion | cut -d. -f1)" -eq 27
           mkdir -p "$RUNNER_TEMP/Windows"
           for configuration in Debug Release; do
-            xcodebuild -project LifeOS.xcodeproj -scheme LifeOS -configuration "$configuration" \
-              -derivedDataPath "$RUNNER_TEMP/DerivedData" -destination 'generic/platform=macOS' build
             app="$RUNNER_TEMP/DerivedData/Build/Products/$configuration/LifeOS.app"
+            if [[ "$configuration" == Debug ]]; then
+              LIFEOS_DERIVED_DATA="$RUNNER_TEMP/DerivedData" CONFIGURATION=Debug ./script/build_and_run.sh --verify
+              xcrun swift script/application.swift quit "$app"
+            else
+              xcodebuild -project LifeOS.xcodeproj -scheme LifeOS -configuration "$configuration" \
+                -derivedDataPath "$RUNNER_TEMP/DerivedData" -destination 'generic/platform=macOS' build
+            fi
             test "$(lipo -archs "$app/Contents/MacOS/LifeOS")" = arm64
             test "$(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist")" = 27.0
             codesign --verify --strict --deep "$app"
@@ -56,11 +81,10 @@ jobs:
             find "$app" -name trial.m4a | grep -q .
             /usr/bin/open -n "$app" --args -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
             sleep 5
-            pid="$(pgrep -x LifeOS | head -n 1)"
+            pid="$(xcrun swift script/application.swift verify "$app")"
             echo "$configuration running on macOS 27, pid=$pid"
             xcrun swift script/window.swift "$pid" "$RUNNER_TEMP/Windows/$configuration.png"
-            kill -TERM "$pid"
-            sleep 2
+            xcrun swift script/application.swift quit "$app"
           done
           ditto -c -k --keepParent "$app" "$RUNNER_TEMP/LifeOS-development.zip"
       - name: Keep signed arm64 development build for review
@@ -82,12 +106,9 @@ jobs:
           if-no-files-found: error
           retention-days: 30
       - name: Review evidence through the native interface
-        timeout-minutes: 14
+        timeout-minutes: 36
         run: |
-          xcodebuild test -project LifeOS.xcodeproj -scheme LifeOS -configuration Debug \
-            -derivedDataPath "$RUNNER_TEMP/DerivedData" -destination 'platform=macOS,arch=arm64' \
-            -parallel-testing-enabled NO -only-testing:LifeOSUITests \
-            -resultBundlePath "$RUNNER_TEMP/LifeOS.xcresult"
+          python3 -B Tools/test_mac_ui.py "$RUNNER_TEMP/DerivedData" "$RUNNER_TEMP/LifeOS.xcresult"
       - name: Run the Swift contract suite with Apple frameworks
         id: apple_contracts
         if: always()
@@ -95,19 +116,55 @@ jobs:
           xcrun swift -e 'import FoundationModels; print("On-device model:", SystemLanguageModel.default.availability)'
           if xcrun swift -e 'import FoundationModels; import Foundation; if case .available = SystemLanguageModel.default.availability { exit(0) }; exit(1)'; then
             ./script/model-review.sh --apple
+            LIFEOS_TEST_APPLE_GATEWAY=1 swift test --filter ProviderAppleLiveTests
           else
             echo "::notice::The on-device model is unavailable. No cloud fallback."
           fi
-          swift test
+          swift test --no-parallel
+      - name: Check credential isolation and deletion with empty, random test accounts
+        if: always()
+        env:
+          LIFEOS_TEST_EPHEMERAL_KEYCHAIN: "1"
+        run: ./script/test-keychain.sh
       - name: Measure native Quartz rendering with synthetic files
         if: always() && steps.apple_contracts.outcome == 'success'
         env:
           LIFEOS_RENDER_SCALE: "100000"
           LIFEOS_RENDER_OUTPUT: ${{ runner.temp }}/Windows
         run: swift test -c release --filter AtlasRenderTests
+      - name: Build and test the standalone CLI from a clean unzip
+        if: always() && steps.apple_contracts.outcome == 'success'
+        run: ./script/package_cli.sh
+      - name: Keep verified CLI with its resource bundle
+        if: always() && hashFiles('dist/*-CLI-arm64.zip') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: LifeOS-arm64-CLI
+          path: |
+            dist/*-CLI-arm64.zip
+            dist/*-CLI-arm64.zip.sha256
+          if-no-files-found: error
+          retention-days: 30
+      - name: Run real local inference through the native app and signed network service
+        if: >-
+          (success() || failure()) && github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          contains(github.event.pull_request.body, '[x] LifeOS macOS local inference')
+        timeout-minutes: 20
+        env:
+          LIFEOS_TEST_MAC_MODEL: "1"
+          LIFEOS_TEST_MAC_SAVE: "1"
+          LIFEOS_MAC_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          LIFEOS_DERIVED_DATA: ${{ runner.temp }}/DerivedData
+          LIFEOS_MODEL_RESULT: ${{ runner.temp }}/LocalModel.xcresult
+        run: ./script/test-mac-model.sh --download
       - name: Export native UI test attachments
         if: always()
         run: |
+          if [[ -d "$RUNNER_TEMP/LocalModel.xcresult" ]]; then
+            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/LocalModel.xcresult" --output-path "$RUNNER_TEMP/Windows/LocalModel"
+            if [[ -f "$RUNNER_TEMP/LocalModel.json" ]]; then cp "$RUNNER_TEMP/LocalModel.json" "$RUNNER_TEMP/Windows/"; fi
+          fi
           if [[ -d "$RUNNER_TEMP/LifeOS.xcresult" ]]; then
             xcrun xcresulttool export attachments --path "$RUNNER_TEMP/LifeOS.xcresult" --output-path "$RUNNER_TEMP/Windows/UI"
           fi

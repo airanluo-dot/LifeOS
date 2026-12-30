@@ -1,0 +1,52 @@
+{
+  "fixture": "synthetic",
+  "provider": "LM Studio loopback",
+  "modelCalls": 2,
+  "weightsSHA256": "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5",
+  "workers": 2,
+  "directInputs": [
+    1,
+    0
+  ],
+  "formats": [
+    "json",
+    "markdown"
+  ],
+  "model": {
+    "identifier": "lifeos-qwen",
+    "modelKey": "qwen3-4b",
+    "contextLength": 8192,
+    "quantization": {
+      "name": "Q4_K_M",
+      "bits": 4
+    },
+    "engine": "llama.cpp",
+    "parallel": 1
+  },
+  "usage": [
+    {
+      "costEstimated": true,
+      "costUSD": 0,
+      "estimated": false,
+      "inputTokens": 182,
+      "outputTokens": 13
+    },
+    {
+      "costEstimated": true,
+      "costUSD": 0,
+      "estimated": false,
+      "inputTokens": 198,
+      "outputTokens": 24
+    }
+  ],
+  "streamEvents": 6,
+  "states": [
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "skipped"
+  ],
+  "title": "## 周三晚复习",
+  "sha256": "19cccb23ac6543d2e428d403db596e6ed3fca6b766ee562fca0d0ce14405f9ef"
+}

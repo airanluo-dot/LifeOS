@@ -1,0 +1,67 @@
+{
+  "provider": "llama.cpp b7348 loopback",
+  "serverSHA256": "9e71430948b06d63d810313343583e831c9838c8199a6bcc7f67d297ac295016",
+  "weightsSHA256": "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5",
+  "offlineFailures": 2,
+  "modelFindings": [
+    [
+      "先试两周",
+      [
+        1
+      ]
+    ],
+    [
+      "周三晚复习",
+      [
+        2
+      ]
+    ]
+  ],
+  "run": "15A4585D-24C8-484D-9937-52DCF5033411",
+  "attempts": 3,
+  "history": 48,
+  "toolCalls": 1,
+  "outputs": 7,
+  "statuses": [
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "skipped",
+    "completed",
+    "completed",
+    "completed"
+  ],
+  "modes": [
+    "json",
+    "yaml",
+    "md",
+    "csv",
+    "zip"
+  ],
+  "sha256": "d39979d56f59289835abf80e5e82f4805b47b2657b835fa2a1ebac13208026d6",
+  "modelUsage": [
+    {
+      "costEstimated": true,
+      "costUSD": 0,
+      "estimated": false,
+      "inputTokens": 207,
+      "outputTokens": 20
+    },
+    {
+      "costEstimated": true,
+      "costUSD": 0,
+      "estimated": false,
+      "inputTokens": 210,
+      "outputTokens": 17
+    },
+    {
+      "costEstimated": true,
+      "costUSD": 0,
+      "estimated": false,
+      "inputTokens": 362,
+      "outputTokens": 28
+    }
+  ],
+  "streamEvents": 15
+}

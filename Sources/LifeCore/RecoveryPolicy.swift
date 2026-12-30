@@ -8,17 +8,34 @@ public struct MemoryRestrictions: Sendable {
 extension Library {
     /// Only the owner can read the list; never send it to a model or a plug-in.
     public func memoryRestrictions() throws -> MemoryRestrictions {
+        try recoverySnapshot().policy
+    }
+
+    /// Closed managed copies can have damaged derived indexes. Discover
+    /// deletion markers and exclusions from the same immutable snapshot.
+    func recoverySnapshot() throws -> (policy: MemoryRestrictions, erased: Set<UUID>, retired: Set<UUID>) {
         try db.transaction {
-            var restricted = Set(try erasureMarkers().flatMap(\.objects))
+            var restricted = Set<UUID>(), erased = Set<UUID>(), retired = Set<UUID>()
             try db.each("""
                 SELECT snapshot,checksum FROM revisions r
-                WHERE (instr(snapshot, '"memory"') OR instr(snapshot, '"deleted"'))
+                WHERE (instr(snapshot, '"memory"') OR instr(snapshot, '"deleted"')
+                       OR instr(snapshot, '"org.lifeos.erasure"'))
                 AND r.seq=(SELECT max(p.seq) FROM revisions p WHERE p.object=r.object)
                 """) { row in
+                try Task.checkCancellation()
                 let item = try Self.decode(row)
                 if item.content.excluded { restricted.insert(item.id) }
+                if item.kind == ErasureMarker.kind {
+                    guard item.schema == 1 else { throw LibraryError.unsupportedVersion }
+                    guard item.space == .restricted, item.content.deleted, let bytes = item.content.payload
+                    else { throw LibraryError.corrupt }
+                    let marker = try JSONDecoder().decode(ErasureMarker.self, from: bytes)
+                    erased.formUnion(marker.objects)
+                    retired.formUnion(marker.requests)
+                }
             }
-            return MemoryRestrictions(library: id, objects: restricted)
+            restricted.formUnion(erased)
+            return (MemoryRestrictions(library: id, objects: restricted), erased, retired)
         }
     }
 
@@ -26,18 +43,6 @@ extension Library {
     @discardableResult
     public func carryForward(_ restrictions: [MemoryRestrictions]) throws -> Int {
         guard isRecovered, restrictions.allSatisfy({ $0.library == id }) else { throw LibraryError.wrongLibrary }
-        var changes = [Change]()
-        let identifiers = Set(restrictions.flatMap(\.objects))
-        for object in identifiers.sorted(by: { $0.uuidString < $1.uuidString }) {
-            let current: Record
-            do { current = try fetch(Reference(library: id, object: object)) }
-            catch LibraryError.unavailable { continue }
-            if current.content.excluded || current.space == .restricted { continue }
-            var protected = current.content
-            protected.fields["memory"] = "quarantined"
-            changes.append(.revise(base: current.ref, content: protected))
-        }
-        if changes.isEmpty { return 0 }
-        return try commit(changes, reason: "privacy.preserveLocalExclusions").count
+        return try carryForwardFromSources(restrictions)
     }
 }

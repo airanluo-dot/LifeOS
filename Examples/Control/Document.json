@@ -1,0 +1,216 @@
+{
+  "agents": [
+    {
+      "enabled": true,
+      "environment": {
+        "allowLoopback": false,
+        "allowRemote": false,
+        "concurrency": 1,
+        "maxInputBytes": 8192,
+        "maxToolRounds": 0,
+        "spaces": [
+          "study"
+        ]
+      },
+      "id": "BFD2CB5E-DA76-4B2B-A178-1C522CDE64FF",
+      "memory": [],
+      "jsonKeys": ["excerpt"],
+      "name": "课程资料摘录员",
+      "outputFormat": "json",
+      "profile": {
+        "contextTokens": 4096,
+        "endpoint": "",
+        "maxOutputTokens": 384,
+        "model": "default",
+        "provider": "apple",
+        "responseFormat": "jsonSchema",
+        "temperature": 0,
+        "timeoutSeconds": 180
+      },
+      "role": "课程资料摘录员",
+      "task": "逐字复制唯一一条资料中的全文作为 excerpt 字段值。只返回含此字段的 JSON 对象。",
+      "tools": [],
+      "version": 1
+    },
+    {
+      "enabled": true,
+      "environment": {
+        "allowLoopback": false,
+        "allowRemote": false,
+        "concurrency": 1,
+        "maxInputBytes": 8192,
+        "maxToolRounds": 0,
+        "spaces": [
+          "study"
+        ]
+      },
+      "id": "3BE66DA5-5515-42A6-B2C6-EBD4B1923A9F",
+      "memory": [],
+      "name": "复习日程编辑",
+      "outputFormat": "markdown",
+      "profile": {
+        "contextTokens": 4096,
+        "endpoint": "",
+        "maxOutputTokens": 384,
+        "model": "default",
+        "provider": "apple",
+        "responseFormat": "jsonSchema",
+        "temperature": 0,
+        "timeoutSeconds": 180
+      },
+      "role": "复习日程编辑",
+      "task": "生成单行 Markdown 二级标题。document 的值必须是两个井号、一个半角空格和 previousResults[0] 原文的拼接。示例：若原文为晨读，标题就是 ## 晨读。逐字保留这次输入，不加引号、项目符号、标点或解释。",
+      "tools": [],
+      "version": 1
+    }
+  ],
+  "artifacts": [],
+  "format": "org.lifeos.control",
+  "runs": [],
+  "tools": [],
+  "version": 1,
+  "workflows": [
+    {
+      "budget": {
+        "maxBytes": 131072,
+        "maxCostUSD": 0,
+        "maxModelCalls": 2,
+        "maxTokens": 8192,
+        "maxToolCalls": 0,
+        "parallelism": 2,
+        "timeoutSeconds": 1800
+      },
+      "edges": [
+        {
+          "from": "495C1D22-C19D-4B4D-816D-A65F31AC46EF",
+          "id": "36C9F70C-E8A8-4D6C-A5E6-07ED9595A7E3",
+          "mapping": "output",
+          "route": "always",
+          "to": "55C467DE-8C60-47F6-A8A0-C7877EA81ED3"
+        },
+        {
+          "from": "55C467DE-8C60-47F6-A8A0-C7877EA81ED3",
+          "id": "6D1C1C9D-2B43-442D-B40A-C4F63DEA01F5",
+          "mapping": "output",
+          "route": "always",
+          "to": "97E65B7F-1BAC-4F7B-A245-4EC3A5FC0EA6"
+        },
+        {
+          "from": "55C467DE-8C60-47F6-A8A0-C7877EA81ED3",
+          "id": "35040E3F-5D18-4B00-9D21-E466499C8B51",
+          "mapping": "output",
+          "route": "always",
+          "to": "52F3A980-C867-4526-A86B-AD5851DF9321"
+        },
+        {
+          "from": "97E65B7F-1BAC-4F7B-A245-4EC3A5FC0EA6",
+          "id": "FF715EC9-1257-496A-96FF-7D2CD08C08CB",
+          "mapping": "orderOnly",
+          "route": "whenTrue",
+          "to": "52F3A980-C867-4526-A86B-AD5851DF9321"
+        },
+        {
+          "from": "97E65B7F-1BAC-4F7B-A245-4EC3A5FC0EA6",
+          "id": "242DE5AE-C123-4438-8A01-1D817F318EBA",
+          "mapping": "references",
+          "route": "whenFalse",
+          "to": "8E1BF192-5AE4-4E24-B0C7-18163383F10B"
+        }
+      ],
+      "id": "0B4AD896-930C-46FE-BA78-612AB876F97F",
+      "name": "复习摘录与日程标题",
+      "nodes": [
+        {
+          "agentID": "BFD2CB5E-DA76-4B2B-A178-1C522CDE64FF",
+          "arguments": "{}",
+          "id": "495C1D22-C19D-4B4D-816D-A65F31AC46EF",
+          "inputIndices": [
+            1
+          ],
+          "instruction": "",
+          "iterations": 2,
+          "kind": "agent",
+          "name": "从资料摘录",
+          "offerTools": false,
+          "operand": "",
+          "test": "nonempty",
+          "tool": "",
+          "transform": "join",
+          "x": 24,
+          "y": 118
+        },
+        {
+          "arguments": "{}",
+          "id": "55C467DE-8C60-47F6-A8A0-C7877EA81ED3",
+          "inputIndices": [],
+          "instruction": "",
+          "iterations": 2,
+          "kind": "map",
+          "name": "取出原话",
+          "offerTools": false,
+          "operand": "excerpt",
+          "parentID": "495C1D22-C19D-4B4D-816D-A65F31AC46EF",
+          "test": "nonempty",
+          "tool": "",
+          "transform": "jsonField",
+          "x": 318,
+          "y": 118
+        },
+        {
+          "arguments": "{}",
+          "id": "97E65B7F-1BAC-4F7B-A245-4EC3A5FC0EA6",
+          "inputIndices": [],
+          "instruction": "",
+          "iterations": 2,
+          "kind": "condition",
+          "name": "是否提到复习",
+          "offerTools": false,
+          "operand": "复习",
+          "parentID": "55C467DE-8C60-47F6-A8A0-C7877EA81ED3",
+          "test": "contains",
+          "tool": "",
+          "transform": "join",
+          "x": 612,
+          "y": 236
+        },
+        {
+          "agentID": "3BE66DA5-5515-42A6-B2C6-EBD4B1923A9F",
+          "arguments": "{}",
+          "id": "52F3A980-C867-4526-A86B-AD5851DF9321",
+          "inputIndices": [],
+          "instruction": "",
+          "iterations": 2,
+          "kind": "agent",
+          "name": "写成复习标题",
+          "offerTools": false,
+          "operand": "",
+          "parentID": "97E65B7F-1BAC-4F7B-A245-4EC3A5FC0EA6",
+          "requireAllInputs": true,
+          "test": "nonempty",
+          "tool": "",
+          "transform": "join",
+          "x": 927,
+          "y": 28
+        },
+        {
+          "arguments": "{}",
+          "id": "8E1BF192-5AE4-4E24-B0C7-18163383F10B",
+          "inputIndices": [],
+          "instruction": "这段资料没有提到复习。是否确认结束本次整理？",
+          "iterations": 2,
+          "kind": "approval",
+          "name": "缺少复习安排",
+          "offerTools": false,
+          "operand": "",
+          "parentID": "97E65B7F-1BAC-4F7B-A245-4EC3A5FC0EA6",
+          "test": "nonempty",
+          "tool": "",
+          "transform": "join",
+          "x": 927,
+          "y": 256
+        }
+      ],
+      "version": 1
+    }
+  ]
+}

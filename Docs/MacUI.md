@@ -2,6 +2,10 @@
 
 适用环境为 Apple Silicon、macOS 27、Xcode 27 和 macOS 27 SDK。可从开发分支打开共享 Xcode 工程，也可使用仓库根目录的启动脚本。首次体验请选择隔离示例。世界树和超级时间线的常用操作见[四页中文上手指南](LifeOS-0.2-Guide-zh.pdf)。已运行的设备、关键截图和未验证项目见[验收报告](../Reports/Acceptance.md)。设计依据见 [Apple 原生交互研究](Apple.md)。
 
+## 智能体控制中心
+
+用 **⌥⌘3** 打开[智能体控制中心](ControlCenter.md)。单独的“智能体”菜单提供 **⇧⌥⌘A** 新建智能体、**⇧⌥⌘W** 新建工作流、导入定义和 **⌥⌘.** 暂停正在运行的任务。窗口导航独立，多窗口共用同一资料库副本的任务。工作流画布和辅助列表使用同一草稿，键盘与旁白操作见[工作流编辑器](WorkflowEditor.md)。原有资料收集、单次与分组复核仍在原位置。
+
 ## 世界树和超级时间线
 
 从侧栏或“显示”菜单进入。两张图显示同一资料库中可见的当前整件资料。历史版本和固定片段仍在阅读器中核对。图上的位置、缩放和收起状态保存在本机窗口中，另一扇窗口可以独立查看其他位置。
@@ -93,7 +97,7 @@
 
 - 自动探索一次检查至多 2,000 条关系、500 个位置，可调深度为 1 至 100。手动跳转没有这个深度上限。图形是当前邻域中至多五个目标的缩略展示。“不同的目的地”列表支持分页继续，检查器另列同一目标的不同关系。
 - 资料列表按页加载，每次 50 条。显示历史过滤结果时，时间分组仅覆盖已加载页面。画布摆放、分组与排列须明确保存才会进入导出包。窗口草稿留在本机。重新打开内容可恢复固定引用和阅读器外层滚动位置，尚未验证系统文本视图内部滚动、全屏切换或精确焦点的恢复。
-- 主界面支持单次和分组本地复核。设备模型可用性取决于硬件、系统语言和 Apple Intelligence 的设置。当前只读 MCP 命令行限合成资料。没有云端提供商、外发和后台常驻入口。
+- 主界面支持单次和分组本地复核。设备模型可用性取决于硬件、系统语言和 Apple Intelligence 的设置。控制中心可显式选择本机或兼容模型，申请外发时逐次审核。受限 MCP 只读接口见[工具手册](Toolbox.md)。计划需要应用保持运行，退出后没有常驻执行进程。
 
 ## 面向开发者的分层验收
 
@@ -110,10 +114,13 @@ results="$(mktemp -d)"
 xcodebuild test -project LifeOS.xcodeproj -scheme LifeOS \
   -configuration Debug -destination 'platform=macOS,arch=arm64' \
   -parallel-testing-enabled NO -only-testing:LifeOSUITests \
+  -skip-testing:LifeOSUITests/LocalInferenceUITests \
   -resultBundlePath "$results/LifeOS.xcresult"
 xcrun xcresulttool export attachments --path "$results/LifeOS.xcresult" \
   --output-path "$results/attachments"
 ```
+
+常规 Xcode 测试不启动额外服务。要连同受限模型发现的端到端测试一起执行，使用新的结果目录，在仓库根目录单独运行 `python3 -B Tools/test_mac_ui.py "$results/DerivedData" "$results/UI.xcresult"`。测试宿主只在随机本机回环端口接受合成模型发现请求。用户拒绝请求前不得有连接，批准后取消第一条请求，再批准第二条。未给已签名的应用增加服务器权限。真实生成和文件保存的单独入口见[模型验收](Agent.md)。
 
 [原生测试](../Tests/MacUITests/LifeOSUITests.swift)通过 `XCUIApplication` 启动已打包应用。界面固定为英文和美国地区，示例资料保持中文。测试检查第二句的播放区间、PDF 第 2 页、三项收集顺序、逐项批准、本地草稿和从引用返回原音。窗口附件按操作顺序命名。它检查播放器已就绪和所选时间显示，无法替代人工监听音频、核对高亮矩形、输入法、VoiceOver 或真实模型复核。只有通过的测试结果和实际导出的附件可作为运行证据。
 

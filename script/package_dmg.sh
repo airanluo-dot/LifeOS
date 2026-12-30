@@ -32,11 +32,10 @@ if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
   copy="$work/Applications/LifeOS.app"
   /usr/bin/open -n "$copy" --args -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
   sleep 5
-  pid="$(pgrep -x LifeOS | head -n 1)"
+  pid="$(xcrun swift script/application.swift verify "$copy")"
   ps -p "$pid" -o command= | grep -F "$copy/Contents/MacOS/LifeOS"
   xcrun swift script/window.swift "$pid" "$RUNNER_TEMP/Windows/Installed.png"
-  kill -TERM "$pid"
-  sleep 2
+  xcrun swift script/application.swift quit "$copy"
 fi
 mv -f "$work/$name" "dist/$name"
 (cd dist && shasum -a 256 "$name" | tee "$name.sha256")

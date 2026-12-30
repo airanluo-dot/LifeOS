@@ -17,6 +17,7 @@ func json(_ value: some Encodable) throws {
 @main
 enum Tool {
     static let usage = """
+    lifeos --version
     lifeos sample NEW_DIRECTORY
     lifeos check LIBRARY.sqlite
     lifeos repair-index LIBRARY.sqlite NEW_RECOVERY_DIRECTORY
@@ -29,12 +30,15 @@ enum Tool {
     lifeos profile-migration SYNTHETIC_COPY.sqlite
     lifeos crash-test
     lifeos mcp-sample
+    lifeos control help
     """
     static func main() async {
         let args = Array(CommandLine.arguments.dropFirst())
         do {
             let url: (String) -> URL = { URL(fileURLWithPath: $0) }
             switch (args.first, args.count) {
+            case ("--version", 1): print("LifeOS 0.3.0")
+            case ("control", _): try await ControlCommand.execute(Array(args.dropFirst()))
             case ("sample", 2): try await Acceptance.run(at: url(args[1]))
             case ("check", 2):
                 let report = try await Library(inspecting: url(args[1])).check()
@@ -77,7 +81,12 @@ enum Tool {
         } catch {
             let message: String
             switch error {
-            case ToolFailure.usage: message = usage
+            case ToolFailure.usage: message = args.first == "control" ? ControlCommand.help : usage
+            case let issue as ControlFailure: message = issue.rawValue
+            case let issue as ToolboxError: message = issue.rawValue
+            case let issue as ExchangeError: message = issue.rawValue
+            case let issue as ModelError: message = issue.code
+            case let issue as KnowledgeError: message = issue.rawValue
             case ToolFailure.assertion(let operation): message = "Failed check: \(operation)"
             case let issue as LibraryError: message = issue.rawValue
             case let issue as StoreFailure: message = issue.description

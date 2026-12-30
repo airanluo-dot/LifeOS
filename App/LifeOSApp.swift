@@ -1,8 +1,28 @@
 import AppKit
 import SwiftUI
 
+/// Give active schedulers a chance to journal interruption before a normal
+/// Quit. A crash still relies on the reserved receipts and explicit recovery.
+@MainActor
+final class LifeOSApplicationDelegate: NSObject, NSApplicationDelegate {
+    weak var shelf: LibraryShelf?
+    private var terminating = false
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard !terminating else { return .terminateLater }
+        guard let hosts = shelf?.openControlSessions, !hosts.isEmpty else { return .terminateNow }
+        terminating = true
+        Task { @MainActor in
+            for host in hosts { await host.shutdown() }
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+}
+
 @main
 struct LifeOSApp: App {
+    @NSApplicationDelegateAdaptor(LifeOSApplicationDelegate.self) private var delegate
     @State private var shelf = LibraryShelf()
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openWindow) private var openWindow
@@ -17,6 +37,7 @@ struct LifeOSApp: App {
         .onChange(of: scenePhase, initial: true) { _, phase in
             // Restoration can yield no visible scene after a force quit. Give AppKit the first
             // opportunity, then ask the original WindowGroup to open once on initial activation.
+            delegate.shelf = shelf
             guard phase == .active, !checkedLaunch else { return }
             checkedLaunch = true
             Task { @MainActor in

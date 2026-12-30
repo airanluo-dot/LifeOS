@@ -101,11 +101,11 @@ extension Library {
     }
 
     /// Both historical restrictions and later exclusions apply. Derived content inherits source restrictions.
-    private func eligible(_ record: Record) throws -> Bool {
+    func eligible(_ record: Record, spaces: Set<Space>? = nil) throws -> Bool {
         var pending = [record.ref], scheduled: Set<UUID> = [record.revision]
         while let ref = pending.popLast() {
             let next = ref == record.ref ? record : try fetch(ref)
-            if next.space == .restricted || next.content.excluded { return false }
+            if next.space == .restricted || next.content.excluded || spaces?.contains(next.space) == false { return false }
             let live = try fetch(next.ref.latest)
             if live.content.excluded || live.space == .restricted { return false }
             // Containment is an owner-side placement, never a grant to read the children.
@@ -119,13 +119,13 @@ extension Library {
         return true
     }
 
-    func project(_ ref: Reference, as access: Access) throws -> Excerpt {
+    func project(_ ref: Reference, as access: Access, spaces: Set<Space>? = nil) throws -> Excerpt {
         let record: Record
         switch access {
         case .owner: record = try fetch(ref)
         case let .selection(allowed):
             guard ref.revision != nil, allowed.contains(ref), let visible = try? fetch(ref),
-                visible.kind != "folder", (try? eligible(visible)) == true else { throw LibraryError.unavailable }
+                visible.kind != "folder", (try? eligible(visible, spaces: spaces)) == true else { throw LibraryError.unavailable }
             record = visible
         }
         if record.content.deleted { throw LibraryError.deleted }

@@ -1,0 +1,1 @@
+{"confirmedDeliveries": 2, "crossCopyRejections": 2, "duplicates": 0, "httpSink": "loopback", "interruption": "SIGKILL", "modelResults": 0, "networkTriggers": 1, "requestsReceived": 2, "restoredCopies": 2, "timedRuns": 1}

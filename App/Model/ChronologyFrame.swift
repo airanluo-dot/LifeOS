@@ -60,6 +60,12 @@ struct ChronologyFrame: Sendable {
     fileprivate(set) var hiddenRight = 0
     fileprivate(set) var hiddenAbove = 0
     fileprivate(set) var hiddenBelow = 0
+
+    fileprivate init(geometry: ChronologyGeometry, totalCount: Int) {
+        self.geometry = geometry
+        self.totalCount = totalCount
+    }
+
     var visibleCandidates: Int { totalCount - hiddenAbove - hiddenBelow }
     var isTruncated: Bool { nodes.count < totalCount }
     var axisX: CGFloat { CGFloat(geometry.axisX) }

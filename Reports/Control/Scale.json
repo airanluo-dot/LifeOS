@@ -1,0 +1,48 @@
+{
+  "platform": "Debian 13 x86_64",
+  "swift": "6.2.3",
+  "configuration": "debug",
+  "activeCompilation": true,
+  "measurements": [
+    {
+      "fixture": "synthetic",
+      "cliSHA256": "3fe24b7b4deae98307ba1a82b464ce0b277f6f552143dd69d3017f03f77e2fdd",
+      "nodes": 24,
+      "concurrencyLimit": 4,
+      "outputs": 24,
+      "modelCalls": 0,
+      "toolCalls": 0,
+      "pageCount": 12,
+      "integrityIssues": 0,
+      "sqliteBytes": 2850816,
+      "zipBytes": 7986,
+      "seconds": {
+        "setup": 0.9376,
+        "execute": 2.4336,
+        "firstPage": 0.2883,
+        "continuationAndArchive": 0.3393,
+        "integrity": 0.6076
+      }
+    },
+    {
+      "fixture": "synthetic",
+      "cliSHA256": "3fe24b7b4deae98307ba1a82b464ce0b277f6f552143dd69d3017f03f77e2fdd",
+      "nodes": 128,
+      "concurrencyLimit": 8,
+      "outputs": 128,
+      "modelCalls": 0,
+      "toolCalls": 0,
+      "pageCount": 12,
+      "integrityIssues": 0,
+      "sqliteBytes": 64192512,
+      "zipBytes": 54877,
+      "seconds": {
+        "setup": 1.0514,
+        "execute": 39.4127,
+        "firstPage": 0.884,
+        "continuationAndArchive": 1.0909,
+        "integrity": 9.827
+      }
+    }
+  ]
+}

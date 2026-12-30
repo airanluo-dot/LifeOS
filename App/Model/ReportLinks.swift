@@ -5,7 +5,7 @@ import LifeCore
 enum ReportLinks {
     static func body(_ record: Record) -> AttributedString {
         let text = record.content.text
-        guard ["review", "artifact"].contains(record.kind), record.author == "agent.local",
+        guard ["review", "artifact"].contains(record.kind), ["agent.local", "agent.control"].contains(record.author),
               !record.content.links.isEmpty, text.utf8.count <= 512 * 1_024,
               let expression = try? NSRegularExpression(pattern: #"\[([1-9][0-9]{0,4})\]"#)
         else { return AttributedString(text) }

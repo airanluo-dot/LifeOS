@@ -7,8 +7,14 @@ public struct ReviewInput: Sendable, Codable, Equatable {
     public let kind: String
     public let text: String
 
+    public init(index: Int, kind: String, text: String) {
+        self.index = index
+        self.kind = kind
+        self.text = text
+    }
+
     var isClaim: Bool { ["claim", "memory", "artifact"].contains(kind) }
-    var isSource: Bool { !isClaim && !["review", "run"].contains(kind) }
+    var isSource: Bool { !isClaim && !["review", "run", "org.lifeos.control.result"].contains(kind) }
 }
 
 public struct ModelFinding: Sendable, Codable, Equatable {
@@ -75,6 +81,14 @@ enum ReviewPrompt {
         // Keep template delimiters within quoted data, even with a tokenizing adapter.
         return json.replacingOccurrences(of: "<", with: "\\u003c")
             .replacingOccurrences(of: ">", with: "\\u003e")
+    }
+
+    static func validateQuotes(_ findings: [ModelFinding], inputs: [ReviewInput]) throws {
+        let originals = inputs.filter(\.isSource)
+        guard !originals.isEmpty, findings.count == originals.count, zip(originals, findings).allSatisfy({ source, row in
+            row.citations == [source.index] && !row.statement.isEmpty &&
+                source.text.range(of: row.statement, options: .literal) != nil
+        }) else { throw ReviewError.invalidResponse }
     }
 
     static func validate(_ findings: [ModelFinding], inputs: [ReviewInput]) throws {

@@ -13,7 +13,7 @@ public enum ScopedReadTool: String, Sendable, CaseIterable {
     case evidence = "lifeos_evidence"
 }
 
-private typealias Fields = [String: Any]
+typealias ToolFields = [String: Any]
 
 private enum RPCIssue: Error {
     case parse, request, params, method, unavailable, arguments, cursor, quota, timeout, closed, version(String)
@@ -26,7 +26,7 @@ private enum RequestID: Hashable, Sendable {
         if let text = value as? String, !text.isEmpty, text.utf8.count <= 128,
            text.rangeOfCharacter(from: .controlCharacters) == nil {
             self = .string(text)
-        } else if let n = Frame.integer(value), (-9_007_199_254_740_991...9_007_199_254_740_991).contains(n) {
+        } else if let n = MCPFrame.integer(value), (-9_007_199_254_740_991...9_007_199_254_740_991).contains(n) {
             self = .number(n)
         } else { return nil }
     }
@@ -37,7 +37,7 @@ private enum RequestID: Hashable, Sendable {
     }
 }
 
-private enum Frame {
+enum MCPFrame {
     static func integer(_ raw: Any?) -> Int? {
         guard let n = raw as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
               !["f", "d"].contains(String(cString: n.objCType)) else { return nil }
@@ -46,8 +46,9 @@ private enum Frame {
 
     /// Reject duplicate keys (including escaped spellings), excessive depth and trailing
     /// commas before Foundation can choose one interpretation of an ambiguous request.
-    static func decode(_ bytes: Data) throws -> Fields {
-        guard !bytes.isEmpty, bytes.count <= ScopedToolSession.maximumFrameBytes,
+    static func decode(_ bytes: Data, maxBytes: Int = ScopedToolSession.maximumFrameBytes,
+                       maxKeys: Int = 512) throws -> ToolFields {
+        guard !bytes.isEmpty, bytes.count <= maxBytes,
               !bytes.contains(0), String(data: bytes, encoding: .utf8) != nil else { throw RPCIssue.parse }
         let b = Array(bytes)
         var frames = [Set<String>](), i = 0, keys = 0, previous: UInt8 = 0
@@ -69,7 +70,7 @@ private enum Frame {
                 while after < b.count, space.contains(b[after]) { after += 1 }
                 if after < b.count, b[after] == 58 {
                     keys += 1
-                    guard keys <= 512, i - start <= 512, !frames.isEmpty,
+                    guard keys <= maxKeys, i - start <= 512, !frames.isEmpty,
                           let key = try? JSONDecoder().decode(String.self, from: Data(b[start...i])),
                           frames[frames.count - 1].insert(key).inserted else { throw RPCIssue.parse }
                 }
@@ -80,11 +81,11 @@ private enum Frame {
         }
         guard frames.isEmpty, let json = try? JSONSerialization.jsonObject(with: bytes, options: .fragmentsAllowed)
         else { throw RPCIssue.parse }
-        guard let object = json as? Fields else { throw RPCIssue.request }
+        guard let object = json as? ToolFields else { throw RPCIssue.request }
         return object
     }
 
-    static func encode(_ value: Fields) -> Data {
+    static func encode(_ value: ToolFields) -> Data {
         // All values below are built from finite primitives, strings, arrays and objects.
         (try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .withoutEscapingSlashes]))
             ?? Data(#"{"jsonrpc":"2.0","id":null,"error":{"code":-32603,"message":"Encoding error"}}"#.utf8)
@@ -96,7 +97,7 @@ private extension Dictionary where Key == String, Value == Any {
 
     func bounded(_ key: String, _ range: ClosedRange<Int>, default fallback: Int) throws -> Int {
         guard let raw = self[key] else { return fallback }
-        guard let value = Frame.integer(raw), range.contains(value) else { throw RPCIssue.arguments }
+        guard let value = MCPFrame.integer(raw), range.contains(value) else { throw RPCIssue.arguments }
         return value
     }
 
@@ -114,49 +115,6 @@ private extension Dictionary where Key == String, Value == Any {
         case "either": return .either
         default: throw RPCIssue.arguments
         }
-    }
-}
-
-private extension ScopedReadTool {
-    var definition: Fields {
-        let reference: Fields = ["type": "string", "format": "uri", "maxLength": 512,
-                                 "description": "A granted, revision-pinned lifeos URL."]
-        let direction: Fields = ["type": "string", "enum": ["incoming", "outgoing", "either"]]
-        let offset: Fields = ["type": "string", "format": "uuid"]
-        let limit: Fields = ["type": "integer", "minimum": 1, "maximum": 16]
-        let kind: Fields = ["type": "string", "minLength": 1, "maxLength": 160]
-        var required = ["ref"]
-        var fields: Fields = ["ref": reference]
-        let description: String
-        switch self {
-        case .locate: description = "Resolve a pinned item or fragment inside the grant. No automatic relocation."
-        case .read: description = "Return exactly the authorized text, never an original file or surrounding text."
-        case .search:
-            description = "Search approved text in grant order. Pass an empty query to list it. Repeat arguments with nextCursor as cursor."
-            fields = ["query": ["type": "string", "maxLength": 512], "kind": kind, "limit": limit, "cursor": offset]
-            required = ["query"]
-        case .neighbors:
-            description = "Return explicitly granted relations and their original direction. Both endpoints must be granted."
-            fields["direction"] = direction
-        case .explore:
-            description = "Bounded breadth-first exploration. Repeat arguments with nextCursor as cursor. A target asks for a path."
-            fields["direction"] = direction
-            fields["target"] = reference
-            fields["depth"] = ["type": "integer", "minimum": 1, "maximum": 8]
-            fields["limit"] = limit
-            fields["cursor"] = offset
-            fields["kinds"] = ["type": "array", "items": kind, "maxItems": 8, "uniqueItems": true]
-        case .evidence:
-            description = "Trace visible sources, counterevidence and gaps. This does not establish factual truth."
-            fields["budget"] = ["type": "integer", "minimum": 1, "maximum": 128]
-        }
-        let schema: Fields = [
-            "type": "object", "properties": fields, "required": required, "additionalProperties": false
-        ]
-        return [
-            "name": rawValue, "description": description, "inputSchema": schema,
-            "annotations": ["readOnlyHint": true, "destructiveHint": false, "openWorldHint": false]
-        ]
     }
 }
 
@@ -187,6 +145,7 @@ public actor ScopedToolSession {
         case search(Search, matches: [Reference]?, offset: Int)
         case explore(GraphQuery, limit: Int, cursor: UUID?)
         case evidence(Reference, budget: Int)
+        case transform(Reference, tool: ToolDefinition, query: String?)
         var coreCursor: UUID? {
             if case .explore(_, _, let cursor) = self { return cursor }
             return nil
@@ -205,6 +164,7 @@ public actor ScopedToolSession {
     }
     private enum Output: Sendable {
         case located(Excerpt), excerpt(Excerpt), relations([Neighbor])
+        case transformed(Reference, ToolboxTransform)
         case search([Match], Page?), graph(GraphPage, Page?), evidence(EvidenceReport)
 
         var next: Page? {
@@ -217,6 +177,8 @@ public actor ScopedToolSession {
 
     private let library: Library
     private let tools: Set<ScopedReadTool>
+    private let extensions: [ToolDefinition]
+    private let catalog: CommitConstraints
     private let deadline: ContinuousClock.Instant
     private let expiry: Date
     private var inputs: [Reference]
@@ -227,19 +189,32 @@ public actor ScopedToolSession {
     private var used = Set<RequestID>()
     private var pages = [UUID: Page]()
     private var jobs = [RequestID: Task<Output, Error>]()
+    private var running = [RequestID: String]()
     private var cancelled = Set<RequestID>()
 
     public init(library: Library, inputs: [Reference],
                 tools: Set<ScopedReadTool> = Set(ScopedReadTool.allCases),
                 maxCalls: Int = 64, maxBytes: Int = 1_048_576, validFor: TimeInterval = 600) throws {
+        try self.init(library: library, inputs: inputs, tools: tools, extensions: [],
+                      maxCalls: maxCalls, maxBytes: maxBytes, validFor: validFor)
+    }
+
+    init(library: Library, inputs: [Reference], tools: Set<ScopedReadTool>, extensions: [ToolDefinition],
+         maxCalls: Int, maxBytes: Int, validFor: TimeInterval,
+         catalog: CommitConstraints = CommitConstraints()) throws {
         guard (1...64).contains(inputs.count), Set(inputs).count == inputs.count,
               inputs.allSatisfy({ $0.library == library.id && $0.revision != nil }),
-              !tools.isEmpty else { throw ReviewError.invalidScope }
+              (!tools.isEmpty || !extensions.isEmpty), extensions.count <= 32,
+              extensions.allSatisfy({ !$0.isBuiltin && $0.enabled && $0.generation != nil }),
+              Set(extensions.map(\.id)).count == extensions.count else { throw ReviewError.invalidScope }
+        for tool in extensions { try tool.validate() }
         guard (1...512).contains(maxCalls), (1...8_388_608).contains(maxBytes),
               validFor.isFinite, validFor > 0, validFor <= 3_600 else { throw ReviewError.overBudget }
         self.library = library
         self.inputs = inputs
         self.tools = tools
+        self.extensions = extensions
+        self.catalog = catalog
         remainingCalls = maxCalls
         remainingBytes = maxBytes
         deadline = .now.advanced(by: .seconds(validFor))
@@ -250,6 +225,11 @@ public actor ScopedToolSession {
 
     /// Operational count for the trusted host, never exposed over the protocol.
     public var activeRequestCount: Int { jobs.count }
+
+    var usage: ToolSessionUsage {
+        ToolSessionUsage(activeTools: running.values.sorted(), remainingCalls: remainingCalls,
+                         remainingBytes: remainingBytes, expires: expiry, closed: expired || phase == .closed)
+    }
 
     public func revoke() async {
         phase = .closed
@@ -264,14 +244,14 @@ public actor ScopedToolSession {
     /// One UTF-8 JSON-RPC frame per call. A notification or cancelled request returns nil.
     /// A host that supports mid-call cancellation must deliver notifications concurrently.
     public func handle(_ frame: Data) async -> Data? {
-        let envelope: Fields
-        do { envelope = try Frame.decode(frame) }
+        let envelope: ToolFields
+        do { envelope = try MCPFrame.decode(frame) }
         catch { return failure(error, id: nil) }
         let rawID = envelope["id"]
         let id = RequestID(rawID)
         if rawID == nil, envelope["jsonrpc"] as? String == "2.0", let method = envelope["method"] as? String {
             if phase != .closed, envelope.only(["jsonrpc", "method", "params"]),
-               let parameters = (envelope["params"] ?? Fields()) as? Fields {
+               let parameters = (envelope["params"] ?? ToolFields()) as? ToolFields {
                 notification(method, parameters)
             }
             return nil
@@ -293,30 +273,44 @@ public actor ScopedToolSession {
             used.insert(id)
         }
         do {
-            guard var params = (envelope["params"] ?? Fields()) as? Fields else { throw RPCIssue.params }
+            guard var params = (envelope["params"] ?? ToolFields()) as? ToolFields else { throw RPCIssue.params }
             if method == "initialize" { return try initialize(params, id: id) }
-            guard let meta = (params.removeValue(forKey: "_meta") ?? Fields()) as? Fields else {
+            guard let meta = (params.removeValue(forKey: "_meta") ?? ToolFields()) as? ToolFields else {
                 throw RPCIssue.params
             }
             try checkVersion(meta)
             switch method {
             case "server/discover" where phase == .modern:
                 guard params.isEmpty else { throw RPCIssue.params }
-                return success(["supportedVersions": Self.versions, "capabilities": ["tools": Fields()]], id: id, cache: true)
+                return success(["supportedVersions": Self.versions, "capabilities": ["tools": ToolFields()]], id: id, cache: true)
             case "ping" where phase == .legacy:
                 guard params.isEmpty else { throw RPCIssue.params }
                 return success([:], id: id)
             case "tools/list":
                 guard params.isEmpty else { throw RPCIssue.params } // All tools fit on one page.
-                let definitions = ScopedReadTool.allCases.filter(tools.contains).map(\.definition)
-                return success(["tools": definitions], id: id, cache: true)
+                let definitions = ScopedReadTool.allCases.filter(tools.contains).map(ToolDefinition.builtin) + extensions
+                return success(["tools": definitions.map { $0.rpcDescription() }], id: id, cache: true)
             case "tools/call":
                 guard params.only(["name", "arguments"]), let name = params["name"] as? String,
-                      let tool = ScopedReadTool(rawValue: name), tools.contains(tool),
-                      let args = (params["arguments"] ?? Fields()) as? Fields else { throw RPCIssue.params }
+                      let args = (params["arguments"] ?? ToolFields()) as? ToolFields else { throw RPCIssue.params }
+                let builtin = ScopedReadTool(rawValue: name)
+                let addon = extensions.first { $0.id == name }
+                guard builtin.map(tools.contains) == true || addon != nil else { throw RPCIssue.params }
                 guard remainingCalls > 0, remainingBytes > 0, jobs.count < 4 else { throw RPCIssue.quota }
                 remainingCalls -= 1
-                let command = try parse(tool, args)
+                let command: Command
+                if let builtin {
+                    command = try parse(builtin, args)
+                } else if let addon {
+                    let requiresQuery = addon.action != .headings
+                    guard args.only(requiresQuery ? ["ref", "query"] : ["ref"]),
+                          case .read(let ref) = try parse(.read, ["ref": args["ref"] as Any])
+                    else { throw RPCIssue.arguments }
+                    let query = requiresQuery ? try args.string("query", maximum: 512) : nil
+                    command = .transform(ref, tool: addon, query: query)
+                } else { throw RPCIssue.params }
+                running[id] = name
+                defer { running[id] = nil }
                 return await run(command, id: id)
             default:
                 throw RPCIssue.method
@@ -324,9 +318,9 @@ public actor ScopedToolSession {
         } catch { return failure(error, id: id) }
     }
 
-    private func notification(_ method: String, _ params: Fields) {
+    private func notification(_ method: String, _ params: ToolFields) {
         if method == "notifications/initialized", phase == .handshake, params.only(["_meta"]),
-           params["_meta"] == nil || params["_meta"] is Fields {
+           params["_meta"] == nil || params["_meta"] is ToolFields {
             phase = .legacy
         } else if method == "notifications/cancelled", params.only(["requestId", "reason", "_meta"]),
                   params["reason"] == nil || params["reason"] is String,
@@ -336,13 +330,13 @@ public actor ScopedToolSession {
         }
     }
 
-    private func initialize(_ params: Fields, id: RequestID) throws -> Data {
+    private func initialize(_ params: ToolFields, id: RequestID) throws -> Data {
         guard phase == .initial, params.only(["protocolVersion", "capabilities", "clientInfo", "_meta"]),
               let version = params["protocolVersion"] as? String,
               version.utf8.count == 10,
               version.range(of: #"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"#, options: .regularExpression) != nil,
               validCapabilities(params["capabilities"]), validClient(params["clientInfo"]),
-              params["_meta"] == nil || params["_meta"] is Fields else { throw RPCIssue.params }
+              params["_meta"] == nil || params["_meta"] is ToolFields else { throw RPCIssue.params }
         // The legacy lifecycle requires offering a supported alternative for older revisions.
         phase = .handshake
         return success([
@@ -353,20 +347,20 @@ public actor ScopedToolSession {
     }
 
     private func validClient(_ raw: Any?) -> Bool {
-        guard let info = raw as? Fields, let name = info["name"] as? String, !name.isEmpty,
+        guard let info = raw as? ToolFields, let name = info["name"] as? String, !name.isEmpty,
               name.utf8.count <= 128, let version = info["version"] as? String,
               !version.isEmpty, version.utf8.count <= 128,
               info.only(["name", "version", "title", "description", "icons", "websiteUrl"]) else { return false }
         return ["title", "description", "websiteUrl"].allSatisfy { info[$0] == nil || info[$0] is String }
-            && (info["icons"] == nil || info["icons"] is [Fields])
+            && (info["icons"] == nil || info["icons"] is [ToolFields])
     }
 
     private func validCapabilities(_ raw: Any?) -> Bool {
-        guard let capabilities = raw as? Fields else { return false }
-        return capabilities.values.allSatisfy { $0 is Fields }
+        guard let capabilities = raw as? ToolFields else { return false }
+        return capabilities.values.allSatisfy { $0 is ToolFields }
     }
 
-    private func checkVersion(_ meta: Fields) throws {
+    private func checkVersion(_ meta: ToolFields) throws {
         let prefix = Self.prefix
         if phase == .legacy {
             guard meta[prefix + "protocolVersion"] == nil, meta[prefix + "clientCapabilities"] == nil
@@ -385,7 +379,7 @@ public actor ScopedToolSession {
         phase = .modern
     }
 
-    private func parse(_ tool: ScopedReadTool, _ args: Fields) throws -> Command {
+    private func parse(_ tool: ScopedReadTool, _ args: ToolFields) throws -> Command {
         func ref(_ key: String = "ref") throws -> Reference {
             let raw = try args.string(key, maximum: 512)
             guard let url = URL(string: raw), let ref = try? Reference(url: url), ref.revision != nil else {
@@ -444,8 +438,8 @@ public actor ScopedToolSession {
     }
 
     private func run(_ command: Command, id: RequestID) async -> Data? {
-        let library = library, inputs = inputs
-        let job = Task { try await Self.execute(command, in: library, inputs: inputs) }
+        let library = library, inputs = inputs, catalog = catalog
+        let job = Task { try await Self.execute(command, in: library, inputs: inputs, catalog: catalog) }
         jobs[id] = job
         let until = min(deadline, .now.advanced(by: .seconds(3)))
         let timer = Task {
@@ -488,7 +482,8 @@ public actor ScopedToolSession {
         }
     }
 
-    private static func execute(_ command: Command, in library: Library, inputs: [Reference]) async throws -> Output {
+    private static func execute(_ command: Command, in library: Library, inputs: [Reference],
+                                catalog: CommitConstraints) async throws -> Output {
         let access = Access.selection(inputs)
         let output: Output
         var verify = Set<Reference>()
@@ -505,6 +500,11 @@ public actor ScopedToolSession {
             let item = try await library.excerpt(reference, as: access)
             guard item.text.utf8.count <= 32_768 else { throw RPCIssue.quota }
             output = .excerpt(item)
+        case let .transform(reference, tool, query):
+            verify.insert(reference)
+            let item = try await library.excerpt(reference, as: access)
+            guard item.text.utf8.count <= 32_768 else { throw RPCIssue.quota }
+            output = .transformed(reference, try ToolboxTransform.run(tool, on: item.text, query: query))
         case let .neighbors(reference, direction):
             let relations = try await library.neighbors(reference, as: access)
             func matches(_ endpoint: Reference) -> Bool {
@@ -557,11 +557,18 @@ public actor ScopedToolSession {
             output = .evidence(report)
         }
         do {
-            for ref in verify {
-                try Task.checkCancellation()
-                guard inputs.contains(ref) else { throw RPCIssue.unavailable }
-                _ = try await library.excerpt(ref, as: access)
-            }
+            // A search or graph response can span several reads. Check all
+            // participating pins and the reviewed catalog in one read snapshot
+            // before publishing. Unrelated hidden entries stay indistinguishable
+            // from missing entries and cannot prevent a valid single-item read.
+            try Task.checkCancellation()
+            let included = inputs.filter(verify.contains)
+            guard included.count == verify.count else { throw RPCIssue.unavailable }
+            let scope = ScopedSelection(included, spaces: [.study, .work, .personal])
+            do {
+                try await library.checkConstraints(CommitConstraints(
+                    current: catalog.current, selections: catalog.selections + [scope], absent: catalog.absent))
+            } catch LibraryError.conflict { throw RPCIssue.closed }
             try Task.checkCancellation()
             return output
         } catch {
@@ -570,8 +577,8 @@ public actor ScopedToolSession {
         }
     }
 
-    private func payload(_ output: Output) throws -> Fields {
-        func edge(_ item: Neighbor) throws -> Fields {
+    private func payload(_ output: Output) throws -> ToolFields {
+        func edge(_ item: Neighbor) throws -> ToolFields {
             guard item.edge.kind.utf8.count <= 160, item.edge.status.utf8.count <= 160 else { throw RPCIssue.quota }
             return [
                 "ref": item.relation.url.absoluteString, "from": item.edge.from.url.absoluteString,
@@ -579,7 +586,7 @@ public actor ScopedToolSession {
                 "verification": item.edge.status, "reversed": item.reversed
             ]
         }
-        func hop(_ item: GraphHop) throws -> Fields {
+        func hop(_ item: GraphHop) throws -> ToolFields {
             try edge(Neighbor(relation: item.relation, edge: item.edge, reversed: item.reversed))
         }
         func links(_ refs: [Reference]) -> [String] { refs.map { $0.url.absoluteString } }
@@ -588,11 +595,20 @@ public actor ScopedToolSession {
             return ["status": "exact", "ref": result.ref.url.absoluteString, "kind": result.kind]
         case .excerpt(let result):
             return ["status": "exact", "ref": result.ref.url.absoluteString, "kind": result.kind, "text": result.text]
+        case .transformed(let ref, let result):
+            var fields: ToolFields = ["status": "exact", "ref": ref.url.absoluteString]
+            switch result {
+            case let .lines(values, truncated):
+                fields["matches"] = values
+                fields["truncated"] = truncated
+            case let .count(total): fields["count"] = total
+            }
+            return fields
         case .relations(let hops):
             return ["status": "exhausted", "items": try hops.map(edge)]
         case let .search(matches, next):
-            let items: [Fields] = matches.map { hit in
-                var item: Fields = ["ref": hit.ref.url.absoluteString, "kind": hit.kind]
+            let items: [ToolFields] = matches.map { hit in
+                var item: ToolFields = ["ref": hit.ref.url.absoluteString, "kind": hit.kind]
                 if tools.contains(.read) {
                     item["text"] = hit.preview
                     item["textTruncated"] = hit.truncated
@@ -609,7 +625,7 @@ public actor ScopedToolSession {
             case .edgeLimit: "edgeLimit"
             case .found: "found"
             }
-            var result: Fields = [
+            var result: ToolFields = [
                 "status": status, "hops": try graph.hops.map(hop),
                 "inspected": graph.inspected, "visited": graph.visited, "depthBoundary": graph.depthBoundary
             ]
@@ -625,7 +641,7 @@ public actor ScopedToolSession {
         }
     }
 
-    private func success(_ body: Fields, id: RequestID, cache: Bool = false) -> Data {
+    private func success(_ body: ToolFields, id: RequestID, cache: Bool = false) -> Data {
         var result = body
         if phase == .modern {
             result["resultType"] = "complete"
@@ -635,19 +651,19 @@ public actor ScopedToolSession {
                 result["cacheScope"] = "private"
             }
         }
-        return Frame.encode(["jsonrpc": "2.0", "id": id.json, "result": result])
+        return MCPFrame.encode(["jsonrpc": "2.0", "id": id.json, "result": result])
     }
 
-    private func toolResponse(_ body: Fields, id: RequestID, isError: Bool) -> Data {
+    private func toolResponse(_ body: ToolFields, id: RequestID, isError: Bool) -> Data {
         success(["structuredContent": body, "isError": isError,
-                 "content": [["type": "text", "text": String(decoding: Frame.encode(body), as: UTF8.self)]]], id: id)
+                 "content": [["type": "text", "text": String(decoding: MCPFrame.encode(body), as: UTF8.self)]]], id: id)
     }
 
     private func failure(_ error: Error, id: RequestID?) -> Data {
-        func rpc(_ code: Int, _ message: String, data: Fields? = nil) -> Data {
-            var detail: Fields = ["code": code, "message": message]
+        func rpc(_ code: Int, _ message: String, data: ToolFields? = nil) -> Data {
+            var detail: ToolFields = ["code": code, "message": message]
             if let data { detail["data"] = data }
-            return Frame.encode(["jsonrpc": "2.0", "id": id?.json ?? NSNull(), "error": detail])
+            return MCPFrame.encode(["jsonrpc": "2.0", "id": id?.json ?? NSNull(), "error": detail])
         }
         func tool(_ code: String) -> Data {
             guard let id else { return rpc(-32600, "Invalid request") }

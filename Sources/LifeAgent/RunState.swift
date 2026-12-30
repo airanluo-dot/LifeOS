@@ -50,9 +50,11 @@ final class ReviewPermit: Sendable {
     private let expires: Date
     private let deadline: ContinuousClock.Instant
     private let parent: ReviewPermit?
+    private let wake: ControlWakeGuard?
 
-    init(expires: Date, parent: ReviewPermit? = nil) {
+    init(expires: Date, parent: ReviewPermit? = nil, wake: ControlWakeGuard? = nil) {
         self.parent = parent
+        self.wake = wake
         self.expires = expires
         let local = ContinuousClock.now.advanced(by: .seconds(expires.timeIntervalSinceNow))
         deadline = min(local, parent?.deadline ?? local)
@@ -73,7 +75,7 @@ final class ReviewPermit: Sendable {
 
     func check(seal: Bool = false) throws {
         try phase.withLock { state in
-            guard state == .valid, !Task.isCancelled else { throw ReviewError.revoked }
+            guard state == .valid, !Task.isCancelled, wake?.valid != false else { throw ReviewError.revoked }
             try parent?.check()
             guard Date.now < expires, .now < deadline else { throw ReviewError.expired }
             if seal { state = .committing }

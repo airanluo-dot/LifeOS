@@ -1,0 +1,48 @@
+{
+  "agents": 2,
+  "attempts": 2,
+  "binarySHA256": "1d6c2b2883a87e9c7e201f4b42d26ebe62884f49013ac1e38d8a01d83fe0c00d",
+  "checkpoints": 21,
+  "cliSHA256": "95b57b2c3862b3b0ce53b1433e0bb586e2695fe0a63095741e09e6a75b6ac053",
+  "declinedGate": "cancelled before organization",
+  "externalCalls": 0,
+  "fixture": "synthetic",
+  "formats": [
+    "json",
+    "yaml",
+    "md",
+    "csv",
+    "zip"
+  ],
+  "historyPages": 2,
+  "pagedHistory": {
+    "cliSHA256": "3fe24b7b4deae98307ba1a82b464ce0b277f6f552143dd69d3017f03f77e2fdd",
+    "limits": [
+      1,
+      12,
+      1000
+    ],
+    "matchedFullHistory": true,
+    "pageSizes": [
+      1,
+      12,
+      8
+    ],
+    "rejectedLimits": 2
+  },
+  "receipts": {
+    "comparison": 2,
+    "human": 1,
+    "organization": 1,
+    "tool": 1
+  },
+  "state": "completed",
+  "steps": 5,
+  "tests": {
+    "cliInterop": 3,
+    "expectedRejections": 5,
+    "independentChecks": 5,
+    "interactivePrompts": 3,
+    "ok": 8
+  }
+}

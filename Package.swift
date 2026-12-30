@@ -27,8 +27,9 @@ let package = Package(
     ],
     targets: [
         .systemLibrary(name: "CSQLite", pkgConfig: "sqlite3", providers: [.apt(["libsqlite3-dev"])]),
+        .systemLibrary(name: "CZlib", pkgConfig: "zlib", providers: [.apt(["zlib1g-dev"])]),
         .target(name: "LifeCore", dependencies: ["CSQLite"], exclude: ["AGENTS.md"], resources: [.copy("Fixtures")], linkerSettings: [.linkedLibrary("crypto", .when(platforms: [.linux]))]),
-        .target(name: "LifeAgent", dependencies: ["LifeCore"], exclude: ["AGENTS.md"]),
+        .target(name: "LifeAgent", dependencies: ["LifeCore", "CZlib"], exclude: ["AGENTS.md"]),
         .target(name: "LifeExtensions", dependencies: ["LifeCore"], exclude: ["AGENTS.md"]),
         .executableTarget(name: "LifeTool", dependencies: ["LifeCore", "LifeAgent", "LifeExtensions"]),
         workspace,
