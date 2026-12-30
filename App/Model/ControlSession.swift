@@ -6,6 +6,24 @@ import Observation
 import Network
 #endif
 
+/// Text shown while a model call is running. A node may invoke more than one
+/// model call (e.g. after a tool reply). Never concatenate those rounds.
+struct ProvisionalModelText {
+    private(set) var text = ""
+    private var call: UUID?
+    private var retired = Set<UUID>()
+
+    mutating func receive(callID: UUID, delta: String) {
+        guard !retired.contains(callID) else { return }
+        if call != callID {
+            if let call { retired.insert(call) }
+            call = callID
+            text = ""
+        }
+        text = String((text + delta).suffix(8_192))
+    }
+}
+
 struct ControlCommandRequest: Identifiable, Equatable {
     enum Action: Equatable {
         case newAgent, newWorkflow, importFile
@@ -70,7 +88,7 @@ final class ControlSession {
     @ObservationIgnored private var connectionID = UUID()
     #endif
     private(set) var deliveries = [DeliveryPreview]()
-    private(set) var provisional = [UUID: [UUID: String]]()
+    private(set) var provisional = [UUID: [UUID: ProvisionalModelText]]()
     private(set) var reachable: Bool?
     private(set) var revision = 0
     var issue: String?
@@ -325,8 +343,8 @@ final class ControlSession {
 
     private func receive(_ update: StreamProgress) {
         guard jobs[update.runID] != nil, !suspended else { return }
-        let text = (provisional[update.runID]?[update.nodeID] ?? "") + update.delta
-        provisional[update.runID, default: [:]][update.nodeID] = String(text.suffix(8_192))
+        provisional[update.runID, default: [:]][update.nodeID, default: ProvisionalModelText()]
+            .receive(callID: update.callID, delta: update.delta)
     }
 
     private func decide(_ proposal: DeliveryPreview) async throws -> Bool {

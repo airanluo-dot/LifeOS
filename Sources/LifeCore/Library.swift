@@ -4,6 +4,9 @@ import Foundation
 public actor Library {
     public nonisolated let id: UUID
     public nonisolated let isRecovered: Bool
+    /// Local database marker: deliberately excluded from portable archives.
+    /// It supplements the host's physical-file identity; neither is a secret.
+    public nonisolated let credentialCopyMarker: UUID?
     let db: Database
     let instance = UUID()
     var explorations: [UUID: Exploration] = [:]
@@ -17,6 +20,7 @@ public actor Library {
         else { throw LibraryError.unsupportedSchema }
         self.id = library
         isRecovered = try store.scalar("SELECT value FROM metadata WHERE key='restored'") != nil
+        credentialCopyMarker = try store.scalar("SELECT value FROM metadata WHERE key='credentialCopyMarker'")?.uuid
         self.db = store
     }
 
@@ -24,6 +28,7 @@ public actor Library {
         let store = try Database(url: url)
         id = try store.prepare(library: nil)
         isRecovered = try store.scalar("SELECT value FROM metadata WHERE key='restored'") != nil
+        credentialCopyMarker = try Self.localCredentialMarker(store)
         db = store
     }
 
@@ -31,7 +36,17 @@ public actor Library {
         let store = try Database(url: url)
         self.id = try store.prepare(library: id)
         isRecovered = true
+        credentialCopyMarker = try Self.localCredentialMarker(store)
         db = store
+    }
+
+    private static func localCredentialMarker(_ store: Database) throws -> UUID {
+        try store.transaction(write: true) {
+            try store.run("INSERT OR IGNORE INTO metadata VALUES ('credentialCopyMarker', ?)", [.id(UUID())])
+            guard let marker = try store.scalar("SELECT value FROM metadata WHERE key='credentialCopyMarker'")?.uuid
+            else { throw LibraryError.corrupt }
+            return marker
+        }
     }
 
     struct RequestBody: Encodable {

@@ -189,7 +189,7 @@ struct ControlRunDetail: View {
                     if expanded.contains(row.id) {
                         ControlStepDetail(nav: nav, run: run, step: step)
                     }
-                    if let text = nav.host.provisional[run.id]?[step.id], step.state == .running {
+                    if let text = nav.host.provisional[run.id]?[step.id]?.text, !text.isEmpty, step.state == .running {
                         VStack(alignment: .leading) {
                             Text(tr("Streaming · not yet validated")).font(.caption).foregroundStyle(.secondary)
                             Text(verbatim: String(text.suffix(800))).font(.callout.monospaced()).lineLimit(6)

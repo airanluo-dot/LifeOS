@@ -10,6 +10,29 @@ struct LibraryLocation: Codable, Hashable, Identifiable, Sendable {
     let name: String
     let sample: Bool
     let bookmark: Data?
+    // Optional for catalogs written before credential isolation was strengthened.
+    let credentialScope: UUID?
+    let physicalIdentity: LibraryFileIdentity?
+}
+
+/// A logical archive UUID or a saved folder path is not physical identity.
+/// File IDs survive ordinary SQLite writes but change when another file is moved in.
+/// The non-exported marker also changes when a portable archive is restored.
+struct LibraryFileIdentity: Codable, Hashable, Sendable {
+    let device: UInt64
+    let inode: UInt64
+    let created: Date?
+    let marker: UUID
+
+    static func read(_ file: URL, marker: UUID?) -> Self? {
+        guard let marker,
+              let attributes = try? FileManager.default.attributesOfItem(atPath: file.path),
+              attributes[.type] as? FileAttributeType == .typeRegular,
+              let device = attributes[.systemNumber] as? NSNumber,
+              let inode = attributes[.systemFileNumber] as? NSNumber else { return nil }
+        return Self(device: device.uint64Value, inode: inode.uint64Value,
+                    created: attributes[.creationDate] as? Date, marker: marker)
+    }
 }
 
 struct WindowSeed: Hashable, Codable, Sendable {
@@ -61,7 +84,7 @@ final class OpenLibrary {
     fileprivate init(location: LibraryLocation, store: Library, folder: FolderAccess) {
         self.location = location
         self.store = store
-        self.control = ControlSession(library: store, credentialScope: location.id)
+        self.control = ControlSession(library: store, credentialScope: location.credentialScope)
         self.folder = folder
     }
 
@@ -176,8 +199,16 @@ final class LibraryShelf {
         }
         // Losing a recent-libraries index must not overwrite a damaged index with a new empty one.
         if startupIssue != nil { throw LibraryError.corrupt }
+        let identity = LibraryFileIdentity.read(access.url.appendingPathComponent(Self.storeName),
+                                                marker: library.credentialCopyMarker)
+        let previous = locations.first(where: { $0.id == token })
+        // A missing identity (including a legacy catalog) must not reuse an old
+        // Keychain binding. Reopening the same physical file keeps its scope.
+        let scope = identity != nil && previous?.physicalIdentity == identity
+            ? previous?.credentialScope ?? UUID() : UUID()
         let location = LibraryLocation(
-            id: token, libraryID: library.id, name: name, sample: sample, bookmark: bookmark
+            id: token, libraryID: library.id, name: name, sample: sample, bookmark: bookmark,
+            credentialScope: scope, physicalIdentity: identity
         )
         let updated = [location] + locations.filter { $0.id != token }
         try JSONEncoder().encode(updated).write(to: catalogURL, options: .atomic)
@@ -249,7 +280,10 @@ final class LibraryShelf {
     }
 
     func reopen(_ token: UUID) async throws -> OpenLibrary {
-        if let current = open[token]?.value { return current }
+        if let current = open[token]?.value {
+            try await checkOpenIdentity(current)
+            return current
+        }
         guard let location = locations.first(where: { $0.id == token }) else { throw WorkspaceError.missingLibrary }
         let url: URL
         #if os(macOS)
@@ -266,6 +300,17 @@ final class LibraryShelf {
         return try await attach(url, known: location)
     }
 
+    private func checkOpenIdentity(_ library: OpenLibrary) async throws {
+        let current = LibraryFileIdentity.read(library.url.appendingPathComponent(Self.storeName),
+                                              marker: library.store.credentialCopyMarker)
+        guard let current, current == library.location.physicalIdentity else {
+            // The older SQLite connection may still exist in another window.
+            // Never open a new connection under that live host or reuse its grants.
+            await library.control.shutdown()
+            throw WorkspaceError.changedLibrary
+        }
+    }
+
     func attach(_ url: URL, known: LibraryLocation? = nil) async throws -> OpenLibrary {
         let access = FolderAccess(url)
         let file = url.appendingPathComponent(Self.storeName)
@@ -273,6 +318,7 @@ final class LibraryShelf {
             $0.url.standardizedFileURL == url.standardizedFileURL
         }) {
             if let known, existing.location.libraryID != known.libraryID { throw WorkspaceError.changedLibrary }
+            try await checkOpenIdentity(existing)
             return existing
         }
         let library = try await Task.detached(priority: .userInitiated) {

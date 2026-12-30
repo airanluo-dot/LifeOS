@@ -434,6 +434,9 @@ struct StepExecutor: Sendable {
                               dispatched: DispatchMarker) async throws -> ModelReply {
             let journal = host.journal, permit = host.permit, perform = host.perform
             let stream = host.stream, scope = material.scope, nodeID = node.id, root = runID
+            // Signal the start of a new round before any provider fragment. The
+            // host clears the previous round even if no text arrives this time.
+            stream(StreamProgress(runID: root, nodeID: nodeID, callID: request.id, delta: ""))
             return try await awaitExternal(timeout: request.profile.timeoutSeconds) {
                 try await perform(request, {
                     try await journal.checkDelivery(receipt, scope: scope)

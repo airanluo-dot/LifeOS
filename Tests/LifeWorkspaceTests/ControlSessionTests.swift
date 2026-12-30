@@ -13,6 +13,95 @@ struct ControlSessionTests {
         try #require(predicate())
     }
 
+    @Test func provisionalTextIsScopedToOneModelCallAndIgnoresRetiredFragments() {
+        let first = UUID(), second = UUID(), other = UUID()
+        var preview = ProvisionalModelText()
+        var independent = ProvisionalModelText()
+        preview.receive(callID: first, delta: "")
+        preview.receive(callID: first, delta: "round one")
+        preview.receive(callID: first, delta: " only")
+        #expect(preview.text == "round one only")
+        independent.receive(callID: other, delta: "parallel node")
+        preview.receive(callID: second, delta: "")
+        #expect(preview.text.isEmpty)
+        preview.receive(callID: first, delta: "late old text")
+        preview.receive(callID: second, delta: "round two")
+        #expect(preview.text == "round two")
+        #expect(independent.text == "parallel node")
+        preview.receive(callID: second, delta: String(repeating: "a", count: 8_200))
+        #expect(preview.text.count == 8_192)
+    }
+
+    @Test func restoredFileAtTheSameCatalogPathCannotReuseCredentialScope() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("Scope-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let archive = root.appendingPathComponent("archive")
+        let retired = root.appendingPathComponent("retired")
+        let originalLocation: LibraryLocation
+        let folder: URL
+        do {
+            let shelf = LibraryShelf(root: root)
+            let original = try await shelf.create(name: "Synthetic")
+            originalLocation = original.location
+            folder = original.url
+            _ = try await original.store.commit([.create(kind: "note", content: Content(title: "Fixture"))],
+                                                reason: "Fixture")
+            try await original.store.export(to: archive)
+            await original.control.shutdown()
+        }
+        do {
+            let shelf = LibraryShelf(root: root)
+            let normal = try await shelf.reopen(originalLocation.id)
+            #expect(normal.location.credentialScope != nil)
+            #expect(normal.location.credentialScope == originalLocation.credentialScope)
+            #expect(normal.location.physicalIdentity == originalLocation.physicalIdentity)
+            await normal.control.shutdown()
+        }
+        let manager = FileManager.default
+        try manager.moveItem(at: folder, to: retired)
+        try manager.createDirectory(at: folder, withIntermediateDirectories: false)
+        do {
+            let restored = try await Library.restore(from: archive, to: folder.appendingPathComponent("Library.sqlite"))
+            #expect(restored.id == originalLocation.libraryID)
+            #expect(restored.credentialCopyMarker != originalLocation.physicalIdentity?.marker)
+        }
+        let freshShelf = LibraryShelf(root: root)
+        let restored = try await freshShelf.reopen(originalLocation.id)
+        #expect(restored.location.id == originalLocation.id) // window routing remains stable
+        #expect(restored.location.libraryID == originalLocation.libraryID)
+        #expect(restored.location.credentialScope != nil)
+        #expect(restored.location.credentialScope != originalLocation.credentialScope)
+        #expect(restored.location.physicalIdentity != originalLocation.physicalIdentity)
+        let nextShelf = LibraryShelf(root: root)
+        let next = try await nextShelf.reopen(originalLocation.id)
+        #expect(next.location.credentialScope == restored.location.credentialScope)
+        await restored.control.shutdown()
+        await next.control.shutdown()
+    }
+
+    @Test func legacyCatalogWithoutPhysicalIdentityDoesNotReuseItsOldKeychainIdentifier() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("LegacyScope-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let old: LibraryLocation
+        do {
+            let shelf = LibraryShelf(root: root)
+            let initial = try await shelf.create(name: "Synthetic")
+            old = initial.location
+            await initial.control.shutdown()
+        }
+        let catalog = root.appendingPathComponent("Libraries.json")
+        var rows = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: catalog)) as? [[String: Any]])
+        rows[0].removeValue(forKey: "credentialScope")
+        rows[0].removeValue(forKey: "physicalIdentity")
+        try JSONSerialization.data(withJSONObject: rows).write(to: catalog, options: .atomic)
+        let shelf = LibraryShelf(root: root)
+        let reopened = try await shelf.reopen(old.id)
+        #expect(reopened.location.credentialScope != nil && reopened.location.credentialScope != old.id)
+        #expect(reopened.location.credentialScope != old.credentialScope)
+        #expect(reopened.location.physicalIdentity != nil)
+        await reopened.control.shutdown()
+    }
+
     @Test func nativeStudyUsesTheSecondOccurrenceAndOnlyAsksForPendingPermissions() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("Study-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
