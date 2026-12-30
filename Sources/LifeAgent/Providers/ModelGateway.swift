@@ -36,18 +36,26 @@ public struct ModelGateway: Sendable {
                                       id: prepared.id, payload: prepared.payload, timeout: profile.timeoutSeconds,
                                       credentialScope: credentialScope)
             let parser = Mutex(ChatResponse(prepared))
-            try await send(op, authorize: authorize) { bytes in
-                let delta = try parser.withLock { reply in
-                    do { return try reply.feed(bytes) }
-                    catch let issue as ModelError { throw reply.deliveryFailure(issue) }
+            do {
+                try await send(op, authorize: authorize) { bytes in
+                    let delta = try parser.withLock { reply in
+                        do { return try reply.feed(bytes) }
+                        catch let issue as ModelError { throw reply.deliveryFailure(issue) }
+                    }
+                    if !delta.isEmpty && !Task.isCancelled { stream(delta) }
                 }
-                if !delta.isEmpty && !Task.isCancelled { stream(delta) }
+            } catch let issue as ModelError {
+                // A later transport failure must not erase a charge already
+                // reported by a validated usage frame. Do not reclassify it.
+                throw parser.withLock { $0.withReportedCost(issue) }
             }
             let (result, delta) = try parser.withLock { reply in
                 do { return try reply.finish() }
                 catch let issue as ModelError { throw reply.deliveryFailure(issue) }
             }
-            guard !Task.isCancelled else { throw ModelError(.outcomeUnknown) }
+            guard !Task.isCancelled else {
+                throw parser.withLock { $0.withReportedCost(ModelError(.outcomeUnknown)) }
+            }
             if !delta.isEmpty { stream(delta) }
             return result
         }

@@ -7,6 +7,7 @@ import XCTest
 final class LocalInferenceUITests: XCTestCase {
     private enum Failure: Error {
         case missing(String), unexpectedRequest, unexpectedResult, savePanel, folderNavigation, unsafeDestination, saveFailed
+        case consentOffscreen, consentUnchanged, sendUnavailable
     }
 
     /// Inspect the exact payload displayed by the shipping approval sheet.
@@ -168,9 +169,13 @@ final class LocalInferenceUITests: XCTestCase {
             if !item("control.sendOnce").waitForExistence(timeout: 8) {
                 try click("control.reviewDelivery")
             }
-            let button = try get("control.sendOnce")
+            let sheet = app.sheets.firstMatch
+            let button = sheet.buttons["control.sendOnce"]
+            let grant = sheet.checkBoxes["control.allowDelivery"]
+            guard sheet.waitForExistence(timeout: 10), button.waitForExistence(timeout: 10),
+                  grant.waitForExistence(timeout: 10), grant.isHittable
+            else { throw Failure.consentOffscreen }
             XCTAssertFalse(button.isEnabled)
-            let grant = try get("control.allowDelivery")
             XCTAssertEqual((grant.value as? NSNumber)?.intValue ?? Int(grant.value as? String ?? ""), 0)
             let address = read(try get("control.deliveryDestination"))
             let bodies = Set(read(try get("control.deliveryBody")).filter { $0.hasPrefix("{") && $0.hasSuffix("}") })
@@ -179,8 +184,12 @@ final class LocalInferenceUITests: XCTestCase {
             let worker = try checkDelivery(body, final: number == 3)
             guard reviewed.insert(worker).inserted else { throw Failure.unexpectedRequest }
             if number == 1 { capture("exact local request") }
-            try click("control.allowDelivery")
-            try click("control.sendOnce")
+            grant.click()
+            guard ((grant.value as? NSNumber)?.intValue ?? Int(grant.value as? String ?? "")) == 1
+            else { throw Failure.consentUnchanged }
+            guard button.wait(for: \.isEnabled, toEqual: true, timeout: 8), button.isHittable
+            else { throw Failure.sendUnavailable }
+            button.click()
             // A second worker may already be awaiting consent.
             _ = button.waitForNonExistence(timeout: 4)
         }

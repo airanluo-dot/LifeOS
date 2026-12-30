@@ -178,9 +178,17 @@ struct ChatResponse: Sendable {
     /// A malformed or oversized frame after dispatch can interrupt a still-running
     /// generation. Only a terminal response can be classified as a known bad answer.
     func deliveryFailure(_ issue: ModelError) -> ModelError {
-        guard [.invalidResponse, .tooLarge].contains(issue.kind), !done,
-              plain != true || completion == nil else { return issue }
-        return ModelError(.outcomeUnknown)
+        let ambiguous = [.invalidResponse, .tooLarge].contains(issue.kind) && !done &&
+            (plain != true || completion == nil)
+        return withReportedCost(ambiguous ? ModelError(.outcomeUnknown) : issue)
+    }
+
+    /// Independently preserve bounded billing metadata from frames already read;
+    /// the output can still be invalid or an outstanding operation ambiguous.
+    func withReportedCost(_ issue: ModelError) -> ModelError {
+        let cost = reportedUSD ?? issue.reportedCostUSD
+        return ModelError(issue.kind, httpStatus: issue.httpStatus, retryAfterSeconds: issue.retryAfterSeconds,
+                          reportedCostUSD: cost)
     }
 
     mutating func feed(_ chunk: Data) throws -> String {
@@ -233,12 +241,13 @@ struct ChatResponse: Sendable {
                 throw ModelError(.rateLimited, retryAfterSeconds: wait)
             }
         }
-        guard fields["error"] == nil, let choices = fields["choices"] as? [Fields], choices.count <= 1 else { throw bad }
+        guard fields["error"] == nil else { throw bad }
         if let model = fields["model"] as? String, !model.isEmpty, model != prepared.profile.model {
             // The endpoint must not silently substitute another model.
             throw bad
         }
         if let usage = fields["usage"] as? Fields { try readUsage(usage) }
+        guard let choices = fields["choices"] as? [Fields], choices.count <= 1 else { throw bad }
         guard let choice = choices.first else { return "" }
         generationStarted = true
         guard completion == nil, choice["index"] == nil || MCPFrame.integer(choice["index"]) == 0,

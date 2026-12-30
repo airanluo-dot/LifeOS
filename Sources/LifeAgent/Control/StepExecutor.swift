@@ -454,6 +454,13 @@ struct StepExecutor: Sendable {
             var final = receipt
             final.state = state
             final.error = issue.code
+            if final.kind == .model, final.external, state != .notSent, final.usage == nil,
+               let cost = (error as? ModelError)?.reportedCostUSD, (0...1_000_000).contains(cost) {
+                // A rejected result is never an artifact. A reported charge is
+                // still evidence, while unknown tokens retain their reservation.
+                final.usage = ModelUsage(inputTokens: 0, outputTokens: 0, estimated: true,
+                                         costUSD: cost, costEstimated: false)
+            }
             final.finishedMS = controlTime()
             final.httpStatus = issue.status
             final.retryMS = issue.retryMS

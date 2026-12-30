@@ -127,7 +127,8 @@ def failure_context(log):
     locations = set()
     categories = set()
     safe = ("unexpectedRequest", "unexpectedResult", "creation", "unsafeOutput", "savePanel", "folderNavigation", "unsafeDestination",
-            "saveFailed", "missing", "structure", "scope", "graph", "receipt", "output", "citations")
+            "saveFailed", "missing", "structure", "scope", "graph", "receipt", "output", "citations",
+            "consentOffscreen", "consentUnchanged", "sendUnavailable")
     with log.open("rb") as lines:
         for line in lines:
             if b"error:" not in line and b"threw error" not in line:

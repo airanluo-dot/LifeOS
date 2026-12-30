@@ -30,8 +30,15 @@ struct LibraryFileIdentity: Codable, Hashable, Sendable {
               attributes[.type] as? FileAttributeType == .typeRegular,
               let device = attributes[.systemNumber] as? NSNumber,
               let inode = attributes[.systemFileNumber] as? NSNumber else { return nil }
-        return Self(device: device.uint64Value, inode: inode.uint64Value,
-                    created: attributes[.creationDate] as? Date, marker: marker)
+        // Foundation on Linux can expose changing inode ctime as creationDate.
+        // On APFS this is actual birth time; portable tests must not treat
+        // ordinary SQLite writes as a replaced physical copy.
+        #if os(macOS)
+        let created = attributes[.creationDate] as? Date
+        #else
+        let created: Date? = nil
+        #endif
+        return Self(device: device.uint64Value, inode: inode.uint64Value, created: created, marker: marker)
     }
 }
 

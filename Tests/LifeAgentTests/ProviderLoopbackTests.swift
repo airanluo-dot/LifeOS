@@ -192,6 +192,26 @@ struct ProviderLoopbackTests {
         #expect(wire[endHeader.upperBound...] == prepared.payload)
     }
 
+    @Test func gatewayKeepsReportedChargeWhenBodyIsInvalidOrStreamDoesNotFinish() async throws {
+        let charge = #"data: {"choices":[],"usage":{"cost_usd":0.25}}"# + "\n\n"
+        for complete in [true, false] {
+            let server = try LoopbackFixture()
+            let gateway = ModelGateway()
+            let prepared = try gateway.prepare(profile: server.profile, request: ProviderFixture.request())
+            let body: String
+            if complete {
+                body = try ProviderFixture.event(#"{"findings":[]}"#, finish: true) + charge + "data: [DONE]\n\n"
+            } else { body = charge }
+            let requests = server.serve(headers: ["Content-Type: text/event-stream"], first: Data(body.utf8))
+            let expected = ModelError(complete ? .invalidResponse : .outcomeUnknown, reportedCostUSD: 0.25)
+            await #expect(throws: expected) { try await gateway.perform(prepared, authorize: {}) }
+            var received = requests.makeAsyncIterator()
+            let wire = String(decoding: try #require(await received.next()), as: UTF8.self)
+            #expect(wire.hasPrefix("POST /v1/chat/completions "))
+            #expect(!wire.lowercased().contains("authorization:"))
+        }
+    }
+
     @Test func errorsNeverContainServiceTextOrTriggerRedirects() async throws {
         for (status, expected) in [
             (307, ModelError(.redirectDenied, httpStatus: 307)),

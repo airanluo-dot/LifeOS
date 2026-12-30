@@ -271,30 +271,37 @@ struct ControlDelivery: View {
             Text(verbatim: String(decoding: request.payload, as: UTF8.self)).font(.callout.monospaced())
                 .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("control.deliveryBody")
-            Divider()
-            Toggle(tr("I checked the destination, body and price for this one request."), isOn: Binding(
-                get: { consent.matches(item) }, set: { consent.set($0, for: item) }))
-                .accessibilityIdentifier("control.allowDelivery")
         } actions: {
-            Button(tr("Decline and Stop"), role: .destructive) {
-                consent.set(false, for: item)
-                nav.host.respond(to: item, send: false)
-                dismiss()
-            }.accessibilityIdentifier("control.denyDelivery")
-            Spacer()
-            Button(tr("Review Later")) {
-                consent.set(false, for: item)
-                dismiss()
-            }.keyboardShortcut(.cancelAction)
-            TimelineView(.periodic(from: .now, by: 1)) { clock in
-                Button(tr("Send Once")) {
-                    guard open, consent.consume(item) else { return }
-                    nav.host.respond(to: item, send: true)
-                    dismiss()
-                }.buttonStyle(.borderedProminent)
-                    .disabled(!consent.matches(item) || !open || item.expires <= clock.date)
-                    .accessibilityIdentifier("control.sendOnce")
-            }.fixedSize()
+            // Keep the deliberate per-request consent with the fixed footer.
+            // A long synthesized body can scroll below the visible document
+            // viewport; the checkbox must never sit behind the action buttons.
+            VStack(alignment: .leading, spacing: 12) {
+                Toggle(tr("I checked the destination, body and price for this one request."), isOn: Binding(
+                    get: { consent.matches(item) }, set: { consent.set($0, for: item) }))
+                    .accessibilityIdentifier("control.allowDelivery")
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 12) {
+                    Button(tr("Decline and Stop"), role: .destructive) {
+                        consent.set(false, for: item)
+                        nav.host.respond(to: item, send: false)
+                        dismiss()
+                    }.accessibilityIdentifier("control.denyDelivery")
+                    Spacer()
+                    Button(tr("Review Later")) {
+                        consent.set(false, for: item)
+                        dismiss()
+                    }.keyboardShortcut(.cancelAction)
+                    TimelineView(.periodic(from: .now, by: 1)) { clock in
+                        Button(tr("Send Once")) {
+                            guard open, consent.consume(item) else { return }
+                            nav.host.respond(to: item, send: true)
+                            dismiss()
+                        }.buttonStyle(.borderedProminent)
+                            .disabled(!consent.matches(item) || !open || item.expires <= clock.date)
+                            .accessibilityIdentifier("control.sendOnce")
+                    }.fixedSize()
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
         }.onChange(of: open) { if !open { dismiss() } }
     }
 }

@@ -13,11 +13,16 @@ public struct ModelError: Error, Sendable, Equatable, Codable {
     public var outcomeUnknown: Bool { kind == .outcomeUnknown }
     public let httpStatus: Int?
     public let retryAfterSeconds: Int?
+    /// A validated provider-reported charge may survive a rejected answer.
+    /// This is not a successful generation or proof that no more charge is due.
+    public let reportedCostUSD: Double?
 
-    public init(_ kind: Kind, httpStatus: Int? = nil, retryAfterSeconds: Int? = nil) {
+    public init(_ kind: Kind, httpStatus: Int? = nil, retryAfterSeconds: Int? = nil,
+                reportedCostUSD: Double? = nil) {
         self.kind = kind
         self.httpStatus = httpStatus
         self.retryAfterSeconds = retryAfterSeconds
+        self.reportedCostUSD = reportedCostUSD.flatMap { (0...1_000_000).contains($0) ? $0 : nil }
     }
 }
 

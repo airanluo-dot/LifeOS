@@ -41,6 +41,42 @@ struct ProviderResponseTests {
         }
     }
 
+    @Test func rejectedAndInterruptedRepliesKeepOnlyValidatedReportedCharges() throws {
+        let prepared = try ProviderFixture.prepared
+        let paid = #"data: {"choices":[],"usage":{"cost_usd":0.25}}"#
+        let invalid = try ProviderFixture.event(#"{"findings":[]}"#, finish: true)
+        var finished = ChatResponse(prepared)
+        _ = try finished.feed(Data((invalid + paid + "\n\ndata: [DONE]\n\n").utf8))
+        do {
+            _ = try finished.finish()
+            Issue.record("A malformed paid reply must not become a successful artifact")
+        } catch let issue as ModelError {
+            let failure = finished.deliveryFailure(issue)
+            #expect(failure.kind == .invalidResponse && failure.reportedCostUSD == 0.25)
+        }
+        var interrupted = ChatResponse(prepared)
+        _ = try interrupted.feed(Data((paid + "\n\n").utf8))
+        do {
+            _ = try interrupted.finish()
+            Issue.record("A missing terminal event remains ambiguous")
+        } catch let issue as ModelError {
+            let failure = interrupted.deliveryFailure(issue)
+            #expect(failure.kind == .outcomeUnknown && failure.reportedCostUSD == 0.25)
+        }
+        let timeout = interrupted.withReportedCost(ModelError(.timedOut, retryAfterSeconds: 15))
+        #expect(timeout.kind == .timedOut && timeout.retryAfterSeconds == 15 && timeout.reportedCostUSD == 0.25)
+        var untrusted = ChatResponse(prepared)
+        let bogus = #"data: {"choices":[],"usage":{"cost_usd":true}}"#
+        do {
+            _ = try untrusted.feed(Data((bogus + "\n\n").utf8))
+            Issue.record("A boolean is not a price")
+        } catch let issue as ModelError {
+            #expect(untrusted.deliveryFailure(issue).reportedCostUSD == nil)
+        }
+        #expect(ModelError(.invalidResponse, reportedCostUSD: .infinity).reportedCostUSD == nil)
+        #expect(ModelError(.invalidResponse, reportedCostUSD: -1).reportedCostUSD == nil)
+    }
+
     @Test func standardJSONReplyIsEstimatedWhenNoCountersAreReported() throws {
         var parser = ChatResponse(try ProviderFixture.prepared)
         _ = try parser.feed(ProviderFixture.completion(ProviderFixture.response))
